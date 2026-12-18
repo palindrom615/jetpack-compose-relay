@@ -8,6 +8,7 @@ import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.store.CLIENT_ID_PREFIX
 import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.store.HandlerProvider
@@ -19,6 +20,8 @@ import io.relaykotlin.runtime.store.RecordSource
 import io.relaykotlin.runtime.store.RecordSourceProxy
 import io.relaykotlin.runtime.store.RelayResponseNormalizer
 import io.relaykotlin.runtime.store.RelayStore
+import io.relaykotlin.runtime.store.StorageKey
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 
@@ -35,15 +38,41 @@ class RelayEnvironment(
     val handlerProvider: HandlerProvider = defaultHandlerProvider(),
     val operationTracker: OperationTracker = OperationTracker(),
 ) {
+    private val inFlightQueries = mutableMapOf<String, CompletableDeferred<GraphQLResponse>>()
+
     suspend fun execute(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
     ): GraphQLResponse {
-        val response = network.execute(request.params, variables)
-        if (response.data != null) {
-            publishResponse(request, variables, response.data)
+        if (request.params.operationKind != OperationKind.QUERY) {
+            val response = network.execute(request.params, variables)
+            if (response.data != null) {
+                publishResponse(request, variables, response.data)
+            }
+            return response
         }
-        return response
+
+        val dedupKey = StorageKey.format(request.params.id ?: request.params.name, variables)
+        val existing = inFlightQueries[dedupKey]
+        if (existing != null) {
+            return existing.await()
+        }
+
+        val deferred = CompletableDeferred<GraphQLResponse>()
+        inFlightQueries[dedupKey] = deferred
+        return try {
+            val response = network.execute(request.params, variables)
+            if (response.data != null) {
+                publishResponse(request, variables, response.data)
+            }
+            deferred.complete(response)
+            response
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightQueries.remove(dedupKey)
+        }
     }
 
     /**
