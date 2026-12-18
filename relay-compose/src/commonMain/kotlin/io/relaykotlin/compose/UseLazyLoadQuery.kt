@@ -18,6 +18,12 @@ sealed interface QueryResult<out TData> {
     data class Error<out TData>(val throwable: Throwable, val data: TData? = null) : QueryResult<TData>
 }
 
+/**
+ * Fetches and subscribes to a [RelayQuery] in Jetpack Compose / Compose Multiplatform.
+ *
+ * Retains the query in [RelayStore] for the lifetime of the Composable and automatically
+ * recomposes when normalized records read by this query change.
+ */
 @Composable
 fun <TData> useLazyLoadQuery(
     query: RelayQuery<TData>,

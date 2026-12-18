@@ -21,6 +21,10 @@ data class MutationConfig<TData>(
 
 typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
 
+/**
+ * Returns a `(commit, isInFlight)` pair for executing a [RelayMutation] with optional
+ * `optimisticResponse`, `optimisticUpdater`, and server `updater`.
+ */
 @Composable
 fun <TData> useMutation(
     mutation: RelayMutation<TData>,

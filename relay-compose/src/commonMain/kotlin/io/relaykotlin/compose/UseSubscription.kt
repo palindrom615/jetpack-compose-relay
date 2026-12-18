@@ -8,6 +8,10 @@ import io.relaykotlin.runtime.store.RecordSourceProxy
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
+/**
+ * Subscribes to a [RelaySubscription] for the lifetime of the Composable, automatically
+ * normalizing incoming payloads into [RelayStore] and cancelling on disposal.
+ */
 @Composable
 fun <TData> useSubscription(
     subscription: RelaySubscription<TData>,
