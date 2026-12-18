@@ -20,7 +20,13 @@ fun <TKey : FragmentRef<TData>, TData> useFragment(
     fragmentRef: TKey,
 ): TData {
     val environment = useRelayEnvironment()
-    val fragmentVariables = fragmentRef.__fragments[fragment.fragment.name] ?: emptyMap()
+    val fragmentName = fragment.fragment.name
+    require(fragmentRef.__fragments.containsKey(fragmentName)) {
+        "Relay Data Masking error: FragmentRef for record '${fragmentRef.__id}' does not contain " +
+            "spread '...$fragmentName'. Available spreads: ${fragmentRef.__fragments.keys}. " +
+            "Did you forget to spread '...$fragmentName' in the parent query or fragment?"
+    }
+    val fragmentVariables = fragmentRef.__fragments[fragmentName] ?: emptyMap()
     val selector = remember(fragment, fragmentRef.__id, fragmentVariables) {
         SingularReaderSelector(
             dataID = fragmentRef.__id,

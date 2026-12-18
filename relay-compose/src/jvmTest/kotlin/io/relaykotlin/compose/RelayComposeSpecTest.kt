@@ -125,4 +125,23 @@ class RelayComposeSpecTest {
         waitForIdle()
         assertEquals("Alice Updated", latestFragmentName)
     }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun useFragmentThrowsActionableDiagnosticWhenSpreadIsMissing() = runComposeUiTest {
+        val env = RelayEnvironment(network = Network.create(fetchFn = { _, _ -> GraphQLResponse() }))
+        val wrongRef = DefaultFragmentRef<String>("u1", mapOf("SomeOther_fragment" to emptyMap()))
+        val badKey = object : UserNameKey, FragmentRef<String> by wrongRef {}
+
+        val ex = kotlin.test.assertFailsWith<IllegalArgumentException> {
+            setContent {
+                RelayEnvironmentProvider(env) {
+                    useFragment(UserNameFragment, badKey)
+                }
+            }
+            waitForIdle()
+        }
+        val msg = ex.message.orEmpty()
+        kotlin.test.assertTrue(msg.contains("...UserName_user"), "Expected actionable spread diagnostic, got: $msg")
+    }
 }
