@@ -5,10 +5,15 @@ import io.relaykotlin.runtime.handlers.ConnectionHandler
 import io.relaykotlin.runtime.handlers.DeleteRecordHandler
 import io.relaykotlin.runtime.handlers.PrependEdgeHandler
 import io.relaykotlin.runtime.network.GraphQLResponse
+import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.store.CLIENT_ID_PREFIX
+import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.store.HandlerProvider
 import io.relaykotlin.runtime.store.OptimisticUpdate
+import io.relaykotlin.runtime.store.ROOT_ID
+import io.relaykotlin.runtime.store.Record
 import io.relaykotlin.runtime.store.RecordSource
 import io.relaykotlin.runtime.store.RecordSourceProxy
 import io.relaykotlin.runtime.store.RelayResponseNormalizer
@@ -37,6 +42,97 @@ class RelayEnvironment(
             publishResponse(request, variables, response.data)
         }
         return response
+    }
+
+    /**
+     * Executes a query supporting `@defer` and `@stream` incremental delivery chunks.
+     */
+    fun executeIncremental(
+        request: ConcreteRequest,
+        variables: Map<String, Any?> = emptyMap(),
+    ): Flow<GraphQLResponse> {
+        return network.executeStream(request.params, variables).onEach { chunk ->
+            if (chunk.data != null) {
+                publishResponse(request, variables, chunk.data)
+            }
+            val incrementalList = chunk.incremental
+            if (!incrementalList.isNullOrEmpty()) {
+                for (inc in incrementalList) {
+                    applyIncrementalPayload(inc)
+                }
+            }
+        }
+    }
+
+    private fun applyIncrementalPayload(payload: IncrementalPayload) {
+        val working = RecordSource(store.getRecordSourceSnapshot().entries())
+
+        // @defer: merge deferred scalar/linked fields into target record at `path`
+        if (payload.data != null) {
+            val targetId = resolveRecordIdAtPath(working, payload.path) ?: ROOT_ID
+            val targetRecord = working.get(targetId) ?: return
+            for ((k, v) in payload.data) {
+                if (v is Map<*, *>) {
+                    @Suppress("UNCHECKED_CAST")
+                    val map = v as Map<String, Any?>
+                    val childId = (map["id"] as? String) ?: "$CLIENT_ID_PREFIX$targetId:$k"
+                    val childRec = working.get(childId) ?: Record(childId, (map["__typename"] as? String) ?: "Unknown").also {
+                        working.set(childId, it)
+                    }
+                    for ((ck, cv) in map) {
+                        if (ck != "__typename") childRec.setScalar(ck, cv)
+                    }
+                    targetRecord.setLinkedRecordId(k, childId)
+                } else if (k != "__typename") {
+                    targetRecord.setScalar(k, v)
+                }
+            }
+            store.publish(working)
+            return
+        }
+
+        // @stream: append streamed items to linked record list at `path`
+        if (payload.items != null && payload.path.isNotEmpty()) {
+            val listField = payload.path.last() as? String ?: return
+            val parentPath = payload.path.dropLast(1)
+            val parentId = resolveRecordIdAtPath(working, parentPath) ?: ROOT_ID
+            val parentRecord = working.get(parentId) ?: return
+            val existingIds = parentRecord.getLinkedRecordIds(listField).orEmpty().toMutableList()
+            payload.items.forEachIndexed { offset, item ->
+                if (item == null) {
+                    existingIds.add(null)
+                } else {
+                    val idx = existingIds.size
+                    val itemId = (item["id"] as? String) ?: "$CLIENT_ID_PREFIX$parentId:$listField:${idx + offset}"
+                    val itemRec = working.get(itemId) ?: Record(itemId, (item["__typename"] as? String) ?: "Unknown").also {
+                        working.set(itemId, it)
+                    }
+                    for ((ik, iv) in item) {
+                        if (ik != "__typename") itemRec.setScalar(ik, iv)
+                    }
+                    existingIds.add(itemId)
+                }
+            }
+            parentRecord.setLinkedRecordIds(listField, existingIds)
+            store.publish(working)
+        }
+    }
+
+    private fun resolveRecordIdAtPath(source: RecordSource, path: List<Any>): DataID? {
+        var currentId: DataID = ROOT_ID
+        for (segment in path) {
+            val record = source.get(currentId) ?: return null
+            when (segment) {
+                is String -> {
+                    currentId = record.getLinkedRecordId(segment) ?: return null
+                }
+                is Int -> {
+                    // Already handled by previous list field lookup if needed
+                    return currentId
+                }
+            }
+        }
+        return currentId
     }
 
     suspend fun executeMutation(
