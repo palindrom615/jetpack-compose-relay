@@ -1,0 +1,84 @@
+package io.relaykotlin.compiler
+
+import io.relaykotlin.runtime.query.OperationKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class RelayCompilerAdapterSpecTest {
+
+    // S03-1 & S03-2: Parse Meta relay-compiler JS artifact & generate masked Kotlin code
+    @Test
+    fun parsesRelayCompilerFragmentArtifactAndGeneratesMaskedKotlin() {
+        val relayCompilerJsOutput = """
+            /**
+             * @generated SignedSource<<12345>>
+             */
+            "use strict";
+            var node = {
+              "kind": "Fragment",
+              "name": "PostCard_post",
+              "type": "Post",
+              "argumentDefinitions": [],
+              "selections": [
+                { "kind": "ScalarField", "name": "title", "alias": null, "args": null, "storageKey": null },
+                { "kind": "FragmentSpread", "name": "AuthorBadge_author", "args": null }
+              ]
+            };
+            module.exports = node;
+        """.trimIndent()
+
+        val parsed = RelayArtifactParser.parse(relayCompilerJsOutput)
+        val fragArtifact = assertIs<ParsedRelayArtifact.FragmentArtifact>(parsed)
+        assertEquals("PostCard_post", fragArtifact.fragment.name)
+        assertEquals("Post", fragArtifact.fragment.type)
+        assertEquals(2, fragArtifact.fragment.selections.size)
+
+        val kotlinCode = KotlinCodeGenerator.generate(parsed, "com.example.generated")
+        assertTrue(kotlinCode.contains("interface PostCard_post_Key : FragmentRef<PostCard_post_Data>"))
+        assertTrue(kotlinCode.contains("data class PostCard_post_Data("))
+        assertTrue(kotlinCode.contains("AuthorBadge_author_Key"))
+        assertTrue(kotlinCode.contains("object PostCard_post : RelayFragment<PostCard_post_Key, PostCard_post_Data>"))
+    }
+
+    @Test
+    fun parsesRelayCompilerRequestArtifactAndGeneratesQuery() {
+        val relayCompilerJson = """
+            {
+              "kind": "Request",
+              "params": {
+                "name": "FeedQuery",
+                "operationKind": "query",
+                "id": null,
+                "text": "query FeedQuery { viewer { id } }"
+              },
+              "operation": {
+                "kind": "Operation",
+                "name": "FeedQuery",
+                "argumentDefinitions": [],
+                "selections": [
+                  { "kind": "ScalarField", "name": "id", "alias": null, "args": null, "storageKey": null }
+                ]
+              },
+              "fragment": {
+                "kind": "Fragment",
+                "name": "FeedQuery",
+                "type": "Query",
+                "argumentDefinitions": [],
+                "selections": [
+                  { "kind": "ScalarField", "name": "id", "alias": null, "args": null, "storageKey": null }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = RelayArtifactParser.parse(relayCompilerJson)
+        val reqArtifact = assertIs<ParsedRelayArtifact.RequestArtifact>(parsed)
+        assertEquals("FeedQuery", reqArtifact.request.params.name)
+        assertEquals(OperationKind.QUERY, reqArtifact.request.params.operationKind)
+
+        val kotlinCode = KotlinCodeGenerator.generate(parsed, "com.example.generated")
+        assertTrue(kotlinCode.contains("object FeedQuery : RelayQuery<FeedQuery.Data>"))
+    }
+}

@@ -1,0 +1,264 @@
+package io.relaykotlin.runtime.store
+
+import io.relaykotlin.runtime.query.NormalizationArgument
+import io.relaykotlin.runtime.query.NormalizationOperation
+import io.relaykotlin.runtime.query.NormalizationSelection
+
+/**
+ * Mutable proxy over a [Record] for imperative store updaters and handlers.
+ */
+class RecordProxy(
+    private val source: RecordSource,
+    private val record: Record,
+) {
+    val dataID: DataID get() = record.id
+    val typename: String get() = record.typename
+
+    fun getValue(name: String, args: Map<String, Any?>? = null): Any? =
+        record.getScalar(StorageKey.format(name, args))
+
+    fun setValue(value: Any?, name: String, args: Map<String, Any?>? = null): RecordProxy {
+        record.setScalar(StorageKey.format(name, args), value)
+        return this
+    }
+
+    fun getLinkedRecord(name: String, args: Map<String, Any?>? = null): RecordProxy? {
+        val id = record.getLinkedRecordId(StorageKey.format(name, args)) ?: return null
+        val target = source.get(id) ?: return null
+        return RecordProxy(source, target)
+    }
+
+    fun setLinkedRecord(linkedRecord: RecordProxy?, name: String, args: Map<String, Any?>? = null): RecordProxy {
+        record.setLinkedRecordId(StorageKey.format(name, args), linkedRecord?.dataID)
+        return this
+    }
+
+    fun getLinkedRecords(name: String, args: Map<String, Any?>? = null): List<RecordProxy?>? {
+        val ids = record.getLinkedRecordIds(StorageKey.format(name, args)) ?: return null
+        return ids.map { id -> id?.let { source.get(it)?.let { r -> RecordProxy(source, r) } } }
+    }
+
+    fun setLinkedRecords(records: List<RecordProxy?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
+        record.setLinkedRecordIds(StorageKey.format(name, args), records.map { it?.dataID })
+        return this
+    }
+
+    fun getLinkedRecordByStorageKey(storageKey: String): RecordProxy? {
+        val id = record.getLinkedRecordId(storageKey) ?: return null
+        val target = source.get(id) ?: return null
+        return RecordProxy(source, target)
+    }
+
+    fun setLinkedRecordByStorageKey(linkedRecord: RecordProxy?, storageKey: String): RecordProxy {
+        record.setLinkedRecordId(storageKey, linkedRecord?.dataID)
+        return this
+    }
+
+    fun copyFieldsFrom(other: RecordProxy) {
+        val otherRecord = source.get(other.dataID) ?: return
+        record.fields.putAll(otherRecord.fields)
+    }
+}
+
+/**
+ * Mutable proxy over a [RecordSource] for Relay updaters and [Handler]s.
+ */
+class RecordSourceProxy(
+    val source: RecordSource,
+) {
+    fun get(dataID: DataID): RecordProxy? =
+        source.get(dataID)?.let { RecordProxy(source, it) }
+
+    fun getRoot(): RecordProxy {
+        val root = source.get(ROOT_ID) ?: Record(ROOT_ID, ROOT_TYPE).also { source.set(ROOT_ID, it) }
+        return RecordProxy(source, root)
+    }
+
+    fun create(dataID: DataID, typename: String): RecordProxy {
+        val record = Record(dataID, typename)
+        source.set(dataID, record)
+        return RecordProxy(source, record)
+    }
+
+    fun delete(dataID: DataID) {
+        source.delete(dataID)
+    }
+}
+
+data class HandleFieldPayload(
+    val dataID: DataID,
+    val fieldKey: String,
+    val handleKey: String,
+    val handle: String,
+    val args: Map<String, Any?>,
+    val filters: List<String>?,
+)
+
+interface Handler {
+    fun update(store: RecordSourceProxy, payload: HandleFieldPayload)
+}
+
+fun interface HandlerProvider {
+    fun getHandler(handleName: String): Handler?
+}
+
+/**
+ * Normalizes a raw GraphQL JSON payload into a flat [RecordSource] keyed by [DataID],
+ * collecting any [HandleFieldPayload]s (e.g. `@connection`) to be processed by handlers.
+ */
+class RelayResponseNormalizer(
+    private val recordSource: RecordSource = RecordSource(),
+) {
+    private val handlePayloads = mutableListOf<HandleFieldPayload>()
+
+    data class NormalizationResult(
+        val recordSource: RecordSource,
+        val handlePayloads: List<HandleFieldPayload>,
+    )
+
+    fun normalize(
+        operation: NormalizationOperation,
+        variables: Map<String, Any?>,
+        data: Map<String, Any?>,
+        rootID: DataID = ROOT_ID,
+        rootType: String = ROOT_TYPE,
+    ): NormalizationResult {
+        val resolvedVariables = resolveVariables(operation, variables)
+        val rootRecord = recordSource.get(rootID) ?: Record(rootID, rootType).also {
+            recordSource.set(rootID, it)
+        }
+        traverseSelections(operation.selections, rootRecord, data, resolvedVariables)
+        return NormalizationResult(recordSource, handlePayloads.toList())
+    }
+
+    private fun traverseSelections(
+        selections: List<NormalizationSelection>,
+        record: Record,
+        data: Map<String, Any?>,
+        variables: Map<String, Any?>,
+    ) {
+        for (selection in selections) {
+            when (selection) {
+                is NormalizationSelection.ScalarField -> {
+                    val value = data[selection.responseKey]
+                    val storageKey = selection.storageKey
+                        ?: StorageKey.format(selection.name, resolveArgs(selection.args, variables))
+                    record.setScalar(storageKey, value)
+                }
+
+                is NormalizationSelection.LinkedField -> {
+                    val args = resolveArgs(selection.args, variables)
+                    val storageKey = selection.storageKey ?: StorageKey.format(selection.name, args)
+                    val fieldValue = data[selection.responseKey]
+
+                    if (selection.plural) {
+                        @Suppress("UNCHECKED_CAST")
+                        val list = fieldValue as? List<Map<String, Any?>?>
+                        if (list == null) {
+                            record.setLinkedRecordIds(storageKey, emptyList())
+                        } else {
+                            val ids = list.mapIndexed { index, item ->
+                                if (item == null) {
+                                    null
+                                } else {
+                                    val childId = resolveDataID(item, "${record.id}:$storageKey:$index")
+                                    val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
+                                    val childRecord = recordSource.get(childId) ?: Record(childId, childType).also {
+                                        recordSource.set(childId, it)
+                                    }
+                                    traverseSelections(selection.selections, childRecord, item, variables)
+                                    childId
+                                }
+                            }
+                            record.setLinkedRecordIds(storageKey, ids)
+                        }
+                    } else {
+                        @Suppress("UNCHECKED_CAST")
+                        val item = fieldValue as? Map<String, Any?>
+                        if (item == null) {
+                            record.setLinkedRecordId(storageKey, null)
+                        } else {
+                            val childId = resolveDataID(item, "${record.id}:$storageKey")
+                            val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
+                            val childRecord = recordSource.get(childId) ?: Record(childId, childType).also {
+                                recordSource.set(childId, it)
+                            }
+                            traverseSelections(selection.selections, childRecord, item, variables)
+                            record.setLinkedRecordId(storageKey, childId)
+                        }
+                    }
+                }
+
+                is NormalizationSelection.LinkedHandle -> {
+                    val args = resolveArgs(selection.args, variables)
+                    val fieldKey = StorageKey.format(selection.name, args)
+                    val filterArgs = selection.filters?.associateWith { args[it] }
+                    val handleKey = StorageKey.formatHandle(selection.key, filterArgs)
+                    handlePayloads.add(
+                        HandleFieldPayload(
+                            dataID = record.id,
+                            fieldKey = fieldKey,
+                            handleKey = handleKey,
+                            handle = selection.handle,
+                            args = args,
+                            filters = selection.filters,
+                        ),
+                    )
+                }
+
+                is NormalizationSelection.InlineFragment -> {
+                    val typename = (data["__typename"] as? String) ?: record.typename
+                    if (typename == selection.type || selection.type == "Node") {
+                        traverseSelections(selection.selections, record, data, variables)
+                    }
+                }
+
+                is NormalizationSelection.Condition -> {
+                    val condVal = variables[selection.condition] as? Boolean ?: false
+                    if (condVal == selection.passingValue) {
+                        traverseSelections(selection.selections, record, data, variables)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resolveDataID(item: Map<String, Any?>, fallbackClientId: String): DataID {
+        val rawId = item["id"]
+        return if (rawId is String && rawId.isNotEmpty()) {
+            rawId
+        } else if (fallbackClientId.startsWith(CLIENT_ID_PREFIX)) {
+            fallbackClientId
+        } else {
+            "$CLIENT_ID_PREFIX$fallbackClientId"
+        }
+    }
+
+    private fun resolveVariables(
+        operation: NormalizationOperation,
+        provided: Map<String, Any?>,
+    ): Map<String, Any?> {
+        val resolved = provided.toMutableMap()
+        for (def in operation.argumentDefinitions) {
+            if (!resolved.containsKey(def.name) && def.defaultValue != null) {
+                resolved[def.name] = def.defaultValue
+            }
+        }
+        return resolved
+    }
+
+    private fun resolveArgs(
+        args: List<NormalizationArgument>,
+        variables: Map<String, Any?>,
+    ): Map<String, Any?> {
+        if (args.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, Any?>()
+        for (arg in args) {
+            result[arg.name] = when (arg) {
+                is NormalizationArgument.Literal -> arg.value
+                is NormalizationArgument.Variable -> variables[arg.variableName]
+            }
+        }
+        return result
+    }
+}

@@ -1,0 +1,193 @@
+package io.relaykotlin.runtime.query
+
+import io.relaykotlin.runtime.store.DataID
+
+enum class OperationKind {
+    QUERY,
+    MUTATION,
+    SUBSCRIPTION,
+}
+
+data class RequestParameters(
+    val name: String,
+    val operationKind: OperationKind,
+    val id: String? = null,
+    val text: String? = null,
+)
+
+data class ConcreteRequest(
+    val params: RequestParameters,
+    val operation: NormalizationOperation,
+    val fragment: ReaderFragment,
+)
+
+// --- Reader AST (used by RelayReader for Data Masking) ---
+
+sealed interface ReaderArgument {
+    val name: String
+
+    data class Literal(override val name: String, val value: Any?) : ReaderArgument
+    data class Variable(override val name: String, val variableName: String) : ReaderArgument
+}
+
+sealed interface ReaderArgumentDefinition {
+    val name: String
+
+    data class LocalArgument(override val name: String, val defaultValue: Any? = null) : ReaderArgumentDefinition
+    data class RootArgument(override val name: String) : ReaderArgumentDefinition
+}
+
+sealed interface ReaderSelection {
+    data class ScalarField(
+        val name: String,
+        val alias: String? = null,
+        val args: List<ReaderArgument> = emptyList(),
+        val storageKey: String? = null,
+    ) : ReaderSelection {
+        val responseKey: String get() = alias ?: name
+    }
+
+    data class LinkedField(
+        val name: String,
+        val alias: String? = null,
+        val args: List<ReaderArgument> = emptyList(),
+        val storageKey: String? = null,
+        val plural: Boolean = false,
+        val concreteType: String? = null,
+        val selections: List<ReaderSelection> = emptyList(),
+    ) : ReaderSelection {
+        val responseKey: String get() = alias ?: name
+    }
+
+    data class FragmentSpread(
+        val name: String,
+        val args: List<ReaderArgument> = emptyList(),
+    ) : ReaderSelection
+
+    data class InlineFragment(
+        val type: String,
+        val selections: List<ReaderSelection> = emptyList(),
+    ) : ReaderSelection
+}
+
+data class ReaderFragment(
+    val name: String,
+    val type: String,
+    val argumentDefinitions: List<ReaderArgumentDefinition> = emptyList(),
+    val selections: List<ReaderSelection> = emptyList(),
+)
+
+// --- Normalization AST (used by RelayResponseNormalizer) ---
+
+sealed interface NormalizationArgument {
+    val name: String
+
+    data class Literal(override val name: String, val value: Any?) : NormalizationArgument
+    data class Variable(override val name: String, val variableName: String) : NormalizationArgument
+}
+
+data class NormalizationArgumentDefinition(
+    val name: String,
+    val defaultValue: Any? = null,
+)
+
+sealed interface NormalizationSelection {
+    data class ScalarField(
+        val name: String,
+        val alias: String? = null,
+        val args: List<NormalizationArgument> = emptyList(),
+        val storageKey: String? = null,
+    ) : NormalizationSelection {
+        val responseKey: String get() = alias ?: name
+    }
+
+    data class LinkedField(
+        val name: String,
+        val alias: String? = null,
+        val args: List<NormalizationArgument> = emptyList(),
+        val storageKey: String? = null,
+        val plural: Boolean = false,
+        val concreteType: String? = null,
+        val selections: List<NormalizationSelection> = emptyList(),
+    ) : NormalizationSelection {
+        val responseKey: String get() = alias ?: name
+    }
+
+    data class LinkedHandle(
+        val name: String,
+        val alias: String? = null,
+        val args: List<NormalizationArgument> = emptyList(),
+        val handle: String,
+        val key: String,
+        val filters: List<String>? = null,
+    ) : NormalizationSelection {
+        val responseKey: String get() = alias ?: name
+    }
+
+    data class InlineFragment(
+        val type: String,
+        val selections: List<NormalizationSelection> = emptyList(),
+    ) : NormalizationSelection
+
+    data class Condition(
+        val condition: String,
+        val passingValue: Boolean,
+        val selections: List<NormalizationSelection> = emptyList(),
+    ) : NormalizationSelection
+}
+
+data class NormalizationOperation(
+    val name: String,
+    val argumentDefinitions: List<NormalizationArgumentDefinition> = emptyList(),
+    val selections: List<NormalizationSelection> = emptyList(),
+)
+
+// --- Typed Relay Operation & Fragment Contracts (Data Masking) ---
+
+/**
+ * Opaque fragment reference token enforcing Relay Data Masking at compile time.
+ * Parents hold a [FragmentRef] without being able to read [TData] fields directly.
+ */
+interface FragmentRef<out TData> {
+    val __id: DataID
+    val __fragments: Map<String, Map<String, Any?>>
+}
+
+data class DefaultFragmentRef<out TData>(
+    override val __id: DataID,
+    override val __fragments: Map<String, Map<String, Any?>>,
+) : FragmentRef<TData>
+
+interface RelayQuery<TData> {
+    val request: ConcreteRequest
+    fun parseData(raw: Map<String, Any?>): TData
+}
+
+interface RelayMutation<TData> {
+    val request: ConcreteRequest
+    fun parseData(raw: Map<String, Any?>): TData
+}
+
+interface RelaySubscription<TData> {
+    val request: ConcreteRequest
+    fun parseData(raw: Map<String, Any?>): TData
+}
+
+interface RelayFragment<TKey : FragmentRef<TData>, TData> {
+    val fragment: ReaderFragment
+    fun parseData(raw: Map<String, Any?>): TData
+}
+
+data class PaginationMetadata(
+    val connectionKey: String,
+    val countVariable: String = "count",
+    val cursorVariable: String = "cursor",
+    val backwardCountVariable: String? = null,
+    val backwardCursorVariable: String? = null,
+    val connectionPath: List<String>,
+)
+
+interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {
+    val refetchQuery: RelayQuery<*>
+    val paginationMetadata: PaginationMetadata
+}

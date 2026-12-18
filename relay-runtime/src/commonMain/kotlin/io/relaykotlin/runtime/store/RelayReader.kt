@@ -1,0 +1,155 @@
+package io.relaykotlin.runtime.store
+
+import io.relaykotlin.runtime.query.ReaderArgument
+import io.relaykotlin.runtime.query.ReaderArgumentDefinition
+import io.relaykotlin.runtime.query.ReaderFragment
+import io.relaykotlin.runtime.query.ReaderSelection
+
+data class SingularReaderSelector(
+    val dataID: DataID,
+    val node: ReaderFragment,
+    val variables: Map<String, Any?> = emptyMap(),
+)
+
+data class Snapshot(
+    val data: Map<String, Any?>?,
+    val isMissingData: Boolean,
+    val seenRecords: Set<DataID>,
+    val selector: SingularReaderSelector,
+)
+
+/**
+ * Reads a [ReaderFragment] from a [RecordSource], enforcing Relay Data Masking:
+ * only fields explicitly selected in the fragment are returned, and child fragment
+ * spreads emit opaque `__id` / `__fragments` pointers instead of leaking child fields.
+ */
+class RelayReader(
+    private val recordSource: RecordSource,
+) {
+    fun read(selector: SingularReaderSelector): Snapshot {
+        val state = ReadState(
+            resolvedVariables = resolveFragmentVariables(selector.node, selector.variables),
+        )
+        val data = readLinkedRecord(selector.dataID, selector.node.selections, state)
+        return Snapshot(
+            data = data,
+            isMissingData = state.isMissingData,
+            seenRecords = state.seenRecords,
+            selector = selector,
+        )
+    }
+
+    private class ReadState(
+        val resolvedVariables: Map<String, Any?>,
+        val seenRecords: MutableSet<DataID> = mutableSetOf(),
+        var isMissingData: Boolean = false,
+    )
+
+    private fun readSelections(
+        record: Record,
+        selections: List<ReaderSelection>,
+        target: MutableMap<String, Any?>,
+        state: ReadState,
+    ) {
+        for (selection in selections) {
+            when (selection) {
+                is ReaderSelection.ScalarField -> {
+                    val key = selection.storageKey
+                        ?: StorageKey.format(selection.name, resolveArgs(selection.args, state.resolvedVariables))
+                    if (!record.fields.containsKey(key)) {
+                        state.isMissingData = true
+                        target[selection.responseKey] = null
+                    } else {
+                        target[selection.responseKey] = record.getScalar(key)
+                    }
+                }
+
+                is ReaderSelection.LinkedField -> {
+                    val key = selection.storageKey
+                        ?: StorageKey.format(selection.name, resolveArgs(selection.args, state.resolvedVariables))
+                    if (!record.fields.containsKey(key)) {
+                        state.isMissingData = true
+                        target[selection.responseKey] = null
+                    } else if (selection.plural) {
+                        val ids = record.getLinkedRecordIds(key)
+                        if (ids == null) {
+                            target[selection.responseKey] = null
+                        } else {
+                            target[selection.responseKey] = ids.map { childId ->
+                                if (childId == null) null else readLinkedRecord(childId, selection.selections, state)
+                            }
+                        }
+                    } else {
+                        val childId = record.getLinkedRecordId(key)
+                        if (childId == null) {
+                            target[selection.responseKey] = null
+                        } else {
+                            target[selection.responseKey] = readLinkedRecord(childId, selection.selections, state)
+                        }
+                    }
+                }
+
+                is ReaderSelection.FragmentSpread -> {
+                    // Data Masking: attach opaque __id and __fragments pointer, never child fields.
+                    target["__id"] = record.id
+                    @Suppress("UNCHECKED_CAST")
+                    val fragments = (target["__fragments"] as? MutableMap<String, Map<String, Any?>>)
+                        ?: mutableMapOf<String, Map<String, Any?>>().also { target["__fragments"] = it }
+                    fragments[selection.name] = resolveArgs(selection.args, state.resolvedVariables)
+                }
+
+                is ReaderSelection.InlineFragment -> {
+                    if (record.typename == selection.type || selection.type == "Node") {
+                        readSelections(record, selection.selections, target, state)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun readLinkedRecord(
+        dataID: DataID,
+        selections: List<ReaderSelection>,
+        state: ReadState,
+    ): Map<String, Any?>? {
+        state.seenRecords.add(dataID)
+        val record = recordSource.get(dataID)
+        if (record == null) {
+            if (!recordSource.isDeleted(dataID)) {
+                state.isMissingData = true
+            }
+            return null
+        }
+        val result = mutableMapOf<String, Any?>()
+        readSelections(record, selections, result, state)
+        return result
+    }
+
+    private fun resolveFragmentVariables(
+        fragment: ReaderFragment,
+        providedVariables: Map<String, Any?>,
+    ): Map<String, Any?> {
+        val resolved = providedVariables.toMutableMap()
+        for (def in fragment.argumentDefinitions) {
+            if (def is ReaderArgumentDefinition.LocalArgument && !resolved.containsKey(def.name)) {
+                resolved[def.name] = def.defaultValue
+            }
+        }
+        return resolved
+    }
+
+    private fun resolveArgs(
+        args: List<ReaderArgument>,
+        variables: Map<String, Any?>,
+    ): Map<String, Any?> {
+        if (args.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, Any?>()
+        for (arg in args) {
+            result[arg.name] = when (arg) {
+                is ReaderArgument.Literal -> arg.value
+                is ReaderArgument.Variable -> variables[arg.variableName]
+            }
+        }
+        return result
+    }
+}

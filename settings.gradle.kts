@@ -1,0 +1,22 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "relay-kotlin"
+
+include(
+    ":relay-runtime",
+    ":relay-compose",
+    ":relay-compiler-adapter",
+)
