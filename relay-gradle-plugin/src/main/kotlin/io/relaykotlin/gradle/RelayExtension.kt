@@ -1,6 +1,7 @@
 package io.relaykotlin.gradle
 
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.model.ObjectFactory
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
@@ -13,6 +14,8 @@ abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
     val artifactDirectory: DirectoryProperty = objects.directoryProperty()
 
     val outputDirectory: DirectoryProperty = objects.directoryProperty()
+
+    val schemaFile: RegularFileProperty = objects.fileProperty()
 
     val runRelayCompiler: Property<Boolean> = objects.property(Boolean::class.java)
         .convention(false)

@@ -15,8 +15,17 @@ class RelayGradlePlugin : Plugin<Project> {
             task.packageName.set(extension.packageName)
             task.artifactDirectory.set(extension.artifactDirectory)
             task.outputDirectory.set(extension.outputDirectory)
+            task.schemaFile.set(extension.schemaFile)
             task.runRelayCompiler.set(extension.runRelayCompiler)
             task.compilerCommand.set(extension.compilerCommand)
+        }
+
+        // Wire generated directory into Kotlin source sets (commonMain for KMP, main for Kotlin JVM)
+        project.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
+            wireKotlinSourceSet(project, "commonMain", generateTask)
+        }
+        project.pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            wireKotlinSourceSet(project, "main", generateTask)
         }
 
         // Wire generated task before Kotlin compilation tasks if Kotlin plugin is applied
@@ -24,6 +33,20 @@ class RelayGradlePlugin : Plugin<Project> {
             if (task.name.startsWith("compileKotlin") || task.name == "compileCommonMainKotlinMetadata") {
                 task.dependsOn(generateTask)
             }
+        }
+    }
+
+    private fun wireKotlinSourceSet(
+        project: Project,
+        sourceSetName: String,
+        generateTask: org.gradle.api.tasks.TaskProvider<GenerateRelayKotlinTask>,
+    ) {
+        val kotlinExt = project.extensions.findByName("kotlin") ?: return
+        runCatching {
+            val sourceSets = kotlinExt.javaClass.getMethod("getSourceSets").invoke(kotlinExt) as org.gradle.api.NamedDomainObjectContainer<*>
+            val ss = sourceSets.findByName(sourceSetName) ?: return
+            val kotlinSrcDirSet = ss.javaClass.getMethod("getKotlin").invoke(ss) as org.gradle.api.file.SourceDirectorySet
+            kotlinSrcDirSet.srcDir(generateTask.flatMap { it.outputDirectory })
         }
     }
 }
