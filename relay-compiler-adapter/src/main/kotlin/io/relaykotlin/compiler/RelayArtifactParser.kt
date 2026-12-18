@@ -170,6 +170,9 @@ object RelayArtifactParser {
                 }
                 ReaderSelection.CatchField(field = inner, to = to)
             }
+            "ClientExtension" -> ReaderSelection.ClientExtension(
+                selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
+            )
             else -> null
         }
     }
@@ -264,6 +267,9 @@ object RelayArtifactParser {
             "Condition" -> NormalizationSelection.Condition(
                 condition = obj["condition"]!!.jsonPrimitive.content,
                 passingValue = obj["passingValue"]!!.jsonPrimitive.boolean,
+                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+            )
+            "ClientExtension" -> NormalizationSelection.ClientExtension(
                 selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
             )
             else -> null

@@ -167,6 +167,14 @@ class RelayReader(
                         }
                     }
                 }
+
+                is ReaderSelection.ClientExtension -> {
+                    // Client-only fields must NOT mark the snapshot as missing data
+                    val prevMissing = state.isMissingData
+                    val ok = readSelections(record, selection.selections, target, state)
+                    state.isMissingData = prevMissing
+                    if (!ok) return false
+                }
             }
         }
         return true

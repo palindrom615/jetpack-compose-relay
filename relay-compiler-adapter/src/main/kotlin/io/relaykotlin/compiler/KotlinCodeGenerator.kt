@@ -196,6 +196,7 @@ object KotlinCodeGenerator {
                 is ReaderSelection.InlineFragment -> Unit
                 is ReaderSelection.RequiredField -> Unit
                 is ReaderSelection.CatchField -> Unit
+                is ReaderSelection.ClientExtension -> Unit
             }
         }
         if (spreadNames.isNotEmpty()) {
@@ -248,6 +249,7 @@ object KotlinCodeGenerator {
                 is ReaderSelection.InlineFragment -> Unit
                 is ReaderSelection.RequiredField -> Unit
                 is ReaderSelection.CatchField -> Unit
+                is ReaderSelection.ClientExtension -> Unit
             }
         }
         if (spreadNames.isNotEmpty()) {
@@ -301,6 +303,8 @@ object KotlinCodeGenerator {
             "ReaderSelection.RequiredField(field = ${emitReaderSelection(sel.field)}, action = RequiredAction.${sel.action.name}, path = ${quote(sel.path)})"
         is ReaderSelection.CatchField ->
             "ReaderSelection.CatchField(field = ${emitReaderSelection(sel.field)}, to = CatchTo.${sel.to.name})"
+        is ReaderSelection.ClientExtension ->
+            "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
     }
 
     private fun emitReaderArg(arg: ReaderArgument): String = when (arg) {
@@ -319,6 +323,8 @@ object KotlinCodeGenerator {
             "NormalizationSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
         is NormalizationSelection.Condition ->
             "NormalizationSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+        is NormalizationSelection.ClientExtension ->
+            "NormalizationSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
     }
 
     private fun emitNormArg(arg: NormalizationArgument): String = when (arg) {

@@ -98,6 +98,10 @@ sealed interface ReaderSelection {
         val field: ReaderSelection,
         val to: CatchTo = CatchTo.RESULT,
     ) : ReaderSelection
+
+    data class ClientExtension(
+        val selections: List<ReaderSelection> = emptyList(),
+    ) : ReaderSelection
 }
 
 data class ReaderFragment(
@@ -162,6 +166,10 @@ sealed interface NormalizationSelection {
     data class Condition(
         val condition: String,
         val passingValue: Boolean,
+        val selections: List<NormalizationSelection> = emptyList(),
+    ) : NormalizationSelection
+
+    data class ClientExtension(
         val selections: List<NormalizationSelection> = emptyList(),
     ) : NormalizationSelection
 }

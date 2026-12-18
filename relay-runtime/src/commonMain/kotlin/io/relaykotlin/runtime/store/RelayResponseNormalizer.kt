@@ -219,6 +219,10 @@ class RelayResponseNormalizer(
                         traverseSelections(selection.selections, record, data, variables)
                     }
                 }
+
+                is NormalizationSelection.ClientExtension -> {
+                    // Never overwrite client-only state from server payloads
+                }
             }
         }
     }
