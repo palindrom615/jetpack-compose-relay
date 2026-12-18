@@ -1,9 +1,11 @@
 package io.relaykotlin.runtime.store
 
+import io.relaykotlin.runtime.query.CatchTo
 import io.relaykotlin.runtime.query.ReaderArgument
 import io.relaykotlin.runtime.query.ReaderArgumentDefinition
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.RelayResult
 import io.relaykotlin.runtime.query.RequiredAction
 import io.relaykotlin.runtime.query.RequiredFieldMissingException
 
@@ -27,6 +29,7 @@ data class Snapshot(
  */
 class RelayReader(
     private val recordSource: RecordSource,
+    private val missingFieldHandlers: List<MissingFieldHandler> = emptyList(),
 ) {
     fun read(selector: SingularReaderSelector): Snapshot {
         val state = ReadState(
@@ -56,22 +59,40 @@ class RelayReader(
         for (selection in selections) {
             when (selection) {
                 is ReaderSelection.ScalarField -> {
-                    val key = selection.storageKey
-                        ?: StorageKey.format(selection.name, resolveArgs(selection.args, state.resolvedVariables))
+                    val resolvedArgs = resolveArgs(selection.args, state.resolvedVariables)
+                    val key = selection.storageKey ?: StorageKey.format(selection.name, resolvedArgs)
                     if (!record.fields.containsKey(key)) {
-                        state.isMissingData = true
-                        target[selection.responseKey] = null
+                        val handled = missingFieldHandlers.firstNotNullOfOrNull {
+                            it.handleScalar(selection.name, resolvedArgs, record, recordSource)
+                        }
+                        if (handled != null) {
+                            target[selection.responseKey] = handled
+                        } else {
+                            state.isMissingData = true
+                            target[selection.responseKey] = null
+                        }
                     } else {
                         target[selection.responseKey] = record.getScalar(key)
                     }
                 }
 
                 is ReaderSelection.LinkedField -> {
-                    val key = selection.storageKey
-                        ?: StorageKey.format(selection.name, resolveArgs(selection.args, state.resolvedVariables))
+                    val resolvedArgs = resolveArgs(selection.args, state.resolvedVariables)
+                    val key = selection.storageKey ?: StorageKey.format(selection.name, resolvedArgs)
                     if (!record.fields.containsKey(key)) {
-                        state.isMissingData = true
-                        target[selection.responseKey] = null
+                        val handledId = if (!selection.plural) {
+                            missingFieldHandlers.firstNotNullOfOrNull {
+                                it.handleLinked(selection.name, resolvedArgs, record, recordSource)
+                            }
+                        } else {
+                            null
+                        }
+                        if (handledId != null) {
+                            target[selection.responseKey] = readLinkedRecord(handledId, selection.selections, state)
+                        } else {
+                            state.isMissingData = true
+                            target[selection.responseKey] = null
+                        }
                     } else if (selection.plural) {
                         val ids = record.getLinkedRecordIds(key)
                         if (ids == null) {
@@ -123,9 +144,40 @@ class RelayReader(
                         }
                     }
                 }
+
+                is ReaderSelection.CatchField -> {
+                    val responseKey = extractResponseKey(selection.field)
+                    try {
+                        val ok = readSelections(record, listOf(selection.field), target, state)
+                        if (selection.to == CatchTo.RESULT && responseKey != null) {
+                            target[responseKey] = if (ok) {
+                                RelayResult.Ok(target[responseKey])
+                            } else {
+                                RelayResult.Err(listOf(RequiredFieldMissingException(responseKey)))
+                            }
+                        } else if (!ok && responseKey != null) {
+                            target[responseKey] = null
+                        }
+                    } catch (t: Throwable) {
+                        if (responseKey != null) {
+                            target[responseKey] = when (selection.to) {
+                                CatchTo.RESULT -> RelayResult.Err(listOf(t))
+                                CatchTo.NULL -> null
+                            }
+                        }
+                    }
+                }
             }
         }
         return true
+    }
+
+    private fun extractResponseKey(sel: ReaderSelection): String? = when (sel) {
+        is ReaderSelection.ScalarField -> sel.responseKey
+        is ReaderSelection.LinkedField -> sel.responseKey
+        is ReaderSelection.RequiredField -> extractResponseKey(sel.field)
+        is ReaderSelection.CatchField -> extractResponseKey(sel.field)
+        else -> null
     }
 
     private fun readLinkedRecord(

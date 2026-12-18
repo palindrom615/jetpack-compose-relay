@@ -33,6 +33,7 @@ fun interface OptimisticUpdate {
  */
 class RelayStore(
     initialSource: RecordSource = RecordSource(),
+    private val missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler),
 ) {
     private val baseSource: RecordSource = initialSource
     private val optimisticUpdates = mutableListOf<OptimisticUpdate>()
@@ -110,7 +111,7 @@ class RelayStore(
     }
 
     fun lookup(selector: SingularReaderSelector): Snapshot {
-        return RelayReader(currentSource()).read(selector)
+        return RelayReader(currentSource(), missingFieldHandlers).read(selector)
     }
 
     fun check(operation: OperationDescriptor): Availability {
@@ -204,7 +205,7 @@ class RelayStore(
 
     private fun notifySubscribers(updatedIDs: Set<DataID>) {
         val source = currentSource()
-        val reader = RelayReader(source)
+        val reader = RelayReader(source, missingFieldHandlers)
         for (sub in subscribers.toList()) {
             if (sub.snapshot.seenRecords.any { it in updatedIDs }) {
                 val next = reader.read(sub.snapshot.selector)
@@ -218,7 +219,7 @@ class RelayStore(
 
     private fun notifyAllSubscribers() {
         val source = currentSource()
-        val reader = RelayReader(source)
+        val reader = RelayReader(source, missingFieldHandlers)
         for (sub in subscribers.toList()) {
             val next = reader.read(sub.snapshot.selector)
             if (next.data != sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {

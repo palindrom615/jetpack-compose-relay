@@ -37,6 +37,16 @@ sealed interface ReaderArgumentDefinition {
     data class RootArgument(override val name: String) : ReaderArgumentDefinition
 }
 
+enum class CatchTo {
+    RESULT,
+    NULL,
+}
+
+sealed interface RelayResult<out T> {
+    data class Ok<out T>(val value: T) : RelayResult<T>
+    data class Err(val errors: List<Throwable>) : RelayResult<Nothing>
+}
+
 enum class RequiredAction {
     NONE,
     LOG,
@@ -82,6 +92,11 @@ sealed interface ReaderSelection {
         val field: ReaderSelection,
         val action: RequiredAction,
         val path: String,
+    ) : ReaderSelection
+
+    data class CatchField(
+        val field: ReaderSelection,
+        val to: CatchTo = CatchTo.RESULT,
     ) : ReaderSelection
 }
 
