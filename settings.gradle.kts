@@ -20,4 +20,5 @@ include(
     ":relay-compose",
     ":relay-compiler-adapter",
     ":relay-gradle-plugin",
+    ":sample-app",
 )
