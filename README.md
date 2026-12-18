@@ -1,24 +1,122 @@
 # jetpack-compose-relay
 
-A **Relay-compatible GraphQL client library** for **Kotlin Multiplatform (JVM / Android) + Jetpack Compose / Compose Multiplatform**, built with **Spec-Driven Development (SDD)**.
+A **Relay-compatible GraphQL client library** for **Kotlin Multiplatform (JVM / Android) + Jetpack Compose / Compose Multiplatform**, built via **Spec-Driven Development (SDD)**.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    RC["Meta relay-compiler (Rust)"] -->|".graphql.js / .graphql.json"| Adapter["relay-compiler-adapter"]
+    SDL["schema.graphql"] --> Adapter
+    Adapter -->|"Type-safe Kotlin + FragmentRef"| Plugin["relay-gradle-plugin"]
+    Plugin --> App["Jetpack Compose / KMP App"]
+    App --> Compose["relay-compose (Hooks)"]
+    Compose --> Runtime["relay-runtime (Store, GC, Reader, Normalizer)"]
+    Runtime --> HTTP["HttpGraphQLNetwork / JdkHttpTransport"]
+    Runtime --> WS["GraphQLWsSubscriptionClient / JdkWebSocketConnector"]
+    Runtime --> Cache["RelayStorePersistence / FileRecordSourceStorage"]
+```
 
 ## Modules
 
-- `relay-runtime`: Normalized GraphQL Store, Mark-and-Sweep GC, Data Masking (`RelayReader`), `RelayResponseNormalizer`, `ConnectionHandler` (`@connection`), Optimistic Updates, `RelayEnvironment`.
-- `relay-compose`: Compose hooks (`RelayEnvironmentProvider`, `useLazyLoadQuery`, `useFragment`, `usePaginationFragment`, `useMutation`, `useSubscription`).
-- `relay-compiler-adapter`: Meta `relay-compiler` (Rust) artifact parser & Kotlin code generator with compile-time Data Masking (`FragmentRef`).
+| Module | Description |
+| --- | --- |
+| `:relay-runtime` | Normalized Store, Mark-and-Sweep GC, Data Masking (`RelayReader`), `RelayResponseNormalizer`, `ConnectionHandler`, `@required`, `@catch`, `@inline`, `ClientExtension`, `@defer`/`@stream`, `OperationTracker`, `MissingFieldHandler`, HTTP & `graphql-ws` transports, Offline Persistence |
+| `:relay-compose` | `RelayEnvironmentProvider`, `useLazyLoadQuery`, `useFragment`, `usePluralFragment`, `usePaginationFragment`, `useRefetchableFragment`, `loadQuery`/`usePreloadedQuery`, `useMutation`, `useSubscription` |
+| `:relay-compiler-adapter` | Parses Meta `relay-compiler` JS/JSON artifacts + GraphQL SDL schemas and generates type-safe Kotlin models with compile-time Data Masking (`FragmentRef`) |
+| `:relay-gradle-plugin` | Gradle plugin (`id("io.relaykotlin")`) with `@CacheableTask` (`generateRelayKotlin`) and automatic Kotlin source-set wiring |
+| `:sample-app` | Executable Compose sample app demonstrating `useLazyLoadQuery`, `useFragment`, and optimistic `useMutation` |
+
+## Quick Start
+
+### 1. Apply the Gradle Plugin
+
+```kotlin
+plugins {
+    id("io.relaykotlin")
+}
+
+relay {
+    packageName.set("com.example.graphql.generated")
+    schemaFile.set(layout.projectDirectory.file("schema.graphql"))
+    artifactDirectory.set(layout.projectDirectory.dir("__generated__"))
+    runRelayCompiler.set(false) // set true to invoke Meta relay-compiler automatically
+}
+```
+
+### 2. Configure `RelayEnvironment`
+
+```kotlin
+val storage = FileRecordSourceStorage(File(cacheDir, "relay_store.json"))
+val network = Network.create(
+    fetchFn = HttpGraphQLNetwork.create(
+        url = "https://api.example.com/graphql",
+        transport = JdkHttpTransport(),
+    )::execute,
+    subscribeFn = GraphQLWsSubscriptionClient(
+        url = "wss://api.example.com/graphql",
+        connector = JdkWebSocketConnector(),
+    ).asSubscribeFunction(),
+)
+val environment = RelayEnvironment(
+    network = network,
+    store = RelayStore(storage.load()),
+)
+```
+
+### 3. Use Relay Hooks in Jetpack Compose
+
+```kotlin
+@Composable
+fun FeedScreen(environment: RelayEnvironment) {
+    RelayEnvironmentProvider(environment) {
+        when (val result = useLazyLoadQuery(FeedQuery, fetchPolicy = FetchPolicy.STORE_AND_NETWORK)) {
+            is QueryResult.Loading -> Text("Loading...")
+            is QueryResult.Error -> Text("Error: ${result.throwable.message}")
+            is QueryResult.Success -> PostCard(postRef = result.data.post)
+        }
+    }
+}
+
+@Composable
+fun PostCard(postRef: PostCard_post_Key) {
+    // Data Masking: PostCard unmasks only the fields declared in PostCard_post
+    val post = useFragment(PostCard_post, postRef)
+    val (commitLike, isInFlight) = useMutation(LikePostMutation)
+
+    Column {
+        Text(post.title)
+        Button(
+            enabled = !isInFlight,
+            onClick = {
+                commitLike(
+                    MutationConfig(
+                        variables = mapOf("id" to post.id),
+                        optimisticResponse = mapOf("likePost" to mapOf("id" to post.id, "likes" to post.likes + 1)),
+                    ),
+                )
+            },
+        ) {
+            Text("Like (${post.likes})")
+        }
+    }
+}
+```
+
+## Relay Compatibility Matrix
+
+- **Store & Caching**: Normalized `RecordSource`, Mark-and-Sweep GC (`retain`/`dispose`), `MissingFieldHandler` (`NodeMissingFieldHandler`), `OperationTracker`, Offline JSON/File Persistence
+- **Data Masking & Directives**: `FragmentRef<T>`, `@argumentDefinitions`, `@connection` (`ConnectionHandler`), `@refetchable`, `@required(action: NONE|LOG|THROW)`, `@catch(to: RESULT|NULL)`, `@inline` (`readInlineData`), `@relay(plural: true)`, `@deleteRecord`, `@appendEdge`, `@prependEdge`, `ClientExtension`, `@defer`, `@stream`
+- **Compose Hooks**: `useLazyLoadQuery` (all 4 `FetchPolicy` modes), `useFragment`, `usePluralFragment`, `usePaginationFragment`, `useRefetchableFragment`, `loadQuery` + `usePreloadedQuery`, `useMutation` (optimisticResponse, optimisticUpdater, updater), `useSubscription`
+- **Network**: HTTP GraphQL + Persisted Queries (`JdkHttpTransport`), `graphql-ws` WebSocket Subscriptions (`JdkWebSocketConnector`)
 
 ## Specifications
 
-All architecture and API contracts live in [`specs/`](./specs):
-- `specs/00-architecture.md`
-- `specs/01-relay-runtime-spec.md`
-- `specs/02-relay-compose-spec.md`
-- `specs/03-relay-compiler-adapter-spec.md`
-- `specs/04-test-plan.md`
+All 20 SDD specifications live in [`specs/`](./specs).
 
 ## Build & Test
 
 ```bash
-./gradlew check
+./gradlew check --no-configuration-cache
+./gradlew publishToMavenLocal --no-configuration-cache
 ```
