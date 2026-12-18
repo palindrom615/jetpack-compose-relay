@@ -45,6 +45,13 @@ enum class CatchTo {
 sealed interface RelayResult<out T> {
     data class Ok<out T>(val value: T) : RelayResult<T>
     data class Err(val errors: List<Throwable>) : RelayResult<Nothing>
+
+    fun getOrNull(): T? = (this as? Ok)?.value
+}
+
+inline fun <T> RelayResult<T>.getOrElse(onError: (List<Throwable>) -> T): T = when (this) {
+    is RelayResult.Ok -> value
+    is RelayResult.Err -> onError(errors)
 }
 
 enum class RequiredAction {

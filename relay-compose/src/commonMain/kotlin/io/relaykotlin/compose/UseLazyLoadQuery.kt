@@ -18,6 +18,16 @@ sealed interface QueryResult<out TData> {
     data class Error<out TData>(val throwable: Throwable, val data: TData? = null) : QueryResult<TData>
 }
 
+inline fun <TData, R> QueryResult<TData>.fold(
+    onLoading: (cachedData: TData?) -> R,
+    onError: (throwable: Throwable, cachedData: TData?) -> R,
+    onSuccess: (data: TData) -> R,
+): R = when (this) {
+    is QueryResult.Loading -> onLoading(data)
+    is QueryResult.Error -> onError(throwable, data)
+    is QueryResult.Success -> onSuccess(data)
+}
+
 /**
  * Fetches and subscribes to a [RelayQuery] in Jetpack Compose / Compose Multiplatform.
  *

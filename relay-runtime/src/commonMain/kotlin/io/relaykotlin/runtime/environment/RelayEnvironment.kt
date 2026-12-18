@@ -32,11 +32,12 @@ enum class FetchPolicy {
     STORE_ONLY,
 }
 
-class RelayEnvironment(
+open class RelayEnvironment(
     val network: Network,
     val store: RelayStore = RelayStore(),
     val handlerProvider: HandlerProvider = defaultHandlerProvider(),
     val operationTracker: OperationTracker = OperationTracker(),
+    val logger: RelayLogger? = null,
 ) {
     private val inFlightQueries = mutableMapOf<String, CompletableDeferred<GraphQLResponse>>()
 
@@ -60,6 +61,7 @@ class RelayEnvironment(
 
         val deferred = CompletableDeferred<GraphQLResponse>()
         inFlightQueries[dedupKey] = deferred
+        logger?.log(RelayLogEvent.QueryFetch(request.params.name, variables))
         return try {
             val response = network.execute(request.params, variables)
             if (response.data != null) {

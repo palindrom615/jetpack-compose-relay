@@ -241,6 +241,24 @@ class RelayStore(
 
     fun getRecordSourceSnapshot(): RecordSource = currentSource()
 
+    /**
+     * Pretty-prints the current normalized store state for Logcat / debugging.
+     */
+    fun dumpDebugString(): String = buildString {
+        val snap = currentSource()
+        appendLine("=== RelayStore (${snap.size()} records) ===")
+        for ((id, record) in snap.entries().entries.sortedBy { it.key }) {
+            if (record == null) {
+                appendLine("  $id: <DELETED>")
+            } else {
+                appendLine("  $id (${record.typename}):")
+                for ((k, v) in record.fields.entries.sortedBy { it.key }) {
+                    appendLine("    $k = $v")
+                }
+            }
+        }
+    }
+
     private fun notifySubscribers(updatedIDs: Set<DataID>) {
         val source = currentSource()
         val reader = RelayReader(source, missingFieldHandlers)

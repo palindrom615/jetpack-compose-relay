@@ -110,9 +110,30 @@ fun PostCard(postRef: PostCard_post_Key) {
 - **Compose Hooks**: `useLazyLoadQuery` (all 4 `FetchPolicy` modes), `useFragment`, `usePluralFragment`, `usePaginationFragment`, `useRefetchableFragment`, `loadQuery` + `usePreloadedQuery`, `useMutation` (optimisticResponse, optimisticUpdater, updater), `useSubscription`
 - **Network**: HTTP GraphQL + Persisted Queries (`JdkHttpTransport`), `graphql-ws` WebSocket Subscriptions (`JdkWebSocketConnector`)
 
+## Testing, `@Preview` & Debugging DX
+
+```kotlin
+// 1-line @Preview / UI test with RelayMockEnvironment + MockPayloadGenerator
+val mockEnv = createMockEnvironment()
+mockEnv.mock.queueOperationResolver { _, _ ->
+    MockPayloadGenerator.generate(
+        SampleFeedQuery.request.operation,
+        mockResolvers = mapOf("Post" to { field -> if (field == "title") "Preview Post" else null }),
+    )
+}
+
+// Kotlin DSL builder + RelayLogger + Store Inspector
+val env = relayEnvironment {
+    http("https://api.example.com/graphql", transport = JdkHttpTransport())
+    gcReleaseBufferSize = 10
+    logger = { event -> println("[Relay] $event") }
+}
+println(env.store.dumpDebugString())
+```
+
 ## Specifications
 
-All 27 SDD specifications live in [`specs/`](./specs).
+All 29 SDD specifications live in [`specs/`](./specs).
 
 ## Build & Test
 

@@ -8,6 +8,8 @@ import androidx.compose.ui.test.runComposeUiTest
 import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.testing.MockPayloadGenerator
+import io.relaykotlin.runtime.testing.createMockEnvironment
 import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
@@ -48,5 +50,23 @@ class FeedAppTest {
         onNodeWithText("Like").performClick()
         waitForIdle()
         onNodeWithText("Likes: 43").assertIsDisplayed()
+    }
+
+    @Test
+    fun previewsFeedAppInOneLineWithRelayMockEnvironment() = runComposeUiTest {
+        val mockEnv = createMockEnvironment()
+        mockEnv.mock.queueOperationResolver { _, _ ->
+            MockPayloadGenerator.generate(
+                SampleFeedQuery.request.operation,
+                mockResolvers = mapOf("Post" to { field -> if (field == "title") "Preview Post" else null }),
+            )
+        }
+
+        setContent {
+            FeedApp(mockEnv)
+        }
+        waitForIdle()
+        onNodeWithText("Preview Post").assertIsDisplayed()
+        onNodeWithText("Likes: 42").assertIsDisplayed()
     }
 }
