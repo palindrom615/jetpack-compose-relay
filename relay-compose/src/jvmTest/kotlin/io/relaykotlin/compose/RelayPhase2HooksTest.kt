@@ -113,4 +113,42 @@ class RelayPhase2HooksTest {
         assertEquals("Preloaded!", assertIs<QueryResult.Success<String>>(result).data)
         preloaded.dispose()
     }
+
+    @Test
+    fun useQueryLoaderLoadsAndDisposesPreloadedQueryOnDemand() = runComposeUiTest {
+        val query = object : RelayQuery<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("LoaderQuery", OperationKind.QUERY),
+                operation = NormalizationOperation("LoaderQuery", selections = listOf(NormalizationSelection.ScalarField("msg"))),
+                fragment = ReaderFragment("LoaderQuery", "Query", selections = listOf(ReaderSelection.ScalarField("msg"))),
+            )
+            override fun parseData(raw: Map<String, Any?>): String = (raw["msg"] as? String).orEmpty()
+        }
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ -> GraphQLResponse(data = mapOf("msg" to "Loaded via loader!")) }),
+        )
+
+        var loader: QueryLoader<String>? = null
+        var result: QueryResult<String>? = null
+
+        setContent {
+            RelayEnvironmentProvider(env) {
+                val ql = useQueryLoader(query)
+                loader = ql
+                ql.queryRef?.let { ref ->
+                    result = usePreloadedQuery(query, ref)
+                }
+            }
+        }
+        waitForIdle()
+        kotlin.test.assertNull(loader!!.queryRef)
+
+        loader!!.loadQuery(emptyMap(), FetchPolicy.NETWORK_ONLY)
+        waitUntil(timeoutMillis = 5_000L) { result is QueryResult.Success }
+        assertEquals("Loaded via loader!", assertIs<QueryResult.Success<String>>(result).data)
+
+        loader!!.disposeQuery()
+        waitForIdle()
+        kotlin.test.assertNull(loader!!.queryRef)
+    }
 }
