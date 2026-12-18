@@ -122,6 +122,7 @@ class RelayReader(
                 }
 
                 is ReaderSelection.InlineFragment -> {
+                    target["__typename"] = record.typename
                     if (record.typename == selection.type || selection.type == "Node") {
                         if (!readSelections(record, selection.selections, target, state)) {
                             return false

@@ -174,6 +174,11 @@ object KotlinCodeGenerator {
         nestedClasses: MutableList<String>,
         schema: GraphQLSchema?,
     ): String {
+        val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
+        if (inlineFragments.isNotEmpty()) {
+            return emitPolymorphicSealedHierarchy(className, parentType, selections, inlineFragments, nestedClasses, schema)
+        }
+
         val props = mutableListOf<String>()
         val spreadNames = selections.filterIsInstance<ReaderSelection.FragmentSpread>().map { it.name }
 
@@ -216,6 +221,44 @@ object KotlinCodeGenerator {
         }
     }
 
+    private fun emitPolymorphicSealedHierarchy(
+        className: String,
+        parentType: String,
+        selections: List<ReaderSelection>,
+        inlineFragments: List<ReaderSelection.InlineFragment>,
+        nestedClasses: MutableList<String>,
+        schema: GraphQLSchema?,
+    ): String {
+        val commonScalars = selections.filterIsInstance<ReaderSelection.ScalarField>()
+        val sb = StringBuilder()
+        sb.appendLine("sealed interface $className {")
+        sb.appendLine("        val __typename: String")
+        for (sf in commonScalars) {
+            val ktType = schema?.resolveFieldType(parentType, sf.name)?.toKotlinType(schema) ?: "Any?"
+            sb.appendLine("        val ${sf.responseKey}: $ktType")
+        }
+        for (inlineFrag in inlineFragments) {
+            val subProps = mutableListOf("override val __typename: String = ${quote(inlineFrag.type)}")
+            for (sf in commonScalars) {
+                val ktType = schema?.resolveFieldType(parentType, sf.name)?.toKotlinType(schema) ?: "Any?"
+                subProps.add("override val ${sf.responseKey}: $ktType")
+            }
+            for (subSel in inlineFrag.selections.filterIsInstance<ReaderSelection.ScalarField>()) {
+                val ktType = schema?.resolveFieldType(inlineFrag.type, subSel.name)?.toKotlinType(schema) ?: "Any?"
+                subProps.add("val ${subSel.responseKey}: $ktType")
+            }
+            sb.appendLine("        data class As${inlineFrag.type}(${subProps.joinToString(", ")}) : $className")
+        }
+        val unknownProps = mutableListOf("override val __typename: String")
+        for (sf in commonScalars) {
+            val ktType = schema?.resolveFieldType(parentType, sf.name)?.toKotlinType(schema) ?: "Any?"
+            unknownProps.add("override val ${sf.responseKey}: $ktType")
+        }
+        sb.appendLine("        data class Unknown(${unknownProps.joinToString(", ")}) : $className")
+        sb.append("    }")
+        return sb.toString()
+    }
+
     private fun emitParseExpression(
         className: String,
         parentType: String,
@@ -223,6 +266,32 @@ object KotlinCodeGenerator {
         rawVar: String,
         schema: GraphQLSchema?,
     ): String {
+        val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
+        if (inlineFragments.isNotEmpty()) {
+            val commonScalars = selections.filterIsInstance<ReaderSelection.ScalarField>()
+            return buildString {
+                append("when ($rawVar[\"__typename\"] as? String) { ")
+                for (inlineFrag in inlineFragments) {
+                    val args = mutableListOf<String>()
+                    for (sf in commonScalars) {
+                        val typeRef = schema?.resolveFieldType(parentType, sf.name)
+                        args.add("${sf.responseKey} = ${emitScalarParseExpr("$rawVar[${quote(sf.responseKey)}]", typeRef, schema)}")
+                    }
+                    for (subSel in inlineFrag.selections.filterIsInstance<ReaderSelection.ScalarField>()) {
+                        val typeRef = schema?.resolveFieldType(inlineFrag.type, subSel.name)
+                        args.add("${subSel.responseKey} = ${emitScalarParseExpr("$rawVar[${quote(subSel.responseKey)}]", typeRef, schema)}")
+                    }
+                    append("${quote(inlineFrag.type)} -> $className.As${inlineFrag.type}(${args.joinToString(", ")}); ")
+                }
+                val unknownArgs = mutableListOf("__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"")
+                for (sf in commonScalars) {
+                    val typeRef = schema?.resolveFieldType(parentType, sf.name)
+                    unknownArgs.add("${sf.responseKey} = ${emitScalarParseExpr("$rawVar[${quote(sf.responseKey)}]", typeRef, schema)}")
+                }
+                append("else -> $className.Unknown(${unknownArgs.joinToString(", ")}) }")
+            }
+        }
+
         val args = mutableListOf<String>()
         val spreadNames = selections.filterIsInstance<ReaderSelection.FragmentSpread>().map { it.name }
 

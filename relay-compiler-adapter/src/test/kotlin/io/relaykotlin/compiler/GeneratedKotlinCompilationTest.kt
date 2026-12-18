@@ -123,4 +123,62 @@ class GeneratedKotlinCompilationTest {
         val instance = feedQueryClass.getField("INSTANCE").get(null)
         assertNotNull(instance)
     }
+
+    @Test
+    fun polymorphicInlineFragmentGeneratesSealedInterfaceAndCompiles(@TempDir tempDir: File) {
+        val sdl = """
+            interface FeedItem { id: ID! }
+            type TextPost { id: ID! body: String! }
+            type ImagePost { id: ID! imageUrl: String! }
+        """.trimIndent()
+        val polyFragJs = """
+            "use strict";
+            var node = {
+              "kind": "Fragment",
+              "name": "FeedItem_item",
+              "type": "FeedItem",
+              "argumentDefinitions": [],
+              "selections": [
+                { "kind": "ScalarField", "name": "id", "alias": null, "args": null, "storageKey": null },
+                {
+                  "kind": "InlineFragment",
+                  "type": "TextPost",
+                  "selections": [
+                    { "kind": "ScalarField", "name": "body", "alias": null, "args": null, "storageKey": null }
+                  ]
+                },
+                {
+                  "kind": "InlineFragment",
+                  "type": "ImagePost",
+                  "selections": [
+                    { "kind": "ScalarField", "name": "imageUrl", "alias": null, "args": null, "storageKey": null }
+                  ]
+                }
+              ]
+            };
+            module.exports = node;
+        """.trimIndent()
+
+        val artifactDir = File(tempDir, "__generated__").apply { mkdirs() }
+        val srcDir = File(tempDir, "src").apply { mkdirs() }
+        val classesDir = File(tempDir, "classes").apply { mkdirs() }
+        val schemaFile = File(tempDir, "schema.graphql").apply { writeText(sdl) }
+        File(artifactDir, "FeedItem_item.graphql.js").writeText(polyFragJs)
+
+        val generated = RelayCompilerRunner().generateKotlinFromArtifacts(artifactDir, srcDir, "com.poly.relay", schemaFile)
+        val args = K2JVMCompiler().createArguments().apply {
+            destination = classesDir.absolutePath
+            classpath = System.getProperty("java.class.path")
+            freeArgs = generated.map { it.absolutePath }
+            noStdlib = true
+            jvmTarget = "21"
+        }
+        assertEquals(ExitCode.OK, K2JVMCompiler().exec(MessageCollector.NONE, Services.EMPTY, args))
+
+        val loader = URLClassLoader(arrayOf(classesDir.toURI().toURL()), this::class.java.classLoader)
+        val fragObj = loader.loadClass("com.poly.relay.FeedItem_item").getField("INSTANCE").get(null)
+        val parseMethod = fragObj.javaClass.getMethod("parseData", Map::class.java)
+        val parsed = parseMethod.invoke(fragObj, mapOf("__typename" to "TextPost", "id" to "t1", "body" to "Hello"))
+        assertEquals("com.poly.relay.FeedItem_item_Data\$AsTextPost", parsed.javaClass.name)
+    }
 }
