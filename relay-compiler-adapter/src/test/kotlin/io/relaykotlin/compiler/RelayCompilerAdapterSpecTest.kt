@@ -200,4 +200,52 @@ class RelayCompilerAdapterSpecTest {
         assertTrue(kotlinCode.contains("val viewer: Data_Viewer?"))
         assertTrue(kotlinCode.contains("NormalizationSelection.LinkedField"))
     }
+
+    @Test
+    fun parsesRequiredCatchAndRefetchableConnectionMetadata() {
+        val paginationFragJson = """
+            {
+              "kind": "Fragment",
+              "name": "FeedList_query",
+              "type": "Query",
+              "argumentDefinitions": [],
+              "metadata": {
+                "refetch": {
+                  "operation": "FeedListRefetchQuery.graphql",
+                  "connection": {
+                    "key": "FeedList_posts",
+                    "path": ["posts"],
+                    "forward": { "count": "count", "cursor": "cursor" },
+                    "backward": null
+                  }
+                }
+              },
+              "selections": [
+                {
+                  "kind": "RequiredField",
+                  "action": "THROW",
+                  "path": "title",
+                  "field": { "kind": "ScalarField", "name": "title", "alias": null, "args": null, "storageKey": null }
+                },
+                {
+                  "kind": "CatchField",
+                  "to": "RESULT",
+                  "field": { "kind": "ScalarField", "name": "subtitle", "alias": null, "args": null, "storageKey": null }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = RelayArtifactParser.parse(paginationFragJson)
+        val frag = assertIs<ParsedRelayArtifact.FragmentArtifact>(parsed)
+        assertEquals("FeedListRefetchQuery", frag.refetchMetadata?.refetchQueryName)
+        assertEquals("FeedList_posts", frag.refetchMetadata?.pagination?.connectionKey)
+        assertEquals(listOf("posts"), frag.refetchMetadata?.pagination?.connectionPath)
+
+        val kotlinCode = KotlinCodeGenerator.generate(parsed, "com.example.feed")
+        assertTrue(kotlinCode.contains("RelayPaginationFragment<FeedList_query_Key, FeedList_query_Data>"))
+        assertTrue(kotlinCode.contains("override val refetchQuery: RelayQuery<*> = FeedListRefetchQuery"))
+        assertTrue(kotlinCode.contains("ReaderSelection.RequiredField"))
+        assertTrue(kotlinCode.contains("ReaderSelection.CatchField"))
+    }
 }

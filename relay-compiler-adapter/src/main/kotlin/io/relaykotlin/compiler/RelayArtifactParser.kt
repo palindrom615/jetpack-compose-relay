@@ -1,16 +1,19 @@
 package io.relaykotlin.compiler
 
+import io.relaykotlin.runtime.query.CatchTo
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationArgumentDefinition
 import io.relaykotlin.runtime.query.NormalizationOperation
 import io.relaykotlin.runtime.query.NormalizationSelection
 import io.relaykotlin.runtime.query.OperationKind
+import io.relaykotlin.runtime.query.PaginationMetadata
 import io.relaykotlin.runtime.query.ReaderArgument
 import io.relaykotlin.runtime.query.ReaderArgumentDefinition
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
 import io.relaykotlin.runtime.query.RequestParameters
+import io.relaykotlin.runtime.query.RequiredAction
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -25,9 +28,17 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+data class ParsedRefetchMetadata(
+    val refetchQueryName: String,
+    val pagination: PaginationMetadata? = null,
+)
+
 sealed interface ParsedRelayArtifact {
     data class RequestArtifact(val request: ConcreteRequest) : ParsedRelayArtifact
-    data class FragmentArtifact(val fragment: ReaderFragment) : ParsedRelayArtifact
+    data class FragmentArtifact(
+        val fragment: ReaderFragment,
+        val refetchMetadata: ParsedRefetchMetadata? = null,
+    ) : ParsedRelayArtifact
 }
 
 /**
@@ -45,7 +56,10 @@ object RelayArtifactParser {
 
         return when (kind) {
             "Request" -> ParsedRelayArtifact.RequestArtifact(parseConcreteRequest(root))
-            "Fragment" -> ParsedRelayArtifact.FragmentArtifact(parseReaderFragment(root))
+            "Fragment" -> ParsedRelayArtifact.FragmentArtifact(
+                fragment = parseReaderFragment(root),
+                refetchMetadata = parseRefetchMetadata(root["metadata"]?.takeUnless { it is JsonNull }?.jsonObject),
+            )
             else -> error("Unsupported Relay artifact kind: $kind")
         }
     }
@@ -135,8 +149,53 @@ object RelayArtifactParser {
                 type = obj["type"]!!.jsonPrimitive.content,
                 selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
             )
+            "RequiredField" -> {
+                val inner = parseReaderSelection(obj["field"]!!.jsonObject) ?: return null
+                val action = when (obj["action"]?.jsonPrimitive?.content?.uppercase()) {
+                    "THROW" -> RequiredAction.THROW
+                    "LOG" -> RequiredAction.LOG
+                    else -> RequiredAction.NONE
+                }
+                ReaderSelection.RequiredField(
+                    field = inner,
+                    action = action,
+                    path = obj["path"]?.jsonPrimitive?.content ?: "",
+                )
+            }
+            "CatchField" -> {
+                val inner = parseReaderSelection(obj["field"]!!.jsonObject) ?: return null
+                val to = when (obj["to"]?.jsonPrimitive?.content?.uppercase()) {
+                    "NULL" -> CatchTo.NULL
+                    else -> CatchTo.RESULT
+                }
+                ReaderSelection.CatchField(field = inner, to = to)
+            }
             else -> null
         }
+    }
+
+    private fun parseRefetchMetadata(metadata: JsonObject?): ParsedRefetchMetadata? {
+        val refetch = metadata?.get("refetch")?.takeUnless { it is JsonNull }?.jsonObject ?: return null
+        val opName = refetch["operation"]?.jsonPrimitive?.content
+            ?.removeSuffix(".graphql")
+            ?: return null
+        val connObj = refetch["connection"]?.takeUnless { it is JsonNull }?.jsonObject
+        val pagination = if (connObj != null) {
+            val path = connObj["path"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
+            val forward = connObj["forward"]?.takeUnless { it is JsonNull }?.jsonObject
+            val backward = connObj["backward"]?.takeUnless { it is JsonNull }?.jsonObject
+            PaginationMetadata(
+                connectionKey = connObj["key"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: path.joinToString("_"),
+                countVariable = forward?.get("count")?.jsonPrimitive?.content ?: "count",
+                cursorVariable = forward?.get("cursor")?.jsonPrimitive?.content ?: "cursor",
+                backwardCountVariable = backward?.get("count")?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                backwardCursorVariable = backward?.get("cursor")?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                connectionPath = path,
+            )
+        } else {
+            null
+        }
+        return ParsedRefetchMetadata(refetchQueryName = opName, pagination = pagination)
     }
 
     private fun parseReaderArg(obj: JsonObject): ReaderArgument {

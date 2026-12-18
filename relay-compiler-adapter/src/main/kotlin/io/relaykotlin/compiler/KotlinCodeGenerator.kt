@@ -18,15 +18,25 @@ object KotlinCodeGenerator {
 
     fun generate(artifact: ParsedRelayArtifact, packageName: String): String = when (artifact) {
         is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName)
-        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, packageName)
+        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName)
     }
 
-    private fun generateFragment(fragment: ReaderFragment, packageName: String): String {
+    private fun generateFragment(
+        fragment: ReaderFragment,
+        refetchMetadata: ParsedRefetchMetadata?,
+        packageName: String,
+    ): String {
         val name = fragment.name
         val dataClassName = "${name}_Data"
         val keyInterfaceName = "${name}_Key"
         val nestedClasses = mutableListOf<String>()
         val rootClass = emitDataClass(dataClassName, fragment.selections, nestedClasses)
+
+        val superInterface = when {
+            refetchMetadata?.pagination != null -> "RelayPaginationFragment<$keyInterfaceName, $dataClassName>"
+            refetchMetadata != null -> "RelayRefetchableFragment<$keyInterfaceName, $dataClassName>"
+            else -> "RelayFragment<$keyInterfaceName, $dataClassName>"
+        }
 
         return buildString {
             appendLine("package $packageName")
@@ -41,7 +51,21 @@ object KotlinCodeGenerator {
             }
             appendLine(rootClass)
             appendLine()
-            appendLine("object $name : RelayFragment<$keyInterfaceName, $dataClassName> {")
+            appendLine("object $name : $superInterface {")
+            if (refetchMetadata != null) {
+                appendLine("    override val refetchQuery: RelayQuery<*> = ${refetchMetadata.refetchQueryName}")
+                val p = refetchMetadata.pagination
+                if (p != null) {
+                    appendLine("    override val paginationMetadata: PaginationMetadata = PaginationMetadata(")
+                    appendLine("        connectionKey = ${quote(p.connectionKey)},")
+                    appendLine("        countVariable = ${quote(p.countVariable)},")
+                    appendLine("        cursorVariable = ${quote(p.cursorVariable)},")
+                    appendLine("        backwardCountVariable = ${quoteOrNull(p.backwardCountVariable)},")
+                    appendLine("        backwardCursorVariable = ${quoteOrNull(p.backwardCursorVariable)},")
+                    appendLine("        connectionPath = listOf(${p.connectionPath.joinToString(", ") { quote(it) }}),")
+                    appendLine("    )")
+                }
+            }
             appendLine("    override val fragment: ReaderFragment = ${emitReaderFragment(fragment, indent = "    ")}")
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
