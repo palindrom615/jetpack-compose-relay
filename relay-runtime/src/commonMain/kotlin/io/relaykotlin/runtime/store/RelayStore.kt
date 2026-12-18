@@ -42,6 +42,7 @@ class RelayStore(
     private val baseSource: RecordSource = initialSource
     private val optimisticUpdates = mutableListOf<OptimisticUpdate>()
     private val subscribers = mutableSetOf<Subscription>()
+    private val subscribersByRecord = mutableMapOf<DataID, MutableSet<Subscription>>()
     private val retainedRoots = mutableMapOf<DataID, Int>()
     private val releaseBuffer = ArrayDeque<DataID>()
     private var globalEpoch: Long = 0L
@@ -55,12 +56,12 @@ class RelayStore(
 
     private fun currentSource(): RecordSource {
         if (optimisticUpdates.isEmpty()) return baseSource
-        val layered = RecordSource(baseSource.entries())
-        val proxy = RecordSourceProxy(layered)
+        val overlay = OverlayRecordSource(baseSource)
+        val proxy = RecordSourceProxy(overlay)
         for (update in optimisticUpdates) {
             update.apply(proxy)
         }
-        return layered
+        return overlay
     }
 
     fun invalidateStore() {
@@ -105,20 +106,20 @@ class RelayStore(
     }
 
     fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
-        val working = RecordSource(baseSource.entries())
-        val before = baseSource.entries()
-        updater(RecordSourceProxy(working))
+        val overlay = OverlayRecordSource(baseSource)
+        updater(RecordSourceProxy(overlay))
+        val delta = overlay.deltaEntries()
+        if (delta.isEmpty()) return
         val updatedIDs = mutableSetOf<DataID>()
-        val allIds = before.keys + working.getRecordIDs()
-        for (id in allIds) {
-            val prev = before[id]
-            val next = working.get(id)
-            if (prev != next) {
-                if (next == null) {
+        for ((id, next) in delta) {
+            val prev = baseSource.get(id)
+            if (next == null) {
+                if (!baseSource.isDeleted(id)) {
                     baseSource.delete(id)
-                } else {
-                    baseSource.set(id, next.copyDeep())
+                    updatedIDs.add(id)
                 }
+            } else if (prev != next) {
+                baseSource.set(id, next)
                 updatedIDs.add(id)
             }
         }
@@ -155,7 +156,46 @@ class RelayStore(
     fun subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable {
         val sub = Subscription(snapshot, callback)
         subscribers.add(sub)
-        return Disposable { subscribers.remove(sub) }
+        indexSubscription(sub, snapshot.seenRecords)
+        return Disposable {
+            if (subscribers.remove(sub)) {
+                unindexSubscription(sub, sub.snapshot.seenRecords)
+            }
+        }
+    }
+
+    private fun indexSubscription(sub: Subscription, recordIDs: Set<DataID>) {
+        for (id in recordIDs) {
+            subscribersByRecord.getOrPut(id) { mutableSetOf() }.add(sub)
+        }
+    }
+
+    private fun unindexSubscription(sub: Subscription, recordIDs: Set<DataID>) {
+        for (id in recordIDs) {
+            val set = subscribersByRecord[id]
+            if (set != null) {
+                set.remove(sub)
+                if (set.isEmpty()) subscribersByRecord.remove(id)
+            }
+        }
+    }
+
+    private fun updateSubscriptionIndex(sub: Subscription, prevSeen: Set<DataID>, nextSeen: Set<DataID>) {
+        if (prevSeen == nextSeen) return
+        for (removed in prevSeen) {
+            if (removed !in nextSeen) {
+                val set = subscribersByRecord[removed]
+                if (set != null) {
+                    set.remove(sub)
+                    if (set.isEmpty()) subscribersByRecord.remove(removed)
+                }
+            }
+        }
+        for (added in nextSeen) {
+            if (added !in prevSeen) {
+                subscribersByRecord.getOrPut(added) { mutableSetOf() }.add(sub)
+            }
+        }
     }
 
     fun retain(operation: OperationDescriptor): Disposable {
@@ -260,23 +300,29 @@ class RelayStore(
     }
 
     private fun notifySubscribers(updatedIDs: Set<DataID>) {
+        if (updatedIDs.isEmpty() || subscribers.isEmpty()) return
+        val affected = mutableSetOf<Subscription>()
+        for (id in updatedIDs) {
+            subscribersByRecord[id]?.let { affected.addAll(it) }
+        }
+        if (affected.isEmpty()) return
         val source = currentSource()
         val reader = RelayReader(source, missingFieldHandlers)
-        for (sub in subscribers.toList()) {
-            if (sub.snapshot.seenRecords.any { it in updatedIDs }) {
-                val rawNext = reader.read(sub.snapshot.selector)
-                @Suppress("UNCHECKED_CAST")
-                val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
-                val next = rawNext.copy(data = recycledData)
-                if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
-                    sub.snapshot = next
-                    sub.callback(next)
-                }
+        for (sub in affected) {
+            val rawNext = reader.read(sub.snapshot.selector)
+            @Suppress("UNCHECKED_CAST")
+            val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
+            val next = rawNext.copy(data = recycledData)
+            updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
+            if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
+                sub.snapshot = next
+                sub.callback(next)
             }
         }
     }
 
     private fun notifyAllSubscribers() {
+        if (subscribers.isEmpty()) return
         val source = currentSource()
         val reader = RelayReader(source, missingFieldHandlers)
         for (sub in subscribers.toList()) {
@@ -284,6 +330,7 @@ class RelayStore(
             @Suppress("UNCHECKED_CAST")
             val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
             val next = rawNext.copy(data = recycledData)
+            updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
             if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
                 sub.snapshot = next
                 sub.callback(next)

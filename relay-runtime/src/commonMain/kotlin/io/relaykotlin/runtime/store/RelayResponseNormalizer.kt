@@ -24,7 +24,7 @@ class RecordProxy(
 
     fun getLinkedRecord(name: String, args: Map<String, Any?>? = null): RecordProxy? {
         val id = record.getLinkedRecordId(StorageKey.format(name, args)) ?: return null
-        val target = source.get(id) ?: return null
+        val target = source.getForWrite(id) ?: return null
         return RecordProxy(source, target)
     }
 
@@ -35,7 +35,7 @@ class RecordProxy(
 
     fun getLinkedRecords(name: String, args: Map<String, Any?>? = null): List<RecordProxy?>? {
         val ids = record.getLinkedRecordIds(StorageKey.format(name, args)) ?: return null
-        return ids.map { id -> id?.let { source.get(it)?.let { r -> RecordProxy(source, r) } } }
+        return ids.map { id -> id?.let { source.getForWrite(it)?.let { r -> RecordProxy(source, r) } } }
     }
 
     fun setLinkedRecords(records: List<RecordProxy?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
@@ -45,7 +45,7 @@ class RecordProxy(
 
     fun getLinkedRecordByStorageKey(storageKey: String): RecordProxy? {
         val id = record.getLinkedRecordId(storageKey) ?: return null
-        val target = source.get(id) ?: return null
+        val target = source.getForWrite(id) ?: return null
         return RecordProxy(source, target)
     }
 
@@ -71,10 +71,10 @@ class RecordSourceProxy(
     val source: RecordSource,
 ) {
     fun get(dataID: DataID): RecordProxy? =
-        source.get(dataID)?.let { RecordProxy(source, it) }
+        source.getForWrite(dataID)?.let { RecordProxy(source, it) }
 
     fun getRoot(): RecordProxy {
-        val root = source.get(ROOT_ID) ?: Record(ROOT_ID, ROOT_TYPE).also { source.set(ROOT_ID, it) }
+        val root = source.getForWrite(ROOT_ID) ?: Record(ROOT_ID, ROOT_TYPE).also { source.set(ROOT_ID, it) }
         return RecordProxy(source, root)
     }
 
@@ -128,7 +128,7 @@ class RelayResponseNormalizer(
         rootType: String = ROOT_TYPE,
     ): NormalizationResult {
         val resolvedVariables = resolveVariables(operation, variables)
-        val rootRecord = recordSource.get(rootID) ?: Record(rootID, rootType).also {
+        val rootRecord = recordSource.getForWrite(rootID) ?: Record(rootID, rootType).also {
             recordSource.set(rootID, it)
         }
         traverseSelections(operation.selections, rootRecord, data, resolvedVariables)
@@ -167,7 +167,7 @@ class RelayResponseNormalizer(
                                 } else {
                                     val childId = resolveDataID(item, "${record.id}:$storageKey:$index")
                                     val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
-                                    val childRecord = recordSource.get(childId) ?: Record(childId, childType).also {
+                                    val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
                                         recordSource.set(childId, it)
                                     }
                                     traverseSelections(selection.selections, childRecord, item, variables)
@@ -184,7 +184,7 @@ class RelayResponseNormalizer(
                         } else {
                             val childId = resolveDataID(item, "${record.id}:$storageKey")
                             val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
-                            val childRecord = recordSource.get(childId) ?: Record(childId, childType).also {
+                            val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
                                 recordSource.set(childId, it)
                             }
                             traverseSelections(selection.selections, childRecord, item, variables)

@@ -48,36 +48,85 @@ data class Record(
 /**
  * In-memory map of DataID -> Record? (null indicates explicit deletion).
  */
-class RecordSource(
+open class RecordSource(
     initialRecords: Map<DataID, Record?> = emptyMap(),
 ) {
-    private val records: MutableMap<DataID, Record?> = initialRecords.mapValues { (_, v) ->
+    protected val records: MutableMap<DataID, Record?> = initialRecords.mapValues { (_, v) ->
         v?.copyDeep()
     }.toMutableMap()
 
-    fun get(dataID: DataID): Record? = records[dataID]
+    open fun get(dataID: DataID): Record? = records[dataID]
 
-    fun has(dataID: DataID): Boolean = records.containsKey(dataID)
+    /**
+     * Returns a mutable [Record] for writing. For [OverlayRecordSource], performs
+     * copy-on-write for only this single [dataID] without copying the rest of the store.
+     */
+    open fun getForWrite(dataID: DataID): Record? = records[dataID]
 
-    fun isDeleted(dataID: DataID): Boolean = records.containsKey(dataID) && records[dataID] == null
+    open fun has(dataID: DataID): Boolean = records.containsKey(dataID)
 
-    fun set(dataID: DataID, record: Record) {
+    open fun isDeleted(dataID: DataID): Boolean = records.containsKey(dataID) && records[dataID] == null
+
+    open fun set(dataID: DataID, record: Record) {
         records[dataID] = record
     }
 
-    fun delete(dataID: DataID) {
+    open fun delete(dataID: DataID) {
         records[dataID] = null
     }
 
-    fun remove(dataID: DataID) {
+    open fun remove(dataID: DataID) {
         records.remove(dataID)
     }
 
-    fun getRecordIDs(): Set<DataID> = records.keys.toSet()
+    open fun getRecordIDs(): Set<DataID> = records.keys.toSet()
 
-    fun entries(): Map<DataID, Record?> = records.toMap()
+    open fun entries(): Map<DataID, Record?> = records.toMap()
 
-    fun size(): Int = records.size
+    open fun size(): Int = records.size
+}
+
+/**
+ * Zero-copy layered [RecordSource] that records only mutated/deleted [DataID]s in a sparse
+ * delta map and falls through to [base] in O(1) for all untouched records.
+ */
+class OverlayRecordSource(
+    private val base: RecordSource,
+) : RecordSource() {
+
+    override fun get(dataID: DataID): Record? =
+        if (records.containsKey(dataID)) records[dataID] else base.get(dataID)
+
+    override fun getForWrite(dataID: DataID): Record? {
+        if (records.containsKey(dataID)) return records[dataID]
+        val baseRec = base.get(dataID) ?: return null
+        val copy = baseRec.copyDeep()
+        records[dataID] = copy
+        return copy
+    }
+
+    override fun has(dataID: DataID): Boolean =
+        records.containsKey(dataID) || base.has(dataID)
+
+    override fun isDeleted(dataID: DataID): Boolean =
+        if (records.containsKey(dataID)) records[dataID] == null else base.isDeleted(dataID)
+
+    override fun getRecordIDs(): Set<DataID> = base.getRecordIDs() + records.keys
+
+    override fun entries(): Map<DataID, Record?> {
+        val merged = base.entries().toMutableMap()
+        merged.putAll(records)
+        return merged
+    }
+
+    override fun size(): Int = getRecordIDs().size
+
+    /**
+     * Returns ONLY the records created, mutated, or deleted in this overlay.
+     */
+    fun deltaEntries(): Map<DataID, Record?> = records.toMap()
+
+    fun toDeltaRecordSource(): RecordSource = RecordSource(records)
 }
 
 /**

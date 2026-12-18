@@ -14,6 +14,7 @@ import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.store.HandlerProvider
 import io.relaykotlin.runtime.store.OperationTracker
 import io.relaykotlin.runtime.store.OptimisticUpdate
+import io.relaykotlin.runtime.store.OverlayRecordSource
 import io.relaykotlin.runtime.store.ROOT_ID
 import io.relaykotlin.runtime.store.Record
 import io.relaykotlin.runtime.store.RecordSource
@@ -227,13 +228,13 @@ open class RelayEnvironment(
         data: Map<String, Any?>,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
     ) {
-        val workingSource = RecordSource(store.getRecordSourceSnapshot().entries())
-        val normalizer = RelayResponseNormalizer(workingSource)
+        val overlay = OverlayRecordSource(store.getRecordSourceSnapshot())
+        val normalizer = RelayResponseNormalizer(overlay)
         val result = normalizer.normalize(request.operation, variables, data)
-        val proxy = RecordSourceProxy(workingSource)
+        val proxy = RecordSourceProxy(overlay)
         applyHandlers(proxy, result.handlePayloads)
         updater?.invoke(proxy, data)
-        store.publish(workingSource)
+        store.publish(overlay.toDeltaRecordSource())
     }
 
     private fun applyHandlers(
