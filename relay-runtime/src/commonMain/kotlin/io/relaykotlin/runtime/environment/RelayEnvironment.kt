@@ -11,6 +11,7 @@ import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.store.CLIENT_ID_PREFIX
 import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.store.HandlerProvider
+import io.relaykotlin.runtime.store.OperationTracker
 import io.relaykotlin.runtime.store.OptimisticUpdate
 import io.relaykotlin.runtime.store.ROOT_ID
 import io.relaykotlin.runtime.store.Record
@@ -32,6 +33,7 @@ class RelayEnvironment(
     val network: Network,
     val store: RelayStore = RelayStore(),
     val handlerProvider: HandlerProvider = defaultHandlerProvider(),
+    val operationTracker: OperationTracker = OperationTracker(),
 ) {
     suspend fun execute(
         request: ConcreteRequest,
