@@ -300,4 +300,72 @@ class RelayComposeHooksTest {
         waitForIdle()
         assertEquals(true, completedValue)
     }
+
+    @Test
+    fun useLazyLoadQueryStoreOnlyMissingReturnsErrorAndStoreAndNetworkPreservesCachedDataOnError() = runComposeUiTest {
+        // 1. STORE_ONLY when store is empty -> Error
+        val emptyEnv = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ -> GraphQLResponse(data = mapOf("greeting" to "Net")) }),
+        )
+        var emptyResult: QueryResult<String>? = null
+        setContent {
+            RelayEnvironmentProvider(emptyEnv) {
+                emptyResult = useLazyLoadQuery(GreetingQuery, fetchPolicy = FetchPolicy.STORE_ONLY)
+            }
+        }
+        waitForIdle()
+        assertIs<QueryResult.Error<String>>(emptyResult)
+    }
+
+    @Test
+    fun useLazyLoadQueryStoreAndNetworkReturnsCachedDataOnNetworkError() = runComposeUiTest {
+        val store = RelayStore(
+            RecordSource(mapOf(ROOT_ID to Record(ROOT_ID, ROOT_TYPE, mutableMapOf("greeting" to RecordValue.ScalarValue("Cached"))))),
+        )
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ -> throw RuntimeException("Offline") }),
+            store = store,
+        )
+        var result: QueryResult<String>? = null
+        setContent {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(GreetingQuery, fetchPolicy = FetchPolicy.STORE_AND_NETWORK)
+            }
+        }
+        waitForIdle()
+        val err = assertIs<QueryResult.Error<String>>(result)
+        assertEquals("Offline", err.throwable.message)
+        assertEquals("Cached", err.data, "STORE_AND_NETWORK error must preserve cached data")
+    }
+
+    @Test
+    fun useMutationErrorCallsOnErrorAndResetsIsInFlight() = runComposeUiTest {
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ -> throw IllegalStateException("Boom") }),
+        )
+        val mutation = object : RelayMutation<Boolean> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("FailMutation", OperationKind.MUTATION),
+                operation = NormalizationOperation("FailMutation"),
+                fragment = ReaderFragment("FailMutation", "Mutation"),
+            )
+            override fun parseData(raw: Map<String, Any?>): Boolean = false
+        }
+        var commitFn: MutationCommit<Boolean>? = null
+        var inFlight = false
+        var caughtError: Throwable? = null
+
+        setContent {
+            RelayEnvironmentProvider(env) {
+                val (commit, loading) = useMutation(mutation)
+                commitFn = commit
+                inFlight = loading
+            }
+        }
+        waitForIdle()
+        commitFn!!.invoke(MutationConfig(onError = { caughtError = it }))
+        waitForIdle()
+        assertEquals("Boom", caughtError?.message)
+        assertFalse(inFlight)
+    }
 }

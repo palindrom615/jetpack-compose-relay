@@ -136,5 +136,68 @@ class RelayCompilerAdapterSpecTest {
         val kotlinCode = KotlinCodeGenerator.generate(parsed, "com.example.mutations")
         assertTrue(kotlinCode.contains("object CreatePostMutation : RelayMutation<CreatePostMutation.Data>"))
         assertTrue(kotlinCode.contains("id = \"hash-123\""))
+        assertTrue(kotlinCode.contains("NormalizationSelection.LinkedHandle"))
+    }
+
+    @Test
+    fun generatesNestedDataClassesForLinkedFieldsWithFragmentSpread() {
+        val nestedQueryJson = """
+            {
+              "kind": "Request",
+              "params": {
+                "name": "ViewerFeedQuery",
+                "operationKind": "query",
+                "id": null,
+                "text": "query ViewerFeedQuery { viewer { id posts { id } } }"
+              },
+              "operation": {
+                "kind": "Operation",
+                "name": "ViewerFeedQuery",
+                "argumentDefinitions": [],
+                "selections": [
+                  {
+                    "kind": "LinkedField",
+                    "name": "viewer",
+                    "alias": null,
+                    "args": null,
+                    "storageKey": null,
+                    "plural": false,
+                    "concreteType": "Viewer",
+                    "selections": [
+                      { "kind": "ScalarField", "name": "id", "alias": null, "args": null, "storageKey": null }
+                    ]
+                  }
+                ]
+              },
+              "fragment": {
+                "kind": "Fragment",
+                "name": "ViewerFeedQuery",
+                "type": "Query",
+                "argumentDefinitions": [],
+                "selections": [
+                  {
+                    "kind": "LinkedField",
+                    "name": "viewer",
+                    "alias": null,
+                    "args": null,
+                    "storageKey": null,
+                    "plural": false,
+                    "concreteType": "Viewer",
+                    "selections": [
+                      { "kind": "ScalarField", "name": "id", "alias": null, "args": null, "storageKey": null },
+                      { "kind": "FragmentSpread", "name": "ViewerHeader_viewer", "args": null }
+                    ]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = RelayArtifactParser.parse(nestedQueryJson)
+        val kotlinCode = KotlinCodeGenerator.generate(parsed, "com.example.feed")
+        assertTrue(kotlinCode.contains("data class Data_Viewer("))
+        assertTrue(kotlinCode.contains("ViewerHeader_viewer_Key"))
+        assertTrue(kotlinCode.contains("val viewer: Data_Viewer?"))
+        assertTrue(kotlinCode.contains("NormalizationSelection.LinkedField"))
     }
 }
