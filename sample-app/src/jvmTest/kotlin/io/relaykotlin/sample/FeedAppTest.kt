@@ -69,4 +69,26 @@ class FeedAppTest {
         onNodeWithText("Preview Post").assertIsDisplayed()
         onNodeWithText("Likes: 42").assertIsDisplayed()
     }
+
+    @Test
+    fun rendersLiveSubscriptionBannerAlongsideFeed() = runComposeUiTest {
+        val env = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ ->
+                    GraphQLResponse(
+                        data = mapOf("featuredPost" to mapOf("id" to "p1", "title" to "Live Feed", "likes" to 1)),
+                    )
+                },
+                subscribeFn = { _, _ ->
+                    kotlinx.coroutines.flow.flowOf(GraphQLResponse(data = mapOf("banner" to "New post arrived!")))
+                },
+            ),
+        )
+        setContent {
+            FeedApp(env, enableLiveBanner = true)
+        }
+        waitForIdle()
+        onNodeWithText("Live: New post arrived!").assertIsDisplayed()
+        onNodeWithText("Live Feed").assertIsDisplayed()
+    }
 }

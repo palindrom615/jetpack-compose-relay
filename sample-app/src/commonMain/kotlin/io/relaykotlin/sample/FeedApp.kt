@@ -4,12 +4,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import io.relaykotlin.compose.MutationConfig
 import io.relaykotlin.compose.QueryResult
 import io.relaykotlin.compose.RelayEnvironmentProvider
 import io.relaykotlin.compose.useFragment
 import io.relaykotlin.compose.useLazyLoadQuery
 import io.relaykotlin.compose.useMutation
+import io.relaykotlin.compose.useSubscription
 import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.DefaultFragmentRef
@@ -22,6 +27,7 @@ import io.relaykotlin.runtime.query.ReaderSelection
 import io.relaykotlin.runtime.query.RelayFragment
 import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelaySubscription
 import io.relaykotlin.runtime.query.RequestParameters
 
 data class PostCardData(val id: String, val title: String, val likes: Int)
@@ -109,13 +115,32 @@ object LikePostMutation : RelayMutation<Int> {
     override fun parseData(raw: Map<String, Any?>): Int = 0
 }
 
+object LiveBannerSubscription : RelaySubscription<String> {
+    override val request = ConcreteRequest(
+        params = RequestParameters("LiveBannerSubscription", OperationKind.SUBSCRIPTION),
+        operation = NormalizationOperation("LiveBannerSubscription", selections = listOf(NormalizationSelection.ScalarField("banner"))),
+        fragment = ReaderFragment("LiveBannerSubscription", "Subscription", selections = listOf(ReaderSelection.ScalarField("banner"))),
+    )
+    override fun parseData(raw: Map<String, Any?>): String = (raw["banner"] as? String).orEmpty()
+}
+
 @Composable
-fun FeedApp(environment: RelayEnvironment) {
+fun FeedApp(
+    environment: RelayEnvironment,
+    enableLiveBanner: Boolean = false,
+) {
     RelayEnvironmentProvider(environment) {
-        when (val result = useLazyLoadQuery(SampleFeedQuery)) {
-            is QueryResult.Loading -> Text("Loading...")
-            is QueryResult.Error -> Text("Error: ${result.throwable.message}")
-            is QueryResult.Success -> PostCard(postRef = result.data)
+        Column {
+            if (enableLiveBanner) {
+                var banner by remember { mutableStateOf<String?>(null) }
+                useSubscription(LiveBannerSubscription, onNext = { banner = it })
+                banner?.let { Text("Live: $it") }
+            }
+            when (val result = useLazyLoadQuery(SampleFeedQuery)) {
+                is QueryResult.Loading -> Text("Loading...")
+                is QueryResult.Error -> Text("Error: ${result.throwable.message}")
+                is QueryResult.Success -> PostCard(postRef = result.data)
+            }
         }
     }
 }
