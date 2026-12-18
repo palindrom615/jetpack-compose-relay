@@ -1,0 +1,78 @@
+package io.relaykotlin.runtime
+
+import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.query.NormalizationOperation
+import io.relaykotlin.runtime.query.OperationKind
+import io.relaykotlin.runtime.query.ReaderFragment
+import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.RequestParameters
+import io.relaykotlin.runtime.store.Availability
+import io.relaykotlin.runtime.store.FileRecordSourceStorage
+import io.relaykotlin.runtime.store.OperationDescriptor
+import io.relaykotlin.runtime.store.ROOT_ID
+import io.relaykotlin.runtime.store.ROOT_TYPE
+import io.relaykotlin.runtime.store.Record
+import io.relaykotlin.runtime.store.RecordSource
+import io.relaykotlin.runtime.store.RecordValue
+import io.relaykotlin.runtime.store.RelayStore
+import io.relaykotlin.runtime.store.SingularReaderSelector
+import java.io.File
+import kotlin.io.path.createTempDirectory
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class RelayStorePersistenceTest {
+
+    @Test
+    fun persistsStoreToFileAndRestoresAcrossSimulatedAppRestart() {
+        val tempDir = createTempDirectory("relay-cache-test").toFile()
+        val cacheFile = File(tempDir, "relay_store.json")
+        val storage = FileRecordSourceStorage(cacheFile)
+
+        // Session 1: populate store and save to disk
+        val source = RecordSource(
+            mapOf(
+                ROOT_ID to Record(ROOT_ID, ROOT_TYPE, mutableMapOf("posts" to RecordValue.LinkedRecordListRef(listOf("p1", "p2")))),
+                "p1" to Record("p1", "Post", mutableMapOf("id" to RecordValue.ScalarValue("p1"), "title" to RecordValue.ScalarValue("Offline 1"), "likes" to RecordValue.ScalarValue(10))),
+                "p2" to Record("p2", "Post", mutableMapOf("id" to RecordValue.ScalarValue("p2"), "title" to RecordValue.ScalarValue("Offline 2"), "likes" to RecordValue.ScalarValue(20))),
+            ),
+        )
+        source.delete("deleted-post")
+        val store1 = RelayStore(source)
+        storage.save(store1)
+        assertTrue(cacheFile.exists())
+
+        // Session 2: cold start -> restore into a brand new RelayStore
+        val restoredStore = RelayStore(storage.load())
+        val frag = ReaderFragment(
+            name = "OfflineFeed",
+            type = "Query",
+            selections = listOf(
+                ReaderSelection.LinkedField(
+                    name = "posts",
+                    plural = true,
+                    selections = listOf(
+                        ReaderSelection.ScalarField("id"),
+                        ReaderSelection.ScalarField("title"),
+                        ReaderSelection.ScalarField("likes"),
+                    ),
+                ),
+            ),
+        )
+        val op = OperationDescriptor(
+            ConcreteRequest(RequestParameters("OfflineFeed", OperationKind.QUERY), NormalizationOperation("OfflineFeed"), frag),
+        )
+
+        assertEquals(Availability.AVAILABLE, restoredStore.check(op))
+        val snap = restoredStore.lookup(SingularReaderSelector(ROOT_ID, frag))
+        @Suppress("UNCHECKED_CAST")
+        val posts = snap.data?.get("posts") as List<Map<String, Any?>>
+        assertEquals(2, posts.size)
+        assertEquals("Offline 1", posts[0]["title"])
+        assertEquals(20, posts[1]["likes"])
+        assertTrue(restoredStore.getRecordSourceSnapshot().isDeleted("deleted-post"))
+
+        tempDir.deleteRecursively()
+    }
+}
