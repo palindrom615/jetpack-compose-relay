@@ -14,3 +14,9 @@ allprojects {
         mavenCentral()
     }
 }
+
+subprojects {
+    if (name != "sample-app") {
+        apply(plugin = "maven-publish")
+    }
+}
