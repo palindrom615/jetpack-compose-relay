@@ -16,21 +16,57 @@ import io.relaykotlin.runtime.query.ReaderSelection
  */
 object KotlinCodeGenerator {
 
-    fun generate(artifact: ParsedRelayArtifact, packageName: String): String = when (artifact) {
-        is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName)
-        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName)
+    fun generate(
+        artifact: ParsedRelayArtifact,
+        packageName: String,
+        schema: GraphQLSchema? = null,
+    ): String = when (artifact) {
+        is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, schema)
+        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, schema)
+    }
+
+    fun generateSchemaTypes(schema: GraphQLSchema, packageName: String): String = buildString {
+        appendLine("package $packageName")
+        appendLine()
+        for ((enumName, values) in schema.enums) {
+            appendLine("enum class $enumName {")
+            for (v in values) {
+                appendLine("    $v,")
+            }
+            appendLine("    UNKNOWN__;")
+            appendLine("    companion object {")
+            appendLine("        fun safeValueOf(raw: String?): $enumName = entries.firstOrNull { it.name == raw } ?: UNKNOWN__")
+            appendLine("    }")
+            appendLine("}")
+            appendLine()
+        }
+        for ((inputName, fields) in schema.inputs) {
+            val params = fields.entries.joinToString(", ") { (k, v) ->
+                val ktType = v.toKotlinType(schema)
+                if (!v.nonNull) "val $k: $ktType = null" else "val $k: $ktType"
+            }
+            appendLine("data class $inputName($params) {")
+            appendLine("    fun toVariablesMap(): Map<String, Any?> = mapOf(")
+            for (k in fields.keys) {
+                appendLine("        ${quote(k)} to $k,")
+            }
+            appendLine("    )")
+            appendLine("}")
+            appendLine()
+        }
     }
 
     private fun generateFragment(
         fragment: ReaderFragment,
         refetchMetadata: ParsedRefetchMetadata?,
         packageName: String,
+        schema: GraphQLSchema?,
     ): String {
         val name = fragment.name
         val dataClassName = "${name}_Data"
         val keyInterfaceName = "${name}_Key"
         val nestedClasses = mutableListOf<String>()
-        val rootClass = emitDataClass(dataClassName, fragment.selections, nestedClasses)
+        val rootClass = emitDataClass(dataClassName, fragment.type, fragment.selections, nestedClasses, schema)
 
         val superInterface = when {
             refetchMetadata?.pagination != null -> "RelayPaginationFragment<$keyInterfaceName, $dataClassName>"
@@ -70,12 +106,16 @@ object KotlinCodeGenerator {
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
             appendLine("    override fun parseData(raw: Map<String, Any?>): $dataClassName =")
-            appendLine("        ${emitParseExpression(dataClassName, fragment.selections, "raw")}")
+            appendLine("        ${emitParseExpression(dataClassName, fragment.type, fragment.selections, "raw", schema)}")
             appendLine("}")
         }
     }
 
-    private fun generateRequest(request: ConcreteRequest, packageName: String): String {
+    private fun generateRequest(
+        request: ConcreteRequest,
+        packageName: String,
+        schema: GraphQLSchema?,
+    ): String {
         val name = request.params.name
         val superType = when (request.params.operationKind) {
             OperationKind.QUERY -> "RelayQuery"
@@ -83,7 +123,7 @@ object KotlinCodeGenerator {
             OperationKind.SUBSCRIPTION -> "RelaySubscription"
         }
         val nestedClasses = mutableListOf<String>()
-        val rootClass = emitDataClass("Data", request.fragment.selections, nestedClasses)
+        val rootClass = emitDataClass("Data", request.fragment.type, request.fragment.selections, nestedClasses, schema)
 
         return buildString {
             appendLine("package $packageName")
@@ -122,15 +162,17 @@ object KotlinCodeGenerator {
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
             appendLine("    override fun parseData(raw: Map<String, Any?>): Data =")
-            appendLine("        ${emitParseExpression("Data", request.fragment.selections, "raw")}")
+            appendLine("        ${emitParseExpression("Data", request.fragment.type, request.fragment.selections, "raw", schema)}")
             appendLine("}")
         }
     }
 
     private fun emitDataClass(
         className: String,
+        parentType: String,
         selections: List<ReaderSelection>,
         nestedClasses: MutableList<String>,
+        schema: GraphQLSchema?,
     ): String {
         val props = mutableListOf<String>()
         val spreadNames = selections.filterIsInstance<ReaderSelection.FragmentSpread>().map { it.name }
@@ -138,11 +180,15 @@ object KotlinCodeGenerator {
         for (sel in selections) {
             when (sel) {
                 is ReaderSelection.ScalarField -> {
-                    props.add("val ${sel.responseKey}: Any?")
+                    val ktType = schema?.resolveFieldType(parentType, sel.name)?.toKotlinType(schema) ?: "Any?"
+                    props.add("val ${sel.responseKey}: $ktType")
                 }
                 is ReaderSelection.LinkedField -> {
                     val childClassName = "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
-                    nestedClasses.add(emitDataClass(childClassName, sel.selections, nestedClasses))
+                    val childGraphQLType = sel.concreteType
+                        ?: (schema?.resolveFieldType(parentType, sel.name) as? GraphQLTypeRef.Named)?.name
+                        ?: "Unknown"
+                    nestedClasses.add(emitDataClass(childClassName, childGraphQLType, sel.selections, nestedClasses, schema))
                     val type = if (sel.plural) "List<$childClassName?>?" else "$childClassName?"
                     props.add("val ${sel.responseKey}: $type")
                 }
@@ -171,8 +217,10 @@ object KotlinCodeGenerator {
 
     private fun emitParseExpression(
         className: String,
+        parentType: String,
         selections: List<ReaderSelection>,
         rawVar: String,
+        schema: GraphQLSchema?,
     ): String {
         val args = mutableListOf<String>()
         val spreadNames = selections.filterIsInstance<ReaderSelection.FragmentSpread>().map { it.name }
@@ -180,11 +228,16 @@ object KotlinCodeGenerator {
         for (sel in selections) {
             when (sel) {
                 is ReaderSelection.ScalarField -> {
-                    args.add("${sel.responseKey} = $rawVar[${quote(sel.responseKey)}]")
+                    val typeRef = schema?.resolveFieldType(parentType, sel.name)
+                    val expr = emitScalarParseExpr("$rawVar[${quote(sel.responseKey)}]", typeRef, schema)
+                    args.add("${sel.responseKey} = $expr")
                 }
                 is ReaderSelection.LinkedField -> {
                     val childClassName = "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
-                    val childExpr = emitParseExpression(childClassName, sel.selections, "it")
+                    val childGraphQLType = sel.concreteType
+                        ?: (schema?.resolveFieldType(parentType, sel.name) as? GraphQLTypeRef.Named)?.name
+                        ?: "Unknown"
+                    val childExpr = emitParseExpression(childClassName, childGraphQLType, sel.selections, "it", schema)
                     if (sel.plural) {
                         args.add("${sel.responseKey} = ($rawVar[${quote(sel.responseKey)}] as? List<Map<String, Any?>?>)?.map { item -> item?.let { $childExpr } }")
                     } else {
@@ -202,6 +255,24 @@ object KotlinCodeGenerator {
             args.add("__fragments = ($rawVar[\"__fragments\"] as? Map<String, Map<String, Any?>>) ?: emptyMap()")
         }
         return "$className(${args.joinToString(", ")})"
+    }
+
+    private fun emitScalarParseExpr(rawAccess: String, typeRef: GraphQLTypeRef?, schema: GraphQLSchema?): String {
+        if (typeRef == null || schema == null) return rawAccess
+        return when (typeRef) {
+            is GraphQLTypeRef.Named -> when (typeRef.name) {
+                "ID", "String" -> if (typeRef.nonNull) "($rawAccess as? String) ?: \"\"" else "$rawAccess as? String"
+                "Int" -> if (typeRef.nonNull) "($rawAccess as? Number)?.toInt() ?: 0" else "($rawAccess as? Number)?.toInt()"
+                "Float" -> if (typeRef.nonNull) "($rawAccess as? Number)?.toDouble() ?: 0.0" else "($rawAccess as? Number)?.toDouble()"
+                "Boolean" -> if (typeRef.nonNull) "($rawAccess as? Boolean) ?: false" else "$rawAccess as? Boolean"
+                else -> if (schema.enums.containsKey(typeRef.name)) {
+                    "${typeRef.name}.safeValueOf($rawAccess as? String)"
+                } else {
+                    rawAccess
+                }
+            }
+            is GraphQLTypeRef.ListType -> rawAccess
+        }
     }
 
     private fun emitReaderFragment(fragment: ReaderFragment, indent: String): String {
