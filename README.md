@@ -131,6 +131,12 @@ val env = relayEnvironment {
 println(env.store.dumpDebugString())
 ```
 
+## Documentation
+
+- [Getting Started](docs/getting-started.md) — Maven Central (`io.github.palindrom615.relay:relay-compose:0.1.0`), Gradle Plugin & `RelayEnvironment` setup
+- [Compose Hooks Guide](docs/compose-hooks-guide.md) — `useLazyLoadQuery`, `useFragment`, `usePaginationFragment`, `useMutation`, `useSubscription`
+- [Testing, `@Preview` & Debugging](docs/testing-and-previews.md) — `RelayMockEnvironment`, `MockPayloadGenerator`, `dumpDebugString()`
+
 ## Specifications
 
 All 29 SDD specifications live in [`specs/`](./specs).
