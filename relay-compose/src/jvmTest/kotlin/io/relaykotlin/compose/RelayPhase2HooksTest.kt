@@ -82,7 +82,7 @@ class RelayPhase2HooksTest {
         assertEquals("v1", latestStatus)
 
         refetchFn!!.invoke(emptyMap(), FetchPolicy.NETWORK_ONLY)
-        waitForIdle()
+        waitUntil(timeoutMillis = 5_000L) { latestStatus == "v2" }
         assertEquals("v2", latestStatus)
     }
 

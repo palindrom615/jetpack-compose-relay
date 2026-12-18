@@ -96,7 +96,7 @@ class RelayComposeHooksTest {
                 result = useLazyLoadQuery(GreetingQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
             }
         }
-        waitForIdle()
+        waitUntil(timeoutMillis = 5_000L) { result is QueryResult.Success }
         assertEquals(1, networkCalls)
         assertEquals("Fresh", assertIs<QueryResult.Success<String>>(result).data)
     }

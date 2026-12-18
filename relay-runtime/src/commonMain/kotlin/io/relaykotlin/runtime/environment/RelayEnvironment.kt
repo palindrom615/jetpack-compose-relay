@@ -23,8 +23,11 @@ import io.relaykotlin.runtime.store.RelayResponseNormalizer
 import io.relaykotlin.runtime.store.RelayStore
 import io.relaykotlin.runtime.store.StorageKey
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withContext
 
 enum class FetchPolicy {
     STORE_OR_NETWORK,
@@ -39,6 +42,7 @@ open class RelayEnvironment(
     val handlerProvider: HandlerProvider = defaultHandlerProvider(),
     val operationTracker: OperationTracker = OperationTracker(),
     val logger: RelayLogger? = null,
+    val normalizationDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val inFlightQueries = mutableMapOf<String, CompletableDeferred<GraphQLResponse>>()
 
@@ -66,7 +70,9 @@ open class RelayEnvironment(
         return try {
             val response = network.execute(request.params, variables)
             if (response.data != null) {
-                publishResponse(request, variables, response.data)
+                withContext(normalizationDispatcher) {
+                    publishResponse(request, variables, response.data)
+                }
             }
             deferred.complete(response)
             response

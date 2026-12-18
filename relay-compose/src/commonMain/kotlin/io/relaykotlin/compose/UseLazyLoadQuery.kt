@@ -2,6 +2,7 @@ package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,7 @@ import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.OperationDescriptor
 
+@Immutable
 sealed interface QueryResult<out TData> {
     data class Loading<out TData>(val data: TData? = null) : QueryResult<TData>
     data class Success<out TData>(val data: TData) : QueryResult<TData>

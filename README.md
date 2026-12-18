@@ -137,9 +137,16 @@ println(env.store.dumpDebugString())
 - [Compose Hooks Guide](docs/compose-hooks-guide.md) — `useLazyLoadQuery`, `useFragment`, `usePaginationFragment`, `useMutation`, `useSubscription`
 - [Testing, `@Preview` & Debugging](docs/testing-and-previews.md) — `RelayMockEnvironment`, `MockPayloadGenerator`, `dumpDebugString()`
 
+## Performance Architecture
+
+- **Zero-Copy `OverlayRecordSource`**: Optimistic updates, `commitUpdate`, and incoming query normalizations write only sparse deltas without copying untouched records in the store.
+- **O(1) Inverted-Index Notifications**: `RelayStore` indexes subscriptions by `seenRecords`, notifying only Composables whose records actually changed.
+- **Structural Sharing (`recycleNodesInto`) + Compose `@Immutable`/`@Stable`**: Unchanged subtrees preserve reference identity (`===`), enabling Jetpack Compose to skip recomposing untouched child Composables.
+- **Off-Main-Thread Normalization & Thread Safety**: Response normalization runs on `Dispatchers.Default` and `RelayStore` is guarded by a reentrant `StoreLock`.
+
 ## Specifications
 
-All 29 SDD specifications live in [`specs/`](./specs).
+All 32 SDD specifications live in [`specs/`](./specs).
 
 ## Build & Test
 

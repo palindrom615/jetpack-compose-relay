@@ -1,6 +1,7 @@
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,6 +13,7 @@ import io.relaykotlin.runtime.query.RelayPaginationFragment
 import io.relaykotlin.runtime.store.SingularReaderSelector
 import kotlinx.coroutines.launch
 
+@Stable
 data class PaginationResult<out TData>(
     val data: TData,
     val hasNext: Boolean,

@@ -39,6 +39,7 @@ class RelayStore(
     private val missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler),
     private val gcReleaseBufferSize: Int = 0,
 ) {
+    private val lock = StoreLock()
     private val baseSource: RecordSource = initialSource
     private val optimisticUpdates = mutableListOf<OptimisticUpdate>()
     private val subscribers = mutableSetOf<Subscription>()
@@ -70,66 +71,68 @@ class RelayStore(
     }
 
     fun publish(source: RecordSource) {
-        globalEpoch++
-        val updatedIDs = mutableSetOf<DataID>()
-        for ((id, incoming) in source.entries()) {
-            if (incoming == null) {
-                if (baseSource.has(id) && !baseSource.isDeleted(id)) {
-                    baseSource.delete(id)
-                    updatedIDs.add(id)
-                }
-            } else {
-                val cleanIncoming = incoming.copyDeep().also { it.fields.remove(INVALIDATED_AT_KEY) }
-                recordPublishedEpoch[id] = globalEpoch
-                val existing = baseSource.get(id)
-                if (existing == null) {
-                    baseSource.set(id, cleanIncoming)
-                    updatedIDs.add(id)
-                } else {
-                    existing.fields.remove(INVALIDATED_AT_KEY)
-                    var changed = false
-                    for ((fieldKey, fieldValue) in cleanIncoming.fields) {
-                        if (existing.fields[fieldKey] != fieldValue) {
-                            existing.fields[fieldKey] = fieldValue
-                            changed = true
-                        }
-                    }
-                    if (changed) {
+        val callbacksToFire = lock.withLock {
+            globalEpoch++
+            val updatedIDs = mutableSetOf<DataID>()
+            for ((id, incoming) in source.entries()) {
+                if (incoming == null) {
+                    if (baseSource.has(id) && !baseSource.isDeleted(id)) {
+                        baseSource.delete(id)
                         updatedIDs.add(id)
+                    }
+                } else {
+                    val cleanIncoming = incoming.copyDeep().also { it.fields.remove(INVALIDATED_AT_KEY) }
+                    recordPublishedEpoch[id] = globalEpoch
+                    val existing = baseSource.get(id)
+                    if (existing == null) {
+                        baseSource.set(id, cleanIncoming)
+                        updatedIDs.add(id)
+                    } else {
+                        existing.fields.remove(INVALIDATED_AT_KEY)
+                        var changed = false
+                        for ((fieldKey, fieldValue) in cleanIncoming.fields) {
+                            if (existing.fields[fieldKey] != fieldValue) {
+                                existing.fields[fieldKey] = fieldValue
+                                changed = true
+                            }
+                        }
+                        if (changed) {
+                            updatedIDs.add(id)
+                        }
                     }
                 }
             }
+            if (updatedIDs.isNotEmpty()) collectNotificationsLocked(updatedIDs) else emptyList()
         }
-        if (updatedIDs.isNotEmpty()) {
-            notifySubscribers(updatedIDs)
-        }
+        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
     }
 
     fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
-        val overlay = OverlayRecordSource(baseSource)
-        updater(RecordSourceProxy(overlay))
-        val delta = overlay.deltaEntries()
-        if (delta.isEmpty()) return
-        val updatedIDs = mutableSetOf<DataID>()
-        for ((id, next) in delta) {
-            val prev = baseSource.get(id)
-            if (next == null) {
-                if (!baseSource.isDeleted(id)) {
-                    baseSource.delete(id)
+        val callbacksToFire = lock.withLock {
+            val overlay = OverlayRecordSource(baseSource)
+            updater(RecordSourceProxy(overlay))
+            val delta = overlay.deltaEntries()
+            if (delta.isEmpty()) return@withLock emptyList()
+            val updatedIDs = mutableSetOf<DataID>()
+            for ((id, next) in delta) {
+                val prev = baseSource.get(id)
+                if (next == null) {
+                    if (!baseSource.isDeleted(id)) {
+                        baseSource.delete(id)
+                        updatedIDs.add(id)
+                    }
+                } else if (prev != next) {
+                    baseSource.set(id, next)
                     updatedIDs.add(id)
                 }
-            } else if (prev != next) {
-                baseSource.set(id, next)
-                updatedIDs.add(id)
             }
+            if (updatedIDs.isNotEmpty()) collectNotificationsLocked(updatedIDs) else emptyList()
         }
-        if (updatedIDs.isNotEmpty()) {
-            notifySubscribers(updatedIDs)
-        }
+        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
     }
 
-    fun lookup(selector: SingularReaderSelector): Snapshot {
-        return RelayReader(currentSource(), missingFieldHandlers).read(selector)
+    fun lookup(selector: SingularReaderSelector): Snapshot = lock.withLock {
+        RelayReader(currentSource(), missingFieldHandlers).read(selector)
     }
 
     fun check(operation: OperationDescriptor): Availability {
@@ -299,15 +302,16 @@ class RelayStore(
         }
     }
 
-    private fun notifySubscribers(updatedIDs: Set<DataID>) {
-        if (updatedIDs.isEmpty() || subscribers.isEmpty()) return
+    private fun collectNotificationsLocked(updatedIDs: Set<DataID>): List<Pair<(Snapshot) -> Unit, Snapshot>> {
+        if (updatedIDs.isEmpty() || subscribers.isEmpty()) return emptyList()
         val affected = mutableSetOf<Subscription>()
         for (id in updatedIDs) {
             subscribersByRecord[id]?.let { affected.addAll(it) }
         }
-        if (affected.isEmpty()) return
+        if (affected.isEmpty()) return emptyList()
         val source = currentSource()
         val reader = RelayReader(source, missingFieldHandlers)
+        val pending = mutableListOf<Pair<(Snapshot) -> Unit, Snapshot>>()
         for (sub in affected) {
             val rawNext = reader.read(sub.snapshot.selector)
             @Suppress("UNCHECKED_CAST")
@@ -316,9 +320,15 @@ class RelayStore(
             updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
             if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
                 sub.snapshot = next
-                sub.callback(next)
+                pending.add(sub.callback to next)
             }
         }
+        return pending
+    }
+
+    private fun notifySubscribers(updatedIDs: Set<DataID>) {
+        val pending = lock.withLock { collectNotificationsLocked(updatedIDs) }
+        pending.forEach { (cb, snap) -> cb(snap) }
     }
 
     private fun notifyAllSubscribers() {
