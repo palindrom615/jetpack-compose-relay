@@ -38,7 +38,10 @@ sealed interface ParsedRelayArtifact {
     data class FragmentArtifact(
         val fragment: ReaderFragment,
         val refetchMetadata: ParsedRefetchMetadata? = null,
+        val isPlural: Boolean = false,
+        val isInline: Boolean = false,
     ) : ParsedRelayArtifact
+    data class SplitOperationArtifact(val operation: NormalizationOperation) : ParsedRelayArtifact
 }
 
 /**
@@ -56,10 +59,16 @@ object RelayArtifactParser {
 
         return when (kind) {
             "Request" -> ParsedRelayArtifact.RequestArtifact(parseConcreteRequest(root))
-            "Fragment" -> ParsedRelayArtifact.FragmentArtifact(
-                fragment = parseReaderFragment(root),
-                refetchMetadata = parseRefetchMetadata(root["metadata"]?.takeUnless { it is JsonNull }?.jsonObject),
-            )
+            "Fragment" -> {
+                val meta = root["metadata"]?.takeUnless { it is JsonNull }?.jsonObject
+                ParsedRelayArtifact.FragmentArtifact(
+                    fragment = parseReaderFragment(root),
+                    refetchMetadata = parseRefetchMetadata(meta),
+                    isPlural = meta?.get("plural")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
+                    isInline = meta?.get("inline")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
+                )
+            }
+            "SplitOperation" -> ParsedRelayArtifact.SplitOperationArtifact(parseNormalizationOperation(root))
             else -> error("Unsupported Relay artifact kind: $kind")
         }
     }
@@ -270,6 +279,22 @@ object RelayArtifactParser {
                 selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
             )
             "ClientExtension" -> NormalizationSelection.ClientExtension(
+                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+            )
+            "ScalarHandle" -> NormalizationSelection.ScalarHandle(
+                name = obj["name"]!!.jsonPrimitive.content,
+                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseNormArg(it.jsonObject) } ?: emptyList(),
+                handle = obj["handle"]!!.jsonPrimitive.content,
+                key = obj["key"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: "",
+                filters = obj["filters"]?.takeUnless { it is JsonNull }?.jsonArray?.map { it.jsonPrimitive.content },
+            )
+            "Defer" -> NormalizationSelection.Defer(
+                label = obj["label"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: "",
+                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+            )
+            "Stream" -> NormalizationSelection.Stream(
+                label = obj["label"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: "",
                 selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
             )
             else -> null

@@ -146,7 +146,7 @@ println(env.store.dumpDebugString())
 
 ## Specifications
 
-All 32 SDD specifications live in [`specs/`](./specs).
+All 36 SDD specifications live in [`specs/`](./specs).
 
 ## Build & Test
 

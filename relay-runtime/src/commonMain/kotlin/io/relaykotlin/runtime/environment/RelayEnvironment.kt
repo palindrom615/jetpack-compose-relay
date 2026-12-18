@@ -1,9 +1,12 @@
 package io.relaykotlin.runtime.environment
 
 import io.relaykotlin.runtime.handlers.AppendEdgeHandler
+import io.relaykotlin.runtime.handlers.AppendNodeHandler
 import io.relaykotlin.runtime.handlers.ConnectionHandler
+import io.relaykotlin.runtime.handlers.DeleteEdgeHandler
 import io.relaykotlin.runtime.handlers.DeleteRecordHandler
 import io.relaykotlin.runtime.handlers.PrependEdgeHandler
+import io.relaykotlin.runtime.handlers.PrependNodeHandler
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
@@ -260,6 +263,9 @@ open class RelayEnvironment(
                 DeleteRecordHandler.HANDLE_NAME -> DeleteRecordHandler
                 AppendEdgeHandler.HANDLE_NAME -> AppendEdgeHandler
                 PrependEdgeHandler.HANDLE_NAME -> PrependEdgeHandler
+                AppendNodeHandler.HANDLE_NAME -> AppendNodeHandler
+                PrependNodeHandler.HANDLE_NAME -> PrependNodeHandler
+                DeleteEdgeHandler.HANDLE_NAME -> DeleteEdgeHandler
                 else -> null
             }
         }

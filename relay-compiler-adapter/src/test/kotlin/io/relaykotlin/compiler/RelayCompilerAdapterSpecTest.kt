@@ -248,4 +248,30 @@ class RelayCompilerAdapterSpecTest {
         assertTrue(kotlinCode.contains("ReaderSelection.RequiredField"))
         assertTrue(kotlinCode.contains("ReaderSelection.CatchField"))
     }
+
+    @Test
+    fun parsesSplitOperationScalarHandleDeferStreamAndPluralMetadata() {
+        val splitOpJson = """
+            {
+              "kind": "SplitOperation",
+              "name": "PostDetail_defer",
+              "argumentDefinitions": [],
+              "selections": [
+                { "kind": "ScalarHandle", "name": "id", "alias": null, "args": null, "handle": "deleteRecord", "key": "", "filters": null },
+                { "kind": "Defer", "label": "Bio_defer", "selections": [{ "kind": "ScalarField", "name": "bio", "alias": null, "args": null, "storageKey": null }] },
+                { "kind": "Stream", "label": "Comments_stream", "selections": [{ "kind": "ScalarField", "name": "comments", "alias": null, "args": null, "storageKey": null }] }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = RelayArtifactParser.parse(splitOpJson)
+        val split = assertIs<ParsedRelayArtifact.SplitOperationArtifact>(parsed)
+        assertEquals("PostDetail_defer", split.operation.name)
+        assertEquals(3, split.operation.selections.size)
+
+        val code = KotlinCodeGenerator.generate(parsed, "com.example.split")
+        assertTrue(code.contains("NormalizationSelection.ScalarHandle"))
+        assertTrue(code.contains("NormalizationSelection.Defer"))
+        assertTrue(code.contains("NormalizationSelection.Stream"))
+    }
 }

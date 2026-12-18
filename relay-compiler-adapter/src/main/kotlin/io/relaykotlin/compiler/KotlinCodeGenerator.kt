@@ -23,7 +23,26 @@ object KotlinCodeGenerator {
     ): String = when (artifact) {
         is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, schema)
         is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, schema)
+        is ParsedRelayArtifact.SplitOperationArtifact -> generateSplitOperation(artifact.operation, packageName)
     }
+
+    private fun generateSplitOperation(operation: io.relaykotlin.runtime.query.NormalizationOperation, packageName: String): String =
+        buildString {
+            appendLine("package $packageName")
+            appendLine()
+            appendLine("import io.relaykotlin.runtime.query.*")
+            appendLine()
+            appendLine("object ${operation.name} {")
+            appendLine("    val operation: NormalizationOperation = NormalizationOperation(")
+            appendLine("        name = ${quote(operation.name)},")
+            appendLine("        selections = listOf(")
+            for (sel in operation.selections) {
+                appendLine("            ${emitNormSelection(sel)},")
+            }
+            appendLine("        ),")
+            appendLine("    )")
+            appendLine("}")
+        }
 
     fun generateSchemaTypes(schema: GraphQLSchema, packageName: String): String = buildString {
         appendLine("package $packageName")
@@ -398,6 +417,12 @@ object KotlinCodeGenerator {
             "NormalizationSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
         is NormalizationSelection.ClientExtension ->
             "NormalizationSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+        is NormalizationSelection.ScalarHandle ->
+            "NormalizationSelection.ScalarHandle(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), handle = ${quote(sel.handle)}, key = ${quote(sel.key)}, filters = ${sel.filters?.let { f -> "listOf(${f.joinToString(", ") { quote(it) }})" } ?: "null"})"
+        is NormalizationSelection.Defer ->
+            "NormalizationSelection.Defer(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+        is NormalizationSelection.Stream ->
+            "NormalizationSelection.Stream(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
     }
 
     private fun emitNormArg(arg: NormalizationArgument): String = when (arg) {

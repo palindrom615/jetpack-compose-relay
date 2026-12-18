@@ -227,6 +227,31 @@ class RelayResponseNormalizer(
                 is NormalizationSelection.ClientExtension -> {
                     // Never overwrite client-only state from server payloads
                 }
+
+                is NormalizationSelection.ScalarHandle -> {
+                    val args = resolveArgs(selection.args, variables)
+                    val fieldKey = StorageKey.format(selection.name, args)
+                    val filterArgs = selection.filters?.associateWith { args[it] }
+                    val handleKey = StorageKey.formatHandle(selection.key.ifEmpty { selection.name }, filterArgs)
+                    handlePayloads.add(
+                        HandleFieldPayload(
+                            dataID = record.id,
+                            fieldKey = fieldKey,
+                            handleKey = handleKey,
+                            handle = selection.handle,
+                            args = args,
+                            filters = selection.filters,
+                        ),
+                    )
+                }
+
+                is NormalizationSelection.Defer -> {
+                    traverseSelections(selection.selections, record, data, variables)
+                }
+
+                is NormalizationSelection.Stream -> {
+                    traverseSelections(selection.selections, record, data, variables)
+                }
             }
         }
     }

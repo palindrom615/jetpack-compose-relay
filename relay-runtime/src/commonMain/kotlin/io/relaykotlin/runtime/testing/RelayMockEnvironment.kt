@@ -105,7 +105,14 @@ object MockPayloadGenerator {
                 is NormalizationSelection.Condition -> {
                     map.putAll(generateSelections(sel.selections, parentType, mockResolvers))
                 }
+                is NormalizationSelection.Defer -> {
+                    map.putAll(generateSelections(sel.selections, parentType, mockResolvers))
+                }
+                is NormalizationSelection.Stream -> {
+                    map.putAll(generateSelections(sel.selections, parentType, mockResolvers))
+                }
                 is NormalizationSelection.LinkedHandle,
+                is NormalizationSelection.ScalarHandle,
                 is NormalizationSelection.ClientExtension,
                 -> Unit
             }

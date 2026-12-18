@@ -188,6 +188,27 @@ sealed interface NormalizationSelection {
     data class ClientExtension(
         val selections: List<NormalizationSelection> = emptyList(),
     ) : NormalizationSelection
+
+    data class ScalarHandle(
+        val name: String,
+        val alias: String? = null,
+        val args: List<NormalizationArgument> = emptyList(),
+        val handle: String,
+        val key: String = "",
+        val filters: List<String>? = null,
+    ) : NormalizationSelection {
+        val responseKey: String get() = alias ?: name
+    }
+
+    data class Defer(
+        val label: String,
+        val selections: List<NormalizationSelection> = emptyList(),
+    ) : NormalizationSelection
+
+    data class Stream(
+        val label: String,
+        val selections: List<NormalizationSelection> = emptyList(),
+    ) : NormalizationSelection
 }
 
 data class NormalizationOperation(
