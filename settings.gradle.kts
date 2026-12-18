@@ -19,4 +19,5 @@ include(
     ":relay-runtime",
     ":relay-compose",
     ":relay-compiler-adapter",
+    ":relay-gradle-plugin",
 )

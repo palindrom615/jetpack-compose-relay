@@ -81,4 +81,60 @@ class RelayCompilerAdapterSpecTest {
         val kotlinCode = KotlinCodeGenerator.generate(parsed, "com.example.generated")
         assertTrue(kotlinCode.contains("object FeedQuery : RelayQuery<FeedQuery.Data>"))
     }
+
+    @Test
+    fun parsesArgumentDefinitionsLinkedHandleAndGeneratesMutation() {
+        val mutationJson = """
+            {
+              "kind": "Request",
+              "params": {
+                "name": "CreatePostMutation",
+                "operationKind": "mutation",
+                "id": "hash-123",
+                "text": null
+              },
+              "operation": {
+                "kind": "Operation",
+                "name": "CreatePostMutation",
+                "argumentDefinitions": [
+                  { "kind": "LocalArgument", "name": "input", "defaultValue": null }
+                ],
+                "selections": [
+                  {
+                    "kind": "LinkedHandle",
+                    "name": "posts",
+                    "alias": null,
+                    "args": [{ "kind": "Literal", "name": "first", "value": 10 }],
+                    "handle": "connection",
+                    "key": "Feed_posts",
+                    "filters": ["order"]
+                  }
+                ]
+              },
+              "fragment": {
+                "kind": "Fragment",
+                "name": "CreatePostMutation",
+                "type": "Mutation",
+                "argumentDefinitions": [
+                  { "kind": "LocalArgument", "name": "count", "defaultValue": 5 },
+                  { "kind": "RootArgument", "name": "order" }
+                ],
+                "selections": [
+                  { "kind": "ScalarField", "name": "clientMutationId", "alias": null, "args": null, "storageKey": null }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = RelayArtifactParser.parse(mutationJson)
+        val req = assertIs<ParsedRelayArtifact.RequestArtifact>(parsed).request
+        assertEquals(OperationKind.MUTATION, req.params.operationKind)
+        assertEquals("hash-123", req.params.id)
+        assertEquals(2, req.fragment.argumentDefinitions.size)
+        assertEquals(1, req.operation.selections.size)
+
+        val kotlinCode = KotlinCodeGenerator.generate(parsed, "com.example.mutations")
+        assertTrue(kotlinCode.contains("object CreatePostMutation : RelayMutation<CreatePostMutation.Data>"))
+        assertTrue(kotlinCode.contains("id = \"hash-123\""))
+    }
 }
