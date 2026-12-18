@@ -1,0 +1,12 @@
+# Specification 33: Official Android Library (`androidTarget()`) & `androidMain`
+
+## 1. Android Library Targets (AAR)
+
+- `:relay-runtime` (`namespace = "io.relaykotlin.runtime"`, `compileSdk = 35`, `minSdk = 24`, `publishLibraryVariants("release")`)
+- `:relay-compose` (`namespace = "io.relaykotlin.compose"`, `compileSdk = 35`, `minSdk = 24`, `publishLibraryVariants("release")`)
+
+## 2. `androidMain` Native Implementations (Zero `java.net.http` Dependency)
+
+- **`AndroidHttpTransport`**: `HttpTransport` backed by `java.net.HttpURLConnection` (100% compatible with Android API 24+, zero external dependencies).
+- **`StoreLock`**: `actual class StoreLock` backed by `java.util.concurrent.locks.ReentrantLock`.
+- **`FileRecordSourceStorage`**: File-backed offline persistence for `RelayStore` on Android (`context.filesDir` / `context.cacheDir`).

@@ -28,6 +28,23 @@ relay {
 
 ## 3. Create a `RelayEnvironment`
 
+### Android (Jetpack Compose)
+```kotlin
+val storage = FileRecordSourceStorage(File(context.cacheDir, "relay_store.json"))
+
+val environment = relayEnvironment {
+    http(
+        url = "https://api.example.com/graphql",
+        headers = mapOf("Authorization" to "Bearer $token"),
+        transport = AndroidHttpTransport(),
+    )
+    initialSource = storage.load()
+    gcReleaseBufferSize = 10
+    logger = RelayLogger { event -> println("[Relay] $event") }
+}
+```
+
+### JVM / Desktop
 ```kotlin
 val storage = FileRecordSourceStorage(File(cacheDir, "relay_store.json"))
 
