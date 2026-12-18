@@ -246,8 +246,11 @@ class RelayStore(
         val reader = RelayReader(source, missingFieldHandlers)
         for (sub in subscribers.toList()) {
             if (sub.snapshot.seenRecords.any { it in updatedIDs }) {
-                val next = reader.read(sub.snapshot.selector)
-                if (next.data != sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
+                val rawNext = reader.read(sub.snapshot.selector)
+                @Suppress("UNCHECKED_CAST")
+                val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
+                val next = rawNext.copy(data = recycledData)
+                if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
                     sub.snapshot = next
                     sub.callback(next)
                 }
@@ -259,8 +262,11 @@ class RelayStore(
         val source = currentSource()
         val reader = RelayReader(source, missingFieldHandlers)
         for (sub in subscribers.toList()) {
-            val next = reader.read(sub.snapshot.selector)
-            if (next.data != sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
+            val rawNext = reader.read(sub.snapshot.selector)
+            @Suppress("UNCHECKED_CAST")
+            val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
+            val next = rawNext.copy(data = recycledData)
+            if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
                 sub.snapshot = next
                 sub.callback(next)
             }
