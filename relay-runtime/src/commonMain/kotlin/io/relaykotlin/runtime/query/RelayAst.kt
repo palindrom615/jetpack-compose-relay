@@ -102,6 +102,15 @@ sealed interface ReaderSelection {
     data class ClientExtension(
         val selections: List<ReaderSelection> = emptyList(),
     ) : ReaderSelection
+
+    data class RelayResolver(
+        val name: String,
+        val alias: String? = null,
+        val fragment: ReaderFragment? = null,
+        val resolverFunction: (Map<String, Any?>?) -> Any?,
+    ) : ReaderSelection {
+        val responseKey: String get() = alias ?: name
+    }
 }
 
 data class ReaderFragment(

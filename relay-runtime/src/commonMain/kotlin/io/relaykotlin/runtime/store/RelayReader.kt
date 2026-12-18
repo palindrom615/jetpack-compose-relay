@@ -176,6 +176,17 @@ class RelayReader(
                     state.isMissingData = prevMissing
                     if (!ok) return false
                 }
+
+                is ReaderSelection.RelayResolver -> {
+                    val depData = selection.fragment?.let { depFrag ->
+                        val depSnap = RelayReader(recordSource, missingFieldHandlers).read(
+                            SingularReaderSelector(record.id, depFrag, state.resolvedVariables),
+                        )
+                        state.seenRecords.addAll(depSnap.seenRecords)
+                        depSnap.data
+                    }
+                    target[selection.responseKey] = selection.resolverFunction(depData)
+                }
             }
         }
         return true

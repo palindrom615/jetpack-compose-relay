@@ -202,6 +202,7 @@ object KotlinCodeGenerator {
                 is ReaderSelection.RequiredField -> Unit
                 is ReaderSelection.CatchField -> Unit
                 is ReaderSelection.ClientExtension -> Unit
+                is ReaderSelection.RelayResolver -> Unit
             }
         }
         if (spreadNames.isNotEmpty()) {
@@ -319,6 +320,7 @@ object KotlinCodeGenerator {
                 is ReaderSelection.RequiredField -> Unit
                 is ReaderSelection.CatchField -> Unit
                 is ReaderSelection.ClientExtension -> Unit
+                is ReaderSelection.RelayResolver -> Unit
             }
         }
         if (spreadNames.isNotEmpty()) {
@@ -374,6 +376,8 @@ object KotlinCodeGenerator {
             "ReaderSelection.CatchField(field = ${emitReaderSelection(sel.field)}, to = CatchTo.${sel.to.name})"
         is ReaderSelection.ClientExtension ->
             "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
+        is ReaderSelection.RelayResolver ->
+            "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, resolverFunction = { null })"
     }
 
     private fun emitReaderArg(arg: ReaderArgument): String = when (arg) {
