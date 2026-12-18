@@ -1,6 +1,9 @@
 package io.relaykotlin.runtime.environment
 
+import io.relaykotlin.runtime.handlers.AppendEdgeHandler
 import io.relaykotlin.runtime.handlers.ConnectionHandler
+import io.relaykotlin.runtime.handlers.DeleteRecordHandler
+import io.relaykotlin.runtime.handlers.PrependEdgeHandler
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
@@ -118,6 +121,9 @@ class RelayEnvironment(
         fun defaultHandlerProvider(): HandlerProvider = HandlerProvider { name ->
             when (name) {
                 ConnectionHandler.HANDLE_NAME -> ConnectionHandler
+                DeleteRecordHandler.HANDLE_NAME -> DeleteRecordHandler
+                AppendEdgeHandler.HANDLE_NAME -> AppendEdgeHandler
+                PrependEdgeHandler.HANDLE_NAME -> PrependEdgeHandler
                 else -> null
             }
         }

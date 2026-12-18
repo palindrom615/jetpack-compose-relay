@@ -124,6 +124,7 @@ object KotlinCodeGenerator {
                 }
                 is ReaderSelection.FragmentSpread -> Unit
                 is ReaderSelection.InlineFragment -> Unit
+                is ReaderSelection.RequiredField -> Unit
             }
         }
         if (spreadNames.isNotEmpty()) {
@@ -167,6 +168,7 @@ object KotlinCodeGenerator {
                 }
                 is ReaderSelection.FragmentSpread -> Unit
                 is ReaderSelection.InlineFragment -> Unit
+                is ReaderSelection.RequiredField -> Unit
             }
         }
         if (spreadNames.isNotEmpty()) {
@@ -198,6 +200,8 @@ object KotlinCodeGenerator {
             "ReaderSelection.FragmentSpread(name = ${quote(sel.name)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}))"
         is ReaderSelection.InlineFragment ->
             "ReaderSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
+        is ReaderSelection.RequiredField ->
+            "ReaderSelection.RequiredField(field = ${emitReaderSelection(sel.field)}, action = RequiredAction.${sel.action.name}, path = ${quote(sel.path)})"
     }
 
     private fun emitReaderArg(arg: ReaderArgument): String = when (arg) {

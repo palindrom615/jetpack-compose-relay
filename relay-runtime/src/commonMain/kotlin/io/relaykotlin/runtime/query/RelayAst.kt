@@ -37,6 +37,15 @@ sealed interface ReaderArgumentDefinition {
     data class RootArgument(override val name: String) : ReaderArgumentDefinition
 }
 
+enum class RequiredAction {
+    NONE,
+    LOG,
+    THROW,
+}
+
+class RequiredFieldMissingException(val path: String) :
+    RuntimeException("Relay @required field at path '$path' was null")
+
 sealed interface ReaderSelection {
     data class ScalarField(
         val name: String,
@@ -67,6 +76,12 @@ sealed interface ReaderSelection {
     data class InlineFragment(
         val type: String,
         val selections: List<ReaderSelection> = emptyList(),
+    ) : ReaderSelection
+
+    data class RequiredField(
+        val field: ReaderSelection,
+        val action: RequiredAction,
+        val path: String,
     ) : ReaderSelection
 }
 
@@ -187,7 +202,10 @@ data class PaginationMetadata(
     val connectionPath: List<String>,
 )
 
-interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {
+interface RelayRefetchableFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {
     val refetchQuery: RelayQuery<*>
+}
+
+interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefetchableFragment<TKey, TData> {
     val paginationMetadata: PaginationMetadata
 }

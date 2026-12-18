@@ -4,6 +4,8 @@ import io.relaykotlin.runtime.query.ReaderArgument
 import io.relaykotlin.runtime.query.ReaderArgumentDefinition
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.RequiredAction
+import io.relaykotlin.runtime.query.RequiredFieldMissingException
 
 data class SingularReaderSelector(
     val dataID: DataID,
@@ -50,7 +52,7 @@ class RelayReader(
         selections: List<ReaderSelection>,
         target: MutableMap<String, Any?>,
         state: ReadState,
-    ) {
+    ): Boolean {
         for (selection in selections) {
             when (selection) {
                 is ReaderSelection.ScalarField -> {
@@ -100,11 +102,30 @@ class RelayReader(
 
                 is ReaderSelection.InlineFragment -> {
                     if (record.typename == selection.type || selection.type == "Node") {
-                        readSelections(record, selection.selections, target, state)
+                        if (!readSelections(record, selection.selections, target, state)) {
+                            return false
+                        }
+                    }
+                }
+
+                is ReaderSelection.RequiredField -> {
+                    val ok = readSelections(record, listOf(selection.field), target, state)
+                    val responseKey = when (val inner = selection.field) {
+                        is ReaderSelection.ScalarField -> inner.responseKey
+                        is ReaderSelection.LinkedField -> inner.responseKey
+                        else -> null
+                    }
+                    val value = responseKey?.let { target[it] }
+                    if (!ok || value == null) {
+                        when (selection.action) {
+                            RequiredAction.THROW -> throw RequiredFieldMissingException(selection.path)
+                            RequiredAction.LOG, RequiredAction.NONE -> return false
+                        }
                     }
                 }
             }
         }
+        return true
     }
 
     private fun readLinkedRecord(
@@ -121,8 +142,8 @@ class RelayReader(
             return null
         }
         val result = mutableMapOf<String, Any?>()
-        readSelections(record, selections, result, state)
-        return result
+        val ok = readSelections(record, selections, result, state)
+        return if (ok) result else null
     }
 
     private fun resolveFragmentVariables(
