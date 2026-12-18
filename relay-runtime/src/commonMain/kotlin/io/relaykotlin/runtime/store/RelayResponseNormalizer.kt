@@ -58,6 +58,10 @@ class RecordProxy(
         val otherRecord = source.get(other.dataID) ?: return
         record.fields.putAll(otherRecord.fields)
     }
+
+    fun invalidateRecord() {
+        record.setScalar(INVALIDATED_AT_KEY, true)
+    }
 }
 
 /**

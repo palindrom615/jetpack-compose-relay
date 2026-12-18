@@ -25,20 +25,28 @@ fun interface OptimisticUpdate {
     fun apply(store: RecordSourceProxy)
 }
 
+const val INVALIDATED_AT_KEY: String = "__invalidated_at"
+
 /**
  * Relay Normalized Store with:
  * - Reactive subscriptions (only notified when seenRecords intersect updatedRecordIDs)
- * - Reference-counted `retain` + mark-and-sweep `gc()`
+ * - Reference-counted `retain` + `gcReleaseBufferSize` + mark-and-sweep `gc()`
+ * - Store & record invalidation (`invalidateStore`, `invalidateRecord`)
  * - Layered optimistic updates with clean rollback
  */
 class RelayStore(
     initialSource: RecordSource = RecordSource(),
     private val missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler),
+    private val gcReleaseBufferSize: Int = 0,
 ) {
     private val baseSource: RecordSource = initialSource
     private val optimisticUpdates = mutableListOf<OptimisticUpdate>()
     private val subscribers = mutableSetOf<Subscription>()
     private val retainedRoots = mutableMapOf<DataID, Int>()
+    private val releaseBuffer = ArrayDeque<DataID>()
+    private var globalEpoch: Long = 0L
+    private var globalInvalidatedAt: Long = -1L
+    private val recordPublishedEpoch = mutableMapOf<DataID, Long>()
 
     private class Subscription(
         var snapshot: Snapshot,
@@ -55,7 +63,13 @@ class RelayStore(
         return layered
     }
 
+    fun invalidateStore() {
+        globalEpoch++
+        globalInvalidatedAt = globalEpoch
+    }
+
     fun publish(source: RecordSource) {
+        globalEpoch++
         val updatedIDs = mutableSetOf<DataID>()
         for ((id, incoming) in source.entries()) {
             if (incoming == null) {
@@ -64,13 +78,16 @@ class RelayStore(
                     updatedIDs.add(id)
                 }
             } else {
+                val cleanIncoming = incoming.copyDeep().also { it.fields.remove(INVALIDATED_AT_KEY) }
+                recordPublishedEpoch[id] = globalEpoch
                 val existing = baseSource.get(id)
                 if (existing == null) {
-                    baseSource.set(id, incoming.copyDeep())
+                    baseSource.set(id, cleanIncoming)
                     updatedIDs.add(id)
                 } else {
+                    existing.fields.remove(INVALIDATED_AT_KEY)
                     var changed = false
-                    for ((fieldKey, fieldValue) in incoming.fields) {
+                    for ((fieldKey, fieldValue) in cleanIncoming.fields) {
                         if (existing.fields[fieldKey] != fieldValue) {
                             existing.fields[fieldKey] = fieldValue
                             changed = true
@@ -116,11 +133,23 @@ class RelayStore(
 
     fun check(operation: OperationDescriptor): Availability {
         val snapshot = lookup(operation.root)
-        return if (!snapshot.isMissingData && snapshot.data != null) {
-            Availability.AVAILABLE
-        } else {
-            Availability.MISSING
+        if (snapshot.isMissingData || snapshot.data == null) {
+            return Availability.MISSING
         }
+        val source = currentSource()
+        for (id in snapshot.seenRecords) {
+            val rec = source.get(id)
+            if (rec?.getScalar(INVALIDATED_AT_KEY) == true) {
+                return Availability.MISSING
+            }
+            if (globalInvalidatedAt >= 0L) {
+                val pubEpoch = recordPublishedEpoch[id] ?: -1L
+                if (pubEpoch <= globalInvalidatedAt) {
+                    return Availability.MISSING
+                }
+            }
+        }
+        return Availability.AVAILABLE
     }
 
     fun subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable {
@@ -131,6 +160,7 @@ class RelayStore(
 
     fun retain(operation: OperationDescriptor): Disposable {
         val rootId = operation.root.dataID
+        releaseBuffer.remove(rootId)
         retainedRoots[rootId] = (retainedRoots[rootId] ?: 0) + 1
         var disposed = false
         return Disposable {
@@ -139,6 +169,13 @@ class RelayStore(
                 val count = (retainedRoots[rootId] ?: 1) - 1
                 if (count <= 0) {
                     retainedRoots.remove(rootId)
+                    if (gcReleaseBufferSize > 0) {
+                        releaseBuffer.remove(rootId)
+                        releaseBuffer.addLast(rootId)
+                        while (releaseBuffer.size > gcReleaseBufferSize) {
+                            releaseBuffer.removeFirst()
+                        }
+                    }
                 } else {
                     retainedRoots[rootId] = count
                 }
@@ -147,12 +184,13 @@ class RelayStore(
     }
 
     /**
-     * Mark-and-sweep garbage collection: keeps only records reachable from retained roots.
+     * Mark-and-sweep garbage collection: keeps only records reachable from retained roots
+     * or roots currently protected by the [gcReleaseBufferSize] FIFO buffer.
      */
     fun gc() {
         val reachable = mutableSetOf<DataID>()
         val queue = ArrayDeque<DataID>()
-        for (rootId in retainedRoots.keys) {
+        for (rootId in retainedRoots.keys + releaseBuffer) {
             if (baseSource.has(rootId) && !baseSource.isDeleted(rootId)) {
                 reachable.add(rootId)
                 queue.add(rootId)
