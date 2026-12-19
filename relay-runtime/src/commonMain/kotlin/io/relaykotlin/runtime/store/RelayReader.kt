@@ -130,6 +130,15 @@ class RelayReader(
                     }
                 }
 
+                is ReaderSelection.Condition -> {
+                    val conditionValue = state.resolvedVariables[selection.condition] as? Boolean ?: false
+                    if (conditionValue == selection.passingValue) {
+                        if (!readSelections(record, selection.selections, target, state)) {
+                            return false
+                        }
+                    }
+                }
+
                 is ReaderSelection.RequiredField -> {
                     val ok = readSelections(record, listOf(selection.field), target, state)
                     val responseKey = when (val inner = selection.field) {
@@ -197,6 +206,7 @@ class RelayReader(
         is ReaderSelection.LinkedField -> sel.responseKey
         is ReaderSelection.RequiredField -> extractResponseKey(sel.field)
         is ReaderSelection.CatchField -> extractResponseKey(sel.field)
+        is ReaderSelection.Condition -> sel.selections.firstNotNullOfOrNull { extractResponseKey(it) }
         else -> null
     }
 

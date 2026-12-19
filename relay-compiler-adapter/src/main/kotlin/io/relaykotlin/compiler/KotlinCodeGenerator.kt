@@ -1,5 +1,6 @@
 package io.relaykotlin.compiler
 
+import io.relaykotlin.runtime.query.CatchTo
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationSelection
@@ -186,6 +187,193 @@ object KotlinCodeGenerator {
         }
     }
 
+    private fun nullableType(type: String): String =
+        if (type.endsWith("?")) type else "$type?"
+
+    private fun nonNullType(type: String): String = type.removeSuffix("?")
+
+    private fun nullableTypeRef(typeRef: GraphQLTypeRef?): GraphQLTypeRef? = when (typeRef) {
+        null -> null
+        is GraphQLTypeRef.Named -> typeRef.copy(nonNull = false)
+        is GraphQLTypeRef.ListType -> typeRef.copy(nonNull = false)
+    }
+
+    /** A generated typed property plus its `parseData` constructor argument. */
+    private data class TypedField(val prop: String, val parseArg: String)
+
+    /**
+     * Collects typed fields for [selections], unwrapping the directive
+     * wrappers that used to drop fields entirely (parity item 03):
+     *
+     * - `@required` ([ReaderSelection.RequiredField]): non-null property;
+     *   `parseData` throws if the value is null (the reader's THROW action
+     *   normally fires first on the store path).
+     * - `@catch(to: RESULT)`: `RelayResult<T>` property; a reader-produced
+     *   [io.relaykotlin.runtime.query.RelayResult] is unwrapped/re-wrapped
+     *   around the parsed value, a plain raw value is wrapped in `Ok`, and a
+     *   required-field failure becomes `Err`. `@catch(to: NULL)`: nullable
+     *   property parsed as a plain value (the reader already nulls failures).
+     * - `@client` ([ReaderSelection.ClientExtension]): inner fields are
+     *   ordinary typed fields (schema lookup may miss client-only fields,
+     *   which then fall back to `Any?` / the linked concrete type).
+     * - `@relay_resolver` ([ReaderSelection.RelayResolver]): `Any?` property
+     *   (no resolver return-type model yet; see parity item 16).
+     * - `@include`/`@skip` ([ReaderSelection.Condition]): nullable property,
+     *   absent key parses as null.
+     *
+     * Pass [nestedClasses] only from data-class emission; parse-expression
+     * emission passes null and merely references the same class names.
+     */
+    private fun collectTypedFields(
+        className: String,
+        parentType: String,
+        selections: List<ReaderSelection>,
+        rawVar: String,
+        nestedClasses: MutableList<String>?,
+        schema: GraphQLSchema?,
+        inCondition: Boolean = false,
+        required: Boolean = false,
+        catchTo: CatchTo? = null,
+        fields: MutableList<TypedField> = mutableListOf(),
+        spreadNames: MutableList<String> = mutableListOf(),
+    ): Pair<List<TypedField>, List<String>> {
+        for (sel in selections) {
+            when (sel) {
+                is ReaderSelection.ScalarField,
+                is ReaderSelection.LinkedField,
+                is ReaderSelection.RelayResolver,
+                -> fields.add(
+                    typedLeafField(
+                        className, parentType, sel, rawVar, nestedClasses, schema,
+                        inCondition, required, catchTo,
+                    ),
+                )
+                is ReaderSelection.FragmentSpread -> spreadNames.add(sel.name)
+                is ReaderSelection.InlineFragment -> Unit // handled by sealed hierarchy
+                is ReaderSelection.Condition -> collectTypedFields(
+                    className, parentType, sel.selections, rawVar, nestedClasses, schema,
+                    inCondition = true, required = required, catchTo = catchTo,
+                    fields = fields, spreadNames = spreadNames,
+                )
+                is ReaderSelection.RequiredField -> collectTypedFields(
+                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema,
+                    inCondition = inCondition, required = true, catchTo = catchTo,
+                    fields = fields, spreadNames = spreadNames,
+                )
+                is ReaderSelection.CatchField -> collectTypedFields(
+                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema,
+                    inCondition = inCondition, required = required, catchTo = sel.to,
+                    fields = fields, spreadNames = spreadNames,
+                )
+                is ReaderSelection.ClientExtension -> collectTypedFields(
+                    className, parentType, sel.selections, rawVar, nestedClasses, schema,
+                    inCondition = inCondition, required = required, catchTo = catchTo,
+                    fields = fields, spreadNames = spreadNames,
+                )
+            }
+        }
+        return fields to spreadNames
+    }
+
+    private fun typedLeafField(
+        className: String,
+        parentType: String,
+        sel: ReaderSelection,
+        rawVar: String,
+        nestedClasses: MutableList<String>?,
+        schema: GraphQLSchema?,
+        inCondition: Boolean,
+        required: Boolean,
+        catchTo: CatchTo?,
+    ): TypedField {
+        val responseKey: String
+        val baseType: String
+        // Parses a value accessed by the given expression (raw map lookup or
+        // the inside of a reader-produced RelayResult.Ok).
+        val parseValue: (String) -> String
+        when (sel) {
+            is ReaderSelection.ScalarField -> {
+                responseKey = sel.responseKey
+                val resolved = schema?.resolveFieldType(parentType, sel.name)
+                baseType = resolved?.toKotlinType(schema!!) ?: "Any?"
+                // Parse through the nullable type so null stays detectable
+                // for @required/@catch instead of defaulting to ""/0/false.
+                val parseTypeRef = if (required || catchTo != null || inCondition) {
+                    nullableTypeRef(resolved)
+                } else {
+                    resolved
+                }
+                parseValue = { access -> emitScalarParseExpr(access, parseTypeRef, schema) }
+            }
+            is ReaderSelection.LinkedField -> {
+                responseKey = sel.responseKey
+                val childClassName = "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
+                val childGraphQLType = sel.concreteType
+                    ?: (schema?.resolveFieldType(parentType, sel.name) as? GraphQLTypeRef.Named)?.name
+                    ?: "Unknown"
+                if (nestedClasses != null) {
+                    nestedClasses.add(
+                        emitDataClass(childClassName, childGraphQLType, sel.selections, nestedClasses, schema),
+                    )
+                }
+                baseType = if (sel.plural) "List<$childClassName?>?" else "$childClassName?"
+                val childExpr = emitParseExpression(childClassName, childGraphQLType, sel.selections, "it", schema)
+                parseValue = { access ->
+                    if (sel.plural) {
+                        "($access as? List<Map<String, Any?>?>)?.map { item -> item?.let { $childExpr } }"
+                    } else {
+                        "($access as? Map<String, Any?>)?.let { $childExpr }"
+                    }
+                }
+            }
+            is ReaderSelection.RelayResolver -> {
+                responseKey = sel.responseKey
+                baseType = "Any?"
+                parseValue = { access -> access }
+            }
+            else -> error("typedLeafField called with non-leaf selection: $sel")
+        }
+
+        var type = baseType
+        if (required) type = nonNullType(type)
+        type = when (catchTo) {
+            CatchTo.RESULT -> "RelayResult<$type>"
+            CatchTo.NULL -> nullableType(type)
+            null -> type
+        }
+        if (inCondition) type = nullableType(type)
+
+        val rawAccess = "$rawVar[${quote(responseKey)}]"
+        // @required only throws when the field is actually selected: inside
+        // @include/@skip an absent key is legitimate, and @catch(to: NULL)
+        // converts the failure to null instead.
+        val requiredThrows = required && catchTo != CatchTo.NULL
+        fun parseLeaf(access: String): String {
+            val expr = parseValue(access)
+            return if (requiredThrows) {
+                "($expr) ?: error(${quote("Relay @required field '$responseKey' was null")})"
+            } else {
+                expr
+            }
+        }
+        var parseExpr = when (catchTo) {
+            CatchTo.RESULT ->
+                "($rawAccess as? RelayResult<*>)?.let { result -> when (result) { " +
+                    "is RelayResult.Ok -> RelayResult.Ok(${parseLeaf("result.value")}); " +
+                    "is RelayResult.Err -> result } } " +
+                    "?: runCatching { RelayResult.Ok(${parseLeaf(rawAccess)}) } " +
+                    ".getOrElse { RelayResult.Err(listOf(it)) }"
+            CatchTo.NULL, null -> parseLeaf(rawAccess)
+        }
+        if (inCondition) {
+            parseExpr = "if ($rawVar.containsKey(${quote(responseKey)})) $parseExpr else null"
+        }
+        return TypedField(
+            prop = "val $responseKey: $type",
+            parseArg = "$responseKey = $parseExpr",
+        )
+    }
+
     private fun emitDataClass(
         className: String,
         parentType: String,
@@ -198,32 +386,11 @@ object KotlinCodeGenerator {
             return emitPolymorphicSealedHierarchy(className, parentType, selections, inlineFragments, nestedClasses, schema)
         }
 
-        val props = mutableListOf<String>()
-        val spreadNames = selections.filterIsInstance<ReaderSelection.FragmentSpread>().map { it.name }
-
-        for (sel in selections) {
-            when (sel) {
-                is ReaderSelection.ScalarField -> {
-                    val ktType = schema?.resolveFieldType(parentType, sel.name)?.toKotlinType(schema) ?: "Any?"
-                    props.add("val ${sel.responseKey}: $ktType")
-                }
-                is ReaderSelection.LinkedField -> {
-                    val childClassName = "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
-                    val childGraphQLType = sel.concreteType
-                        ?: (schema?.resolveFieldType(parentType, sel.name) as? GraphQLTypeRef.Named)?.name
-                        ?: "Unknown"
-                    nestedClasses.add(emitDataClass(childClassName, childGraphQLType, sel.selections, nestedClasses, schema))
-                    val type = if (sel.plural) "List<$childClassName?>?" else "$childClassName?"
-                    props.add("val ${sel.responseKey}: $type")
-                }
-                is ReaderSelection.FragmentSpread -> Unit
-                is ReaderSelection.InlineFragment -> Unit
-                is ReaderSelection.RequiredField -> Unit
-                is ReaderSelection.CatchField -> Unit
-                is ReaderSelection.ClientExtension -> Unit
-                is ReaderSelection.RelayResolver -> Unit
-            }
-        }
+        val (fields, spreadNames) = collectTypedFields(
+            className, parentType, selections, rawVar = "raw",
+            nestedClasses = nestedClasses, schema = schema,
+        )
+        val props = fields.map { it.prop }.toMutableList()
         if (spreadNames.isNotEmpty()) {
             props.add("override val __id: DataID")
             props.add("override val __fragments: Map<String, Map<String, Any?>>")
@@ -249,31 +416,29 @@ object KotlinCodeGenerator {
         nestedClasses: MutableList<String>,
         schema: GraphQLSchema?,
     ): String {
-        val commonScalars = selections.filterIsInstance<ReaderSelection.ScalarField>()
+        val commonSelections = selections.filter { it !is ReaderSelection.InlineFragment }
+        val (commonFields, _) = collectTypedFields(
+            className, parentType, commonSelections, rawVar = "raw",
+            nestedClasses = nestedClasses, schema = schema,
+        )
         val sb = StringBuilder()
         sb.appendLine("sealed interface $className {")
         sb.appendLine("        val __typename: String")
-        for (sf in commonScalars) {
-            val ktType = schema?.resolveFieldType(parentType, sf.name)?.toKotlinType(schema) ?: "Any?"
-            sb.appendLine("        val ${sf.responseKey}: $ktType")
+        for (field in commonFields) {
+            sb.appendLine("        ${field.prop}")
         }
         for (inlineFrag in inlineFragments) {
+            val (subFields, _) = collectTypedFields(
+                className, inlineFrag.type, inlineFrag.selections, rawVar = "raw",
+                nestedClasses = nestedClasses, schema = schema,
+            )
             val subProps = mutableListOf("override val __typename: String = ${quote(inlineFrag.type)}")
-            for (sf in commonScalars) {
-                val ktType = schema?.resolveFieldType(parentType, sf.name)?.toKotlinType(schema) ?: "Any?"
-                subProps.add("override val ${sf.responseKey}: $ktType")
-            }
-            for (subSel in inlineFrag.selections.filterIsInstance<ReaderSelection.ScalarField>()) {
-                val ktType = schema?.resolveFieldType(inlineFrag.type, subSel.name)?.toKotlinType(schema) ?: "Any?"
-                subProps.add("val ${subSel.responseKey}: $ktType")
-            }
+            subProps.addAll(commonFields.map { "override ${it.prop}" })
+            subProps.addAll(subFields.map { it.prop })
             sb.appendLine("        data class As${inlineFrag.type}(${subProps.joinToString(", ")}) : $className")
         }
         val unknownProps = mutableListOf("override val __typename: String")
-        for (sf in commonScalars) {
-            val ktType = schema?.resolveFieldType(parentType, sf.name)?.toKotlinType(schema) ?: "Any?"
-            unknownProps.add("override val ${sf.responseKey}: $ktType")
-        }
+        unknownProps.addAll(commonFields.map { "override ${it.prop}" })
         sb.appendLine("        data class Unknown(${unknownProps.joinToString(", ")}) : $className")
         sb.append("    }")
         return sb.toString()
@@ -288,60 +453,33 @@ object KotlinCodeGenerator {
     ): String {
         val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
         if (inlineFragments.isNotEmpty()) {
-            val commonScalars = selections.filterIsInstance<ReaderSelection.ScalarField>()
+            val commonSelections = selections.filter { it !is ReaderSelection.InlineFragment }
+            val (commonFields, _) = collectTypedFields(
+                className, parentType, commonSelections, rawVar,
+                nestedClasses = null, schema = schema,
+            )
             return buildString {
                 append("when ($rawVar[\"__typename\"] as? String) { ")
                 for (inlineFrag in inlineFragments) {
-                    val args = mutableListOf<String>()
-                    for (sf in commonScalars) {
-                        val typeRef = schema?.resolveFieldType(parentType, sf.name)
-                        args.add("${sf.responseKey} = ${emitScalarParseExpr("$rawVar[${quote(sf.responseKey)}]", typeRef, schema)}")
-                    }
-                    for (subSel in inlineFrag.selections.filterIsInstance<ReaderSelection.ScalarField>()) {
-                        val typeRef = schema?.resolveFieldType(inlineFrag.type, subSel.name)
-                        args.add("${subSel.responseKey} = ${emitScalarParseExpr("$rawVar[${quote(subSel.responseKey)}]", typeRef, schema)}")
-                    }
+                    val (subFields, _) = collectTypedFields(
+                        className, inlineFrag.type, inlineFrag.selections, rawVar,
+                        nestedClasses = null, schema = schema,
+                    )
+                    val args = (commonFields + subFields).map { it.parseArg }
                     append("${quote(inlineFrag.type)} -> $className.As${inlineFrag.type}(${args.joinToString(", ")}); ")
                 }
-                val unknownArgs = mutableListOf("__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"")
-                for (sf in commonScalars) {
-                    val typeRef = schema?.resolveFieldType(parentType, sf.name)
-                    unknownArgs.add("${sf.responseKey} = ${emitScalarParseExpr("$rawVar[${quote(sf.responseKey)}]", typeRef, schema)}")
-                }
+                val unknownArgs = listOf(
+                    "__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"",
+                ) + commonFields.map { it.parseArg }
                 append("else -> $className.Unknown(${unknownArgs.joinToString(", ")}) }")
             }
         }
 
-        val args = mutableListOf<String>()
-        val spreadNames = selections.filterIsInstance<ReaderSelection.FragmentSpread>().map { it.name }
-
-        for (sel in selections) {
-            when (sel) {
-                is ReaderSelection.ScalarField -> {
-                    val typeRef = schema?.resolveFieldType(parentType, sel.name)
-                    val expr = emitScalarParseExpr("$rawVar[${quote(sel.responseKey)}]", typeRef, schema)
-                    args.add("${sel.responseKey} = $expr")
-                }
-                is ReaderSelection.LinkedField -> {
-                    val childClassName = "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
-                    val childGraphQLType = sel.concreteType
-                        ?: (schema?.resolveFieldType(parentType, sel.name) as? GraphQLTypeRef.Named)?.name
-                        ?: "Unknown"
-                    val childExpr = emitParseExpression(childClassName, childGraphQLType, sel.selections, "it", schema)
-                    if (sel.plural) {
-                        args.add("${sel.responseKey} = ($rawVar[${quote(sel.responseKey)}] as? List<Map<String, Any?>?>)?.map { item -> item?.let { $childExpr } }")
-                    } else {
-                        args.add("${sel.responseKey} = ($rawVar[${quote(sel.responseKey)}] as? Map<String, Any?>)?.let { $childExpr }")
-                    }
-                }
-                is ReaderSelection.FragmentSpread -> Unit
-                is ReaderSelection.InlineFragment -> Unit
-                is ReaderSelection.RequiredField -> Unit
-                is ReaderSelection.CatchField -> Unit
-                is ReaderSelection.ClientExtension -> Unit
-                is ReaderSelection.RelayResolver -> Unit
-            }
-        }
+        val (fields, spreadNames) = collectTypedFields(
+            className, parentType, selections, rawVar,
+            nestedClasses = null, schema = schema,
+        )
+        val args = fields.map { it.parseArg }.toMutableList()
         if (spreadNames.isNotEmpty()) {
             args.add("__id = ($rawVar[\"__id\"] as? String) ?: \"\"")
             args.add("__fragments = ($rawVar[\"__fragments\"] as? Map<String, Map<String, Any?>>) ?: emptyMap()")
@@ -395,8 +533,10 @@ object KotlinCodeGenerator {
             "ReaderSelection.CatchField(field = ${emitReaderSelection(sel.field)}, to = CatchTo.${sel.to.name})"
         is ReaderSelection.ClientExtension ->
             "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
+        is ReaderSelection.Condition ->
+            "ReaderSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
         is ReaderSelection.RelayResolver ->
-            "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, resolverFunction = { null })"
+            "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, fragment = ${sel.fragment?.let { emitReaderFragment(it, indent = "") } ?: "null"}, resolverFunction = { null })"
     }
 
     private fun emitReaderArg(arg: ReaderArgument): String = when (arg) {

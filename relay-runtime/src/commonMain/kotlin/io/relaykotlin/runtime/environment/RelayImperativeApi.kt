@@ -12,6 +12,10 @@ import kotlinx.coroutines.flow.mapNotNull
 /**
  * Imperative `fetchQuery` matching `react-relay` / `relay-runtime` for use outside Compose
  * (e.g., ViewModels, repositories, WorkManager).
+ *
+ * If the response carries GraphQL `errors`, partial data is published to the
+ * store and a [io.relaykotlin.runtime.network.GraphQLResponseException] is
+ * thrown instead of returning data. See that type for the full policy.
  */
 suspend fun <TData> fetchQuery(
     environment: RelayEnvironment,
@@ -47,6 +51,11 @@ fun commitLocalUpdate(
 
 /**
  * Imperative `commitMutation` matching `relay-runtime`.
+ *
+ * GraphQL `errors` (with or without partial data) throw
+ * [io.relaykotlin.runtime.network.GraphQLResponseException] after partial
+ * data is published and the updater has run; this never returns `null`
+ * merely because the server reported errors.
  */
 suspend fun <TData> commitMutation(
     environment: RelayEnvironment,
@@ -70,6 +79,10 @@ suspend fun <TData> commitMutation(
 
 /**
  * Imperative `requestSubscription` matching `relay-runtime`.
+ *
+ * A payload with GraphQL `errors` first emits its partial data (if any),
+ * then terminates the flow with
+ * [io.relaykotlin.runtime.network.GraphQLResponseException].
  */
 fun <TData> requestSubscription(
     environment: RelayEnvironment,

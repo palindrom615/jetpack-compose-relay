@@ -124,7 +124,13 @@ fun <TData> useLazyLoadQuery(
                     result = QueryResult.Error(IllegalStateException("Query ${query.request.params.name} returned empty data"))
                 }
             } catch (t: Throwable) {
-                val cached = (result as? QueryResult.Loading)?.data ?: (result as? QueryResult.Success)?.data
+                // Partial data accompanying GraphQL errors is published before
+                // execute() throws, so prefer the freshest store snapshot.
+                val partial = environment.store.lookup(operation.root).data
+                    ?.let { runCatching { query.parseData(it) }.getOrNull() }
+                val cached = partial
+                    ?: (result as? QueryResult.Loading)?.data
+                    ?: (result as? QueryResult.Success)?.data
                 result = QueryResult.Error(t, cached)
             }
         }
