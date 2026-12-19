@@ -1,17 +1,19 @@
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.environment.LoadMoreOptions
+import io.relaykotlin.runtime.environment.PaginationController
+import io.relaykotlin.runtime.environment.RefetchOptions
 import io.relaykotlin.runtime.query.FragmentRef
 import io.relaykotlin.runtime.query.RelayPaginationFragment
-import io.relaykotlin.runtime.store.SingularReaderSelector
-import kotlinx.coroutines.launch
+import io.relaykotlin.runtime.store.Disposable
 
 @Stable
 data class PaginationResult<out TData>(
@@ -23,110 +25,132 @@ data class PaginationResult<out TData>(
     val loadNext: (count: Int) -> Unit,
     val loadPrevious: (count: Int) -> Unit,
     val refetch: (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit,
+    /** True while a [refetch] network request is in flight. */
+    val isRefetching: Boolean = false,
+    /**
+     * Callback/cancellation variants mirroring react-relay's
+     * `loadNext(count, {onComplete}): Disposable`. Disposing the returned
+     * handle cancels the load; `onComplete` is then not invoked. The plain
+     * [loadNext]/[loadPrevious]/[refetch] above delegate to these with no
+     * callback, so errors are only observable through these variants.
+     */
+    val loadNextWithCallback: (count: Int, onComplete: ((Throwable?) -> Unit)?) -> Disposable =
+        { _, _ -> Disposable { } },
+    val loadPreviousWithCallback: (count: Int, onComplete: ((Throwable?) -> Unit)?) -> Disposable =
+        { _, _ -> Disposable { } },
+    val refetchWithCallback: (
+        variables: Map<String, Any?>,
+        fetchPolicy: FetchPolicy,
+        onComplete: ((Throwable?) -> Unit)?,
+    ) -> Disposable = { _, _, _ -> Disposable { } },
 )
 
+/**
+ * Relay `usePaginationFragment` hook. Pagination state (`hasNext`,
+ * `hasPrevious`, cursors) is read from the normalized store, so it is
+ * correct even when the fragment does not select `pageInfo`. In-flight
+ * loads/refetches are cancelled when the composable leaves composition or
+ * the fragment ref changes.
+ */
 @Composable
 fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
     fragment: RelayPaginationFragment<TKey, TData>,
     fragmentRef: TKey,
 ): PaginationResult<TData> {
-    val environment = useRelayEnvironment()
-    val scope = rememberCoroutineScope()
-    val data = useFragment(fragment, fragmentRef)
-
-    var isLoadingNext by remember(fragment, fragmentRef.__id) { mutableStateOf(false) }
-    var isLoadingPrevious by remember(fragment, fragmentRef.__id) { mutableStateOf(false) }
-
-    val baseVariables = fragmentRef.__fragments[fragment.fragment.name] ?: emptyMap()
-    val selector = remember(fragment, fragmentRef.__id, baseVariables) {
-        SingularReaderSelector(
-            dataID = fragmentRef.__id,
-            node = fragment.fragment,
-            variables = baseVariables,
+    val result = usePaginationFragmentOrNull(fragment, fragmentRef)
+    val data = result.data
+        ?: throw io.relaykotlin.runtime.store.MissingFragmentDataException(
+            fragment.fragment.name,
+            fragmentRef.__id,
         )
-    }
-
-    // Extract pageInfo from the raw snapshot at paginationMetadata.connectionPath
-    val rawSnapshot = environment.store.lookup(selector)
-    val pageInfo = extractPageInfo(rawSnapshot.data, fragment.paginationMetadata.connectionPath)
-    val hasNext = (pageInfo?.get("hasNextPage") as? Boolean) ?: false
-    val endCursor = pageInfo?.get("endCursor") as? String
-    val hasPrevious = (pageInfo?.get("hasPreviousPage") as? Boolean) ?: false
-    val startCursor = pageInfo?.get("startCursor") as? String
-
-    val meta = fragment.paginationMetadata
-
-    val loadNext: (Int) -> Unit = remember(environment, fragment, fragmentRef.__id, endCursor, hasNext) {
-        { count: Int ->
-            if (!isLoadingNext && hasNext) {
-                isLoadingNext = true
-                scope.launch {
-                    try {
-                        val vars = baseVariables.toMutableMap()
-                        vars["id"] = fragmentRef.__id
-                        vars[meta.countVariable] = count
-                        vars[meta.cursorVariable] = endCursor
-                        environment.execute(fragment.refetchQuery.request, vars)
-                    } finally {
-                        isLoadingNext = false
-                    }
-                }
-            }
-        }
-    }
-
-    val loadPrevious: (Int) -> Unit = remember(environment, fragment, fragmentRef.__id, startCursor, hasPrevious) {
-        { count: Int ->
-            val backwardCountVar = meta.backwardCountVariable
-            val backwardCursorVar = meta.backwardCursorVariable
-            if (!isLoadingPrevious && hasPrevious && backwardCountVar != null && backwardCursorVar != null) {
-                isLoadingPrevious = true
-                scope.launch {
-                    try {
-                        val vars = baseVariables.toMutableMap()
-                        vars["id"] = fragmentRef.__id
-                        vars[backwardCountVar] = count
-                        vars[backwardCursorVar] = startCursor
-                        environment.execute(fragment.refetchQuery.request, vars)
-                    } finally {
-                        isLoadingPrevious = false
-                    }
-                }
-            }
-        }
-    }
-
-    val refetch: (Map<String, Any?>, FetchPolicy) -> Unit = remember(environment, fragment, fragmentRef.__id) {
-        { overrideVars: Map<String, Any?>, _: FetchPolicy ->
-            scope.launch {
-                val vars = baseVariables.toMutableMap()
-                vars["id"] = fragmentRef.__id
-                vars.putAll(overrideVars)
-                environment.execute(fragment.refetchQuery.request, vars)
-            }
-        }
-    }
-
     return PaginationResult(
         data = data,
-        hasNext = hasNext,
-        hasPrevious = hasPrevious,
-        isLoadingNext = isLoadingNext,
-        isLoadingPrevious = isLoadingPrevious,
-        loadNext = loadNext,
-        loadPrevious = loadPrevious,
-        refetch = refetch,
+        hasNext = result.hasNext,
+        hasPrevious = result.hasPrevious,
+        isLoadingNext = result.isLoadingNext,
+        isLoadingPrevious = result.isLoadingPrevious,
+        loadNext = result.loadNext,
+        loadPrevious = result.loadPrevious,
+        refetch = result.refetch,
+        isRefetching = result.isRefetching,
+        loadNextWithCallback = result.loadNextWithCallback,
+        loadPreviousWithCallback = result.loadPreviousWithCallback,
+        refetchWithCallback = result.refetchWithCallback,
     )
 }
 
-@Suppress("UNCHECKED_CAST")
-private fun extractPageInfo(
-    rawData: Map<String, Any?>?,
-    connectionPath: List<String>,
-): Map<String, Any?>? {
-    var current: Any? = rawData ?: return null
-    for (segment in connectionPath) {
-        current = (current as? Map<String, Any?>)?.get(segment) ?: return null
+/**
+ * Nullable-ref variant: a null [fragmentRef] yields null data,
+ * `hasNext`/`hasPrevious` false, and no-op load/refetch functions that
+ * complete with `null`, mirroring React Relay.
+ */
+@Composable
+fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
+    fragment: RelayPaginationFragment<TKey, TData>,
+    fragmentRef: TKey?,
+): PaginationResult<TData?> {
+    val environment = useRelayEnvironment()
+    val scope = rememberCoroutineScope()
+    val data = useFragmentOrNull(fragment, fragmentRef)
+    val baseVariables = fragmentRef?.__fragments?.get(fragment.fragment.name) ?: emptyMap()
+
+    val controller = remember(environment, fragment, fragmentRef?.__id, baseVariables) {
+        fragmentRef?.let { PaginationController(environment, scope, fragment, it) }
     }
-    return (current as? Map<String, Any?>)?.get("pageInfo") as? Map<String, Any?>
+    DisposableEffect(controller) {
+        onDispose { controller?.dispose() }
+    }
+
+    val idle = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
+    val isLoadingNext by (controller?.isLoadingNext ?: idle).collectAsState()
+    val isLoadingPrevious by (controller?.isLoadingPrevious ?: idle).collectAsState()
+    val isRefetching by (controller?.isRefetching ?: idle).collectAsState()
+    val stateVersion by (controller?.stateVersion
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsState()
+    // Re-read store pagination state when data changes or an operation settles.
+    val state = remember(data, stateVersion, controller) {
+        controller?.state()
+            ?: io.relaykotlin.runtime.environment.PaginationState(false, false, null, null)
+    }
+
+    val loadNextWithCallback: (Int, ((Throwable?) -> Unit)?) -> Disposable =
+        remember(controller) {
+            { count, onComplete ->
+                controller?.loadNext(count, LoadMoreOptions(onComplete))
+                    ?: run { onComplete?.invoke(null); Disposable { } }
+            }
+        }
+    val loadPreviousWithCallback: (Int, ((Throwable?) -> Unit)?) -> Disposable =
+        remember(controller) {
+            { count, onComplete ->
+                controller?.loadPrevious(count, LoadMoreOptions(onComplete))
+                    ?: run { onComplete?.invoke(null); Disposable { } }
+            }
+        }
+    val refetchWithCallback: (Map<String, Any?>, FetchPolicy, ((Throwable?) -> Unit)?) -> Disposable =
+        remember(controller) {
+            { vars, policy, onComplete ->
+                controller?.refetch(vars, RefetchOptions(fetchPolicy = policy, onComplete = onComplete))
+                    ?: run { onComplete?.invoke(null); Disposable { } }
+            }
+        }
+
+    return PaginationResult(
+        data = data,
+        hasNext = state.hasNext,
+        hasPrevious = state.hasPrevious,
+        isLoadingNext = isLoadingNext,
+        isLoadingPrevious = isLoadingPrevious,
+        loadNext = remember(loadNextWithCallback) { { count: Int -> loadNextWithCallback(count, null) } },
+        loadPrevious = remember(loadPreviousWithCallback) {
+            { count: Int -> loadPreviousWithCallback(count, null) }
+        },
+        refetch = remember(refetchWithCallback) {
+            { vars: Map<String, Any?>, policy: FetchPolicy -> refetchWithCallback(vars, policy, null) }
+        },
+        isRefetching = isRefetching,
+        loadNextWithCallback = loadNextWithCallback,
+        loadPreviousWithCallback = loadPreviousWithCallback,
+        refetchWithCallback = refetchWithCallback,
+    )
 }

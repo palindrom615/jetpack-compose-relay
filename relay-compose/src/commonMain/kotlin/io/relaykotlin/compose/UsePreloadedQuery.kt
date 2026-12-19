@@ -29,7 +29,12 @@ class PreloadedQuery<TData>(
     internal val deferred: Deferred<Unit>?,
     private val retainDisposable: Disposable,
 ) : Disposable {
+    var isDisposed: Boolean = false
+        private set
+
     override fun dispose() {
+        if (isDisposed) return
+        isDisposed = true
         deferred?.cancel()
         retainDisposable.dispose()
     }
@@ -48,7 +53,7 @@ fun <TData> loadQuery(
     val operation = OperationDescriptor(query.request, variables)
     val retain = environment.store.retain(operation)
     val shouldFetch = when (fetchPolicy) {
-        FetchPolicy.STORE_OR_NETWORK -> environment.store.check(operation) == Availability.MISSING
+        FetchPolicy.STORE_OR_NETWORK -> environment.store.check(operation) != Availability.AVAILABLE // missing or stale
         FetchPolicy.STORE_AND_NETWORK -> true
         FetchPolicy.NETWORK_ONLY -> true
         FetchPolicy.STORE_ONLY -> false
@@ -80,8 +85,20 @@ fun <TData> usePreloadedQuery(
     query: RelayQuery<TData>,
     preloadedQuery: PreloadedQuery<TData>,
 ): QueryResult<TData> {
+    require(query.request.params.name == preloadedQuery.query.request.params.name) {
+        "usePreloadedQuery query '${query.request.params.name}' does not match " +
+            "preloaded query '${preloadedQuery.query.request.params.name}'"
+    }
     val env = preloadedQuery.environment
     val op = preloadedQuery.operation
+
+    // Dispose the preloaded query (cancel fetch, release retain) on unmount,
+    // as in React Relay. Already-available store data remains readable if the
+    // same handle is composed again; a disposed in-flight fetch is not
+    // reported as an error below.
+    DisposableEffect(preloadedQuery) {
+        onDispose { preloadedQuery.dispose() }
+    }
 
     var result by remember(preloadedQuery) {
         val snap = env.store.lookup(op.root)
@@ -115,6 +132,9 @@ fun <TData> usePreloadedQuery(
                 if (snapData != null) {
                     result = QueryResult.Success(query.parseData(snapData))
                 }
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                // Disposed/unmounted while fetching: not an error state.
+                if (!preloadedQuery.isDisposed) throw t
             } catch (t: Throwable) {
                 val partial = env.store.lookup(op.root).data
                     ?.let { runCatching { query.parseData(it) }.getOrNull() }

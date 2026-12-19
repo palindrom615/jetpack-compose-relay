@@ -97,6 +97,20 @@ fun <TData> useLazyLoadQuery(
             val updatedData = updated.data
             if (!updated.isMissingData && updatedData != null) {
                 result = QueryResult.Success(query.parseData(updatedData))
+            } else if (updated.isMissingData) {
+                // Data that was available became missing: surface it instead
+                // of silently keeping stale Success.
+                val cached = (result as? QueryResult.Success)?.data
+                    ?: (result as? QueryResult.Loading)?.data
+                if (cached != null) {
+                    result = QueryResult.Error(
+                        io.relaykotlin.runtime.store.MissingFragmentDataException(
+                            query.request.params.name,
+                            operation.root.dataID,
+                        ),
+                        cached,
+                    )
+                }
             }
         }
         onDispose {
@@ -105,10 +119,18 @@ fun <TData> useLazyLoadQuery(
         }
     }
 
+    // Changing fetchKey after the first composition forces a refetch even
+    // under STORE_OR_NETWORK with fresh data (React Relay semantics);
+    // STORE_ONLY still never fetches.
+    val fetchKeyTracker = remember { FetchKeyTracker() }
+
     // Execute network request if required by FetchPolicy
     LaunchedEffect(environment, operation, fetchPolicy, fetchKey) {
+        val fetchKeyChanged = fetchKeyTracker.observe(fetchKey)
         val shouldFetch = when (fetchPolicy) {
-            FetchPolicy.STORE_OR_NETWORK -> environment.store.check(operation) == Availability.MISSING
+            FetchPolicy.STORE_OR_NETWORK ->
+                fetchKeyChanged ||
+                    environment.store.check(operation) != Availability.AVAILABLE // missing or stale
             FetchPolicy.STORE_AND_NETWORK -> true
             FetchPolicy.NETWORK_ONLY -> true
             FetchPolicy.STORE_ONLY -> false
@@ -123,6 +145,8 @@ fun <TData> useLazyLoadQuery(
                 } else {
                     result = QueryResult.Error(IllegalStateException("Query ${query.request.params.name} returned empty data"))
                 }
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 // Partial data accompanying GraphQL errors is published before
                 // execute() throws, so prefer the freshest store snapshot.
@@ -137,4 +161,17 @@ fun <TData> useLazyLoadQuery(
     }
 
     return result
+}
+
+private class FetchKeyTracker {
+    private var seen = false
+    private var previous: Any? = null
+
+    /** Returns true when [fetchKey] differs from the previously observed key. */
+    fun observe(fetchKey: Any?): Boolean {
+        val changed = seen && previous != fetchKey
+        seen = true
+        previous = fetchKey
+        return changed
+    }
 }

@@ -303,6 +303,14 @@ data class PaginationMetadata(
     val backwardCountVariable: String? = null,
     val backwardCursorVariable: String? = null,
     val connectionPath: List<String>,
+    /**
+     * Refetch-query variable carrying the fragment owner's ID. `null` (default)
+     * means derive it from the refetch operation's argument definitions
+     * (`"id"` if declared, else the single non-pagination variable); set
+     * explicitly when derivation would be ambiguous. Never set for root
+     * (`Query`) fragments.
+     */
+    val idVariable: String? = null,
 )
 
 interface RelayRefetchableFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {

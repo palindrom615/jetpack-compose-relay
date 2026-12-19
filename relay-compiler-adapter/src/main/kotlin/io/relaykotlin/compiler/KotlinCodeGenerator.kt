@@ -136,6 +136,7 @@ object KotlinCodeGenerator {
                     appendLine("        backwardCountVariable = ${quoteOrNull(p.backwardCountVariable)},")
                     appendLine("        backwardCursorVariable = ${quoteOrNull(p.backwardCursorVariable)},")
                     appendLine("        connectionPath = listOf(${p.connectionPath.joinToString(", ") { quote(it) }}),")
+                    appendLine("        idVariable = ${quoteOrNull(p.idVariable)},")
                     appendLine("    )")
                 }
             }

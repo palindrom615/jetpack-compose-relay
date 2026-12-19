@@ -1,0 +1,412 @@
+package io.relaykotlin.compose
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Composition
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.AbstractApplier
+import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.environment.RelayEnvironment
+import io.relaykotlin.runtime.network.GraphQLResponse
+import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.query.DefaultFragmentRef
+import io.relaykotlin.runtime.query.FragmentRef
+import io.relaykotlin.runtime.query.NormalizationArgument
+import io.relaykotlin.runtime.query.NormalizationOperation
+import io.relaykotlin.runtime.query.NormalizationSelection
+import io.relaykotlin.runtime.query.OperationKind
+import io.relaykotlin.runtime.query.PaginationMetadata
+import io.relaykotlin.runtime.query.ReaderArgument
+import io.relaykotlin.runtime.query.ReaderFragment
+import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.RelayFragment
+import io.relaykotlin.runtime.query.RelayMutation
+import io.relaykotlin.runtime.query.RelayPaginationFragment
+import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelaySubscription
+import io.relaykotlin.runtime.query.RequestParameters
+import io.relaykotlin.runtime.store.MissingFragmentDataException
+import io.relaykotlin.runtime.store.RelayStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Parity 10: Compose hook lifecycle, run headlessly on the Compose runtime
+ * (no ui-test/desktop UI needed): null fragment refs, missing data,
+ * variables/fetchKey changes, dispose on unmount, stale closures,
+ * useQueryLoader defaults.
+ */
+class ComposeLifecycleTest {
+
+    private class Headless(
+        private val scope: TestScope,
+        onError: ((Throwable) -> Unit)? = null,
+    ) {
+        private val frameClock = BroadcastFrameClock()
+        private val recomposer = Recomposer(
+            scope.coroutineContext + frameClock +
+                kotlinx.coroutines.CoroutineExceptionHandler { _, t -> onError?.invoke(t) },
+        )
+        private val composition = Composition(NoOpApplier(), recomposer)
+
+        init {
+            scope.launch(frameClock) { recomposer.runRecomposeAndApplyChanges() }
+        }
+
+        fun setContent(content: @Composable () -> Unit) {
+            composition.setContent(content)
+            pump()
+        }
+
+        fun pump() {
+            repeat(5) {
+                Snapshot.sendApplyNotifications()
+                frameClock.sendFrame(System.nanoTime())
+                scope.advanceUntilIdle()
+            }
+        }
+
+        fun dispose() {
+            composition.dispose()
+            recomposer.cancel()
+            scope.advanceUntilIdle()
+        }
+    }
+
+    private class NoOpApplier : AbstractApplier<Unit>(Unit) {
+        override fun insertBottomUp(index: Int, instance: Unit) {}
+        override fun insertTopDown(index: Int, instance: Unit) {}
+        override fun move(from: Int, to: Int, count: Int) {}
+        override fun remove(index: Int, count: Int) {}
+        override fun onClear() {}
+    }
+
+    private val userQuery = object : RelayQuery<String> {
+        override val request = ConcreteRequest(
+            params = RequestParameters("UserQuery", OperationKind.QUERY),
+            operation = NormalizationOperation(
+                name = "UserQuery",
+                selections = listOf(
+                    NormalizationSelection.LinkedField(
+                        name = "user",
+                        args = listOf(NormalizationArgument.Variable("id", "id")),
+                        concreteType = "User",
+                        selections = listOf(
+                            NormalizationSelection.ScalarField("id"),
+                            NormalizationSelection.ScalarField("name"),
+                        ),
+                    ),
+                ),
+            ),
+            fragment = ReaderFragment(
+                "UserQuery",
+                "Query",
+                selections = listOf(
+                    ReaderSelection.LinkedField(
+                        name = "user",
+                        args = listOf(ReaderArgument.Variable("id", "id")),
+                        selections = listOf(
+                            ReaderSelection.ScalarField("id"),
+                            ReaderSelection.ScalarField("name"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        override fun parseData(raw: Map<String, Any?>): String =
+            (raw["user"] as Map<String, Any?>)["name"] as String
+    }
+
+    private interface UserNameKey : FragmentRef<String>
+
+    private val userNameFragment = object : RelayFragment<UserNameKey, String> {
+        override val fragment = ReaderFragment(
+            "User_name",
+            "User",
+            selections = listOf(ReaderSelection.ScalarField("name")),
+        )
+        override fun parseData(raw: Map<String, Any?>): String = raw["name"] as String
+    }
+
+    private fun userRef(id: String): UserNameKey = object : UserNameKey {
+        override val __id = id
+        override val __fragments = mapOf("User_name" to emptyMap<String, Any?>())
+    }
+
+    private inner class Fixture {
+        var networkCalls = 0
+        var nameForId: (String) -> String = { id -> if (id == "2") "Bob" else "Alice" }
+        var gate: CompletableDeferred<Unit>? = null
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, vars ->
+                networkCalls++
+                gate?.await()
+                val id = vars["id"] as? String ?: "1"
+                GraphQLResponse(data = mapOf("user" to mapOf("id" to id, "name" to nameForId(id))))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+    }
+
+    @Test
+    fun nullFragmentRefAndMissingData() = runTest {
+        val f = Fixture()
+        val headless = Headless(this)
+        var orNull: String? = "unset"
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                orNull = useFragmentOrNull(userNameFragment, null)
+            }
+        }
+        assertNull(orNull)
+        headless.dispose()
+
+        // Missing data throws instead of silently parsing defaults.
+        val errors = mutableListOf<Throwable>()
+        val failing = Headless(this) { errors.add(it) }
+        runCatching {
+            failing.setContent {
+                RelayEnvironmentProvider(f.env) {
+                    useFragment(userNameFragment, userRef("u99"))
+                }
+            }
+        }.exceptionOrNull()?.let { errors.add(it) }
+        assertTrue(
+            errors.any { it is MissingFragmentDataException },
+            "expected MissingFragmentDataException, got $errors",
+        )
+        failing.dispose()
+    }
+
+    @Test
+    fun variablesChangeRefetchesAndFetchKeyForcesRefetch() = runTest {
+        val f = Fixture()
+        val headless = Headless(this)
+        var variables by mutableStateOf<Map<String, Any?>>(mapOf("id" to "1"))
+        var fetchKey by mutableStateOf(1)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = useLazyLoadQuery(userQuery, variables, FetchPolicy.STORE_OR_NETWORK, fetchKey)
+            }
+        }
+        assertEquals(QueryResult.Success("Alice"), result)
+        assertEquals(1, f.networkCalls)
+
+        // Variables change: new operation, fetched.
+        variables = mapOf("id" to "2")
+        headless.pump()
+        assertEquals(QueryResult.Success("Bob"), result)
+        assertEquals(2, f.networkCalls)
+
+        // Same variables + fresh data, but fetchKey change forces refetch.
+        f.nameForId = { "Bobby" }
+        fetchKey = 2
+        headless.pump()
+        assertEquals(QueryResult.Success("Bobby"), result)
+        assertEquals(3, f.networkCalls)
+        headless.dispose()
+    }
+
+    @Test
+    fun storeAndNetworkEmitsCachedFirst() = runTest {
+        val f = Fixture()
+        f.env.execute(userQuery.request, mapOf("id" to "1"))
+        f.nameForId = { "Alicia" }
+        f.gate = CompletableDeferred()
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = useLazyLoadQuery(userQuery, mapOf("id" to "1"), FetchPolicy.STORE_AND_NETWORK)
+            }
+        }
+        assertEquals(QueryResult.Loading("Alice"), result)
+        f.gate!!.complete(Unit)
+        headless.pump()
+        assertEquals(QueryResult.Success("Alicia"), result)
+        headless.dispose()
+    }
+
+    @Test
+    fun subscriptionUsesLatestCallbackAndDisposesOnUnmount() = runTest {
+        val shared = MutableSharedFlow<GraphQLResponse>(extraBufferCapacity = 8)
+        var subscribeCalls = 0
+        var cancelled = false
+        val subscription = object : RelaySubscription<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("MessageSub", OperationKind.SUBSCRIPTION),
+                operation = NormalizationOperation(
+                    "MessageSub",
+                    selections = listOf(NormalizationSelection.ScalarField("text")),
+                ),
+                fragment = ReaderFragment(
+                    "MessageSub",
+                    "Subscription",
+                    selections = listOf(ReaderSelection.ScalarField("text")),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): String = raw["text"] as String
+        }
+        val env = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ -> GraphQLResponse() },
+                subscribeFn = { _, _ ->
+                    subscribeCalls++
+                    flow {
+                        try {
+                            emitAll(shared)
+                            awaitCancellation()
+                        } finally {
+                            cancelled = true
+                        }
+                    }
+                },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var version by mutableStateOf(1)
+        val received = mutableListOf<Pair<Int, String>>()
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                val capturedVersion = version
+                useSubscription(subscription, onNext = { received.add(capturedVersion to it) })
+            }
+        }
+        shared.tryEmit(GraphQLResponse(data = mapOf("text" to "one")))
+        headless.pump()
+        // Callback identity changes; subscription must not restart, and the
+        // latest callback must receive the next event (no stale closure).
+        version = 2
+        headless.pump()
+        shared.tryEmit(GraphQLResponse(data = mapOf("text" to "two")))
+        headless.pump()
+        assertEquals(listOf(1 to "one", 2 to "two"), received)
+        assertEquals(1, subscribeCalls)
+        headless.dispose()
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun queryLoaderDefaultsAndDisposeOnUnmount() = runTest {
+        val f = Fixture()
+        val headless = Headless(this)
+        var loader: QueryLoader<String>? = null
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                val current = useQueryLoader(userQuery)
+                loader = current
+                current.queryRef?.let { ref ->
+                    result = usePreloadedQuery(userQuery, ref)
+                }
+            }
+        }
+        // Default fetch policy (store-or-network) via load(variables).
+        loader!!.load(mapOf("id" to "1"))
+        headless.pump()
+        assertEquals(QueryResult.Success("Alice"), result)
+        val preloaded = loader!!.queryRef!!
+        assertFalse(preloaded.isDisposed)
+        headless.dispose()
+        assertTrue(preloaded.isDisposed, "queryRef disposed on unmount")
+    }
+
+    @Test
+    fun paginationNullRefIsInert() = runTest {
+        val f = Fixture()
+        val paginationFragment = object : RelayPaginationFragment<UserNameKey, String> {
+            override val refetchQuery = userQuery
+            override val paginationMetadata = PaginationMetadata(
+                connectionKey = "User_posts",
+                connectionPath = listOf("posts"),
+            )
+            override val fragment = userNameFragment.fragment
+            override fun parseData(raw: Map<String, Any?>): String = raw["name"] as String
+        }
+        val headless = Headless(this)
+        var result: PaginationResult<String?>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = usePaginationFragmentOrNull(paginationFragment, null)
+            }
+        }
+        assertNull(result!!.data)
+        assertFalse(result!!.hasNext)
+        var completed: Throwable? = IllegalStateException("not called")
+        result!!.loadNextWithCallback(1) { completed = it }
+        assertNull(completed)
+        assertEquals(0, f.networkCalls)
+        headless.dispose()
+    }
+
+    @Test
+    fun mutationIsInFlightCountsConcurrentCommits() = runTest {
+        val gates = mapOf("a" to CompletableDeferred<Unit>(), "b" to CompletableDeferred<Unit>())
+        val mutation = object : RelayMutation<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("RenameMutation", OperationKind.MUTATION),
+                operation = NormalizationOperation(
+                    "RenameMutation",
+                    selections = listOf(NormalizationSelection.ScalarField("renamed")),
+                ),
+                fragment = ReaderFragment(
+                    "RenameMutation",
+                    "Mutation",
+                    selections = listOf(ReaderSelection.ScalarField("renamed")),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): String = raw["renamed"] as String
+        }
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, vars ->
+                gates[vars["tag"] as String]?.await()
+                GraphQLResponse(data = mapOf("renamed" to "done"))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var mutationResult: MutationResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                mutationResult = useMutationState(mutation)
+            }
+        }
+        assertFalse(mutationResult!!.isInFlight)
+        mutationResult!!.commit(MutationConfig(variables = mapOf("tag" to "a")))
+        mutationResult!!.commit(MutationConfig(variables = mapOf("tag" to "b")))
+        headless.pump()
+        assertTrue(mutationResult!!.isInFlight)
+        gates["a"]!!.complete(Unit)
+        headless.pump()
+        assertTrue(mutationResult!!.isInFlight, "second commit still in flight")
+        gates["b"]!!.complete(Unit)
+        headless.pump()
+        assertFalse(mutationResult!!.isInFlight)
+        headless.dispose()
+    }
+}

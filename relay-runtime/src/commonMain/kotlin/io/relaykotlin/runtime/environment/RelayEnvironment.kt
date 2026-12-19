@@ -33,6 +33,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 
+/**
+ * Fetch policies mirroring react-relay / relay-runtime:
+ * - [STORE_OR_NETWORK] (default): use the store if [io.relaykotlin.runtime.store.Availability.AVAILABLE];
+ *   fetch if data is missing or stale.
+ * - [STORE_AND_NETWORK]: render/emit cached data first (even if stale), then
+ *   always fetch and render/emit the network result.
+ * - [NETWORK_ONLY]: always fetch; cached data is not rendered first.
+ * - [STORE_ONLY]: never fetch; render cached data even if stale, fail/suspend
+ *   only if data is missing.
+ */
 enum class FetchPolicy {
     STORE_OR_NETWORK,
     STORE_AND_NETWORK,
@@ -117,7 +127,7 @@ open class RelayEnvironment(
     }
 
     private fun applyIncrementalPayload(payload: IncrementalPayload) {
-        val working = RecordSource(store.getRecordSourceSnapshot().entries())
+        val working = RecordSource(store.getBaseRecordSourceSnapshot().entries())
 
         // @defer: merge deferred scalar/linked fields into target record at `path`
         if (payload.data != null) {
@@ -187,6 +197,20 @@ open class RelayEnvironment(
         return currentId
     }
 
+    /**
+     * Executes a mutation. The optimistic layer (from [optimisticResponse]
+     * and/or [optimisticUpdater], applied in that order) is replaced
+     * atomically by the server payload: subscribers transition directly from
+     * optimistic to server values with no intermediate revert. On network
+     * failure, GraphQL errors without data, or cancellation, the optimistic
+     * layer is rolled back. A throwing [optimisticUpdater] prevents the
+     * mutation from being sent and does not poison the store; a throwing
+     * server [updater] publishes nothing and rolls back the optimistic layer.
+     * Concurrent mutations each own an independent optimistic layer; layers
+     * apply in start order and are removed independently on completion, so
+     * out-of-order completion leaves still-in-flight layers visible on top of
+     * the newest base data.
+     */
     suspend fun executeMutation(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
@@ -194,28 +218,41 @@ open class RelayEnvironment(
         optimisticUpdater: ((RecordSourceProxy) -> Unit)? = null,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
     ): GraphQLResponse {
-        val optimisticDisposable = if (optimisticResponse != null || optimisticUpdater != null) {
-            store.applyOptimisticUpdate(
-                OptimisticUpdate { proxy ->
-                    if (optimisticResponse != null) {
-                        val normalizer = RelayResponseNormalizer(proxy.source)
-                        val result = normalizer.normalize(request.operation, variables, optimisticResponse)
-                        applyHandlers(proxy, result.handlePayloads)
-                    }
-                    optimisticUpdater?.invoke(proxy)
-                },
-            )
+        val optimisticUpdate = if (optimisticResponse != null || optimisticUpdater != null) {
+            OptimisticUpdate { proxy ->
+                if (optimisticResponse != null) {
+                    val normalizer = RelayResponseNormalizer(proxy.source)
+                    val result = normalizer.normalize(request.operation, variables, optimisticResponse)
+                    applyHandlers(proxy, result.handlePayloads)
+                }
+                optimisticUpdater?.invoke(proxy)
+            }
         } else {
             null
         }
+        val optimisticDisposable = optimisticUpdate?.let { store.applyOptimisticUpdate(it) }
 
         return try {
             val response = network.execute(request.params, variables)
-            optimisticDisposable?.dispose()
-            if (response.data != null) {
-                publishResponse(request, variables, response.data, updater)
-            } else if (updater != null) {
-                store.commitUpdate { proxy -> updater(proxy, null) }
+            when {
+                response.data != null -> {
+                    val delta = normalizeToDelta(request, variables, response.data, updater)
+                    if (optimisticUpdate != null) {
+                        store.publishReplacingOptimistic(optimisticUpdate, delta)
+                    } else {
+                        store.publish(delta)
+                    }
+                }
+                updater != null -> {
+                    if (optimisticUpdate != null) {
+                        store.commitUpdateReplacingOptimistic(optimisticUpdate) { proxy ->
+                            updater(proxy, null)
+                        }
+                    } else {
+                        store.commitUpdate { proxy -> updater(proxy, null) }
+                    }
+                }
+                else -> optimisticDisposable?.dispose()
             }
             throwIfErrors(response)
             response
@@ -260,13 +297,28 @@ open class RelayEnvironment(
         data: Map<String, Any?>,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
     ) {
-        val overlay = OverlayRecordSource(store.getRecordSourceSnapshot())
+        store.publish(normalizeToDelta(request, variables, data, updater))
+    }
+
+    /**
+     * Normalizes a server payload against the BASE source (without the
+     * optimistic layer) and returns the delta to merge. Handlers and the
+     * updater run against this overlay, so they never observe optimistic
+     * values as if they were server state.
+     */
+    private fun normalizeToDelta(
+        request: ConcreteRequest,
+        variables: Map<String, Any?>,
+        data: Map<String, Any?>,
+        updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
+    ): RecordSource {
+        val overlay = OverlayRecordSource(store.getBaseRecordSourceSnapshot())
         val normalizer = RelayResponseNormalizer(overlay)
         val result = normalizer.normalize(request.operation, variables, data)
-        val proxy = RecordSourceProxy(overlay)
+        val proxy = RecordSourceProxy(overlay, invalidateStore = { store.invalidateStore() })
         applyHandlers(proxy, result.handlePayloads)
         updater?.invoke(proxy, data)
-        store.publish(overlay.toDeltaRecordSource())
+        return overlay.toDeltaRecordSource()
     }
 
     private fun applyHandlers(

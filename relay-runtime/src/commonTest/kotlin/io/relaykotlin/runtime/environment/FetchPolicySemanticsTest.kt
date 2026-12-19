@@ -1,0 +1,191 @@
+package io.relaykotlin.runtime.environment
+
+import io.relaykotlin.runtime.network.GraphQLResponse
+import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.query.NormalizationOperation
+import io.relaykotlin.runtime.query.NormalizationSelection
+import io.relaykotlin.runtime.query.OperationKind
+import io.relaykotlin.runtime.query.ReaderFragment
+import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RequestParameters
+import io.relaykotlin.runtime.store.Availability
+import io.relaykotlin.runtime.store.OperationDescriptor
+import io.relaykotlin.runtime.store.RelayStore
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/** Parity 07: fetch-policy semantics, stale/invalidation, cached-first emission. */
+class FetchPolicySemanticsTest {
+
+    private val userQuery = object : RelayQuery<String> {
+        override val request = ConcreteRequest(
+            params = RequestParameters(name = "UserQuery", operationKind = OperationKind.QUERY),
+            operation = NormalizationOperation(
+                name = "UserQuery",
+                selections = listOf(
+                    NormalizationSelection.LinkedField(
+                        name = "user",
+                        selections = listOf(
+                            NormalizationSelection.ScalarField(name = "id"),
+                            NormalizationSelection.ScalarField(name = "name"),
+                        ),
+                    ),
+                ),
+            ),
+            fragment = ReaderFragment(
+                name = "UserQuery",
+                type = "Query",
+                selections = listOf(
+                    ReaderSelection.LinkedField(
+                        name = "user",
+                        selections = listOf(
+                            ReaderSelection.ScalarField(name = "id"),
+                            ReaderSelection.ScalarField(name = "name"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        override fun parseData(raw: Map<String, Any?>): String =
+            (raw["user"] as Map<String, Any?>)["name"] as String
+    }
+
+    private inner class Fixture(var name: String = "Alice", var fail: Boolean = false) {
+        var networkCalls = 0
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                networkCalls++
+                if (fail) error("network down")
+                GraphQLResponse(data = mapOf("user" to mapOf("id" to "1", "name" to name)))
+            }),
+            store = RelayStore(),
+        )
+        val operation get() = OperationDescriptor(userQuery.request)
+    }
+
+    @Test
+    fun defaultFetchPolicyIsStoreOrNetwork() = runTest {
+        val f = Fixture()
+        assertEquals("Alice", fetchQuery(f.env, userQuery))
+        assertEquals(1, f.networkCalls)
+        f.name = "Bob"
+        // Default policy serves fresh cache without touching the network.
+        assertEquals("Alice", fetchQuery(f.env, userQuery))
+        assertEquals(1, f.networkCalls)
+    }
+
+    @Test
+    fun storeAndNetworkFlowEmitsCachedFirstThenNetwork() = runTest {
+        val f = Fixture()
+        fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
+        f.name = "Bob"
+        val emissions = fetchQueryFlow(f.env, userQuery, fetchPolicy = FetchPolicy.STORE_AND_NETWORK).toList()
+        assertEquals(listOf("Alice", "Bob"), emissions)
+        assertEquals(2, f.networkCalls)
+    }
+
+    @Test
+    fun storeAndNetworkFlowWithoutCacheEmitsOnlyNetwork() = runTest {
+        val f = Fixture()
+        val emissions = fetchQueryFlow(f.env, userQuery, fetchPolicy = FetchPolicy.STORE_AND_NETWORK).toList()
+        assertEquals(listOf("Alice"), emissions)
+    }
+
+    @Test
+    fun storeAndNetworkFlowEmitsCachedThenPropagatesNetworkError() = runTest {
+        val f = Fixture()
+        fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
+        f.fail = true
+        val emissions = mutableListOf<String>()
+        assertFailsWith<IllegalStateException> {
+            fetchQueryFlow(f.env, userQuery, fetchPolicy = FetchPolicy.STORE_AND_NETWORK)
+                .collect { emissions.add(it) }
+        }
+        assertEquals(listOf("Alice"), emissions)
+    }
+
+    @Test
+    fun staleDataRefetchedByStoreOrNetworkButServedByStoreOnly() = runTest {
+        val f = Fixture()
+        fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
+        f.env.store.invalidateStore()
+        assertEquals(Availability.STALE, f.env.store.check(f.operation))
+
+        // STORE_ONLY serves stale data, no network.
+        f.name = "Bob"
+        assertEquals("Alice", fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.STORE_ONLY))
+        assertEquals(1, f.networkCalls)
+
+        // STORE_OR_NETWORK refetches stale data and clears staleness.
+        assertEquals("Bob", fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.STORE_OR_NETWORK))
+        assertEquals(2, f.networkCalls)
+        assertEquals(Availability.AVAILABLE, f.env.store.check(f.operation))
+    }
+
+    @Test
+    fun invalidateRecordMarksOnlyThatOperationStaleAndRepublishClears() = runTest {
+        val f = Fixture()
+        fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
+        f.env.store.invalidateRecord("1")
+        assertEquals(Availability.STALE, f.env.store.check(f.operation))
+        // Cached-first flow still emits the stale value before refetching.
+        f.name = "Bob"
+        val emissions = fetchQueryFlow(f.env, userQuery, fetchPolicy = FetchPolicy.STORE_AND_NETWORK).toList()
+        assertEquals(listOf("Alice", "Bob"), emissions)
+        assertEquals(Availability.AVAILABLE, f.env.store.check(f.operation))
+    }
+
+    @Test
+    fun invalidateRecordOnMissingRecordIsNoOpAndMissingBeatsStale() = runTest {
+        val f = Fixture()
+        f.env.store.invalidateRecord("nope")
+        assertEquals(Availability.MISSING, f.env.store.check(f.operation))
+        fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
+        f.env.store.invalidateStore()
+        // An operation selecting a field that was never fetched is MISSING,
+        // even though the records it does see are also stale.
+        val widerOp = OperationDescriptor(
+            userQuery.request.copy(
+                fragment = userQuery.request.fragment.copy(
+                    selections = listOf(
+                        ReaderSelection.LinkedField(
+                            name = "user",
+                            selections = listOf(
+                                ReaderSelection.ScalarField(name = "name"),
+                                ReaderSelection.ScalarField(name = "email"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(Availability.MISSING, f.env.store.check(widerOp))
+    }
+
+    @Test
+    fun commitUpdateInvalidateStoreProxyMarksStale() = runTest {
+        val f = Fixture()
+        fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
+        commitLocalUpdate(f.env) { it.invalidateStore() }
+        assertEquals(Availability.STALE, f.env.store.check(f.operation))
+    }
+
+    @Test
+    fun networkOnlyAlwaysFetchesAndStoreAndNetworkSuspendReturnsFresh() = runTest {
+        val f = Fixture()
+        fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
+        f.name = "Bob"
+        assertEquals("Bob", fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.STORE_AND_NETWORK))
+        assertEquals(2, f.networkCalls)
+        f.name = "Carol"
+        assertEquals("Carol", fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY))
+        assertEquals(3, f.networkCalls)
+    }
+}

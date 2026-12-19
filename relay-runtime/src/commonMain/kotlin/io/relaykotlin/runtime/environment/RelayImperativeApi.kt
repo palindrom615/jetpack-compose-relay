@@ -7,11 +7,21 @@ import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.RecordSourceProxy
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 
 /**
  * Imperative `fetchQuery` matching `react-relay` / `relay-runtime` for use outside Compose
  * (e.g., ViewModels, repositories, WorkManager).
+ *
+ * Default [fetchPolicy] is [FetchPolicy.STORE_OR_NETWORK], as in relay-runtime:
+ * fresh cached data is returned without a network request; missing or stale
+ * (invalidated) data is fetched. [FetchPolicy.STORE_ONLY] returns cached data
+ * even when stale and throws only when data is missing. Because this is a
+ * single-value suspend API, [FetchPolicy.STORE_AND_NETWORK] fetches and
+ * returns the network result; use [fetchQueryFlow] for the cached-first
+ * two-emission behavior.
  *
  * If the response carries GraphQL `errors`, partial data is published to the
  * store and a [io.relaykotlin.runtime.network.GraphQLResponseException] is
@@ -21,22 +31,86 @@ suspend fun <TData> fetchQuery(
     environment: RelayEnvironment,
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
-    fetchPolicy: FetchPolicy = FetchPolicy.NETWORK_ONLY,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
 ): TData {
     val operation = OperationDescriptor(query.request, variables)
-    if (fetchPolicy == FetchPolicy.STORE_OR_NETWORK || fetchPolicy == FetchPolicy.STORE_ONLY) {
-        if (environment.store.check(operation) == Availability.AVAILABLE) {
-            val cached = environment.store.lookup(operation.root).data
-            if (cached != null) return query.parseData(cached)
+    when (fetchPolicy) {
+        FetchPolicy.STORE_OR_NETWORK -> {
+            if (environment.store.check(operation) == Availability.AVAILABLE) {
+                cachedData(environment, query, operation)?.let { return it }
+            }
         }
-        if (fetchPolicy == FetchPolicy.STORE_ONLY) {
+        FetchPolicy.STORE_ONLY -> {
+            // Stale data is still served; only missing data fails.
+            if (environment.store.check(operation) != Availability.MISSING) {
+                cachedData(environment, query, operation)?.let { return it }
+            }
             error("Data not available in store for STORE_ONLY fetchQuery ${query.request.params.name}")
         }
+        FetchPolicy.STORE_AND_NETWORK, FetchPolicy.NETWORK_ONLY -> Unit
     }
     environment.execute(query.request, variables)
-    val data = environment.store.lookup(operation.root).data
+    return cachedData(environment, query, operation)
         ?: error("Query ${query.request.params.name} returned empty data")
-    return query.parseData(data)
+}
+
+/**
+ * Flow variant of [fetchQuery] mirroring relay-runtime's Observable return:
+ * [FetchPolicy.STORE_AND_NETWORK] emits cached data first (when present, even
+ * if stale), then fetches and emits the network result; a network failure
+ * terminates the flow after the cached emission. Other policies emit exactly
+ * once, with the same semantics as [fetchQuery]. Cancelling collection
+ * cancels an in-flight fetch started by this flow (subject to the shared
+ * in-flight dedup in [RelayEnvironment.execute]: other awaiters of the same
+ * request are unaffected in outcome, they still receive the response).
+ */
+fun <TData> fetchQueryFlow(
+    environment: RelayEnvironment,
+    query: RelayQuery<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+): Flow<TData> = flow {
+    val operation = OperationDescriptor(query.request, variables)
+    when (fetchPolicy) {
+        FetchPolicy.STORE_OR_NETWORK -> {
+            if (environment.store.check(operation) == Availability.AVAILABLE) {
+                cachedData(environment, query, operation)?.let {
+                    emit(it)
+                    return@flow
+                }
+            }
+        }
+        FetchPolicy.STORE_ONLY -> {
+            if (environment.store.check(operation) != Availability.MISSING) {
+                cachedData(environment, query, operation)?.let {
+                    emit(it)
+                    return@flow
+                }
+            }
+            error("Data not available in store for STORE_ONLY fetchQuery ${query.request.params.name}")
+        }
+        FetchPolicy.STORE_AND_NETWORK -> {
+            if (environment.store.check(operation) != Availability.MISSING) {
+                cachedData(environment, query, operation)?.let { emit(it) }
+            }
+        }
+        FetchPolicy.NETWORK_ONLY -> Unit
+    }
+    environment.execute(query.request, variables)
+    emit(
+        cachedData(environment, query, operation)
+            ?: error("Query ${query.request.params.name} returned empty data"),
+    )
+}
+
+private fun <TData> cachedData(
+    environment: RelayEnvironment,
+    query: RelayQuery<TData>,
+    operation: OperationDescriptor,
+): TData? {
+    val snapshot = environment.store.lookup(operation.root)
+    if (snapshot.isMissingData) return null
+    return snapshot.data?.let { query.parseData(it) }
 }
 
 /**
@@ -97,4 +171,88 @@ fun <TData> requestSubscription(
             { proxy, raw -> userUpdater(proxy, raw?.let { subscription.parseData(it) }) }
         },
     ).mapNotNull { resp -> resp.data?.let { subscription.parseData(it) } }
+}
+
+/**
+ * Callback/`Disposable` variant of [commitMutation], mirroring relay-runtime's
+ * `commitMutation(environment, config): Disposable`. Runs in [scope];
+ * disposing the returned handle cancels the mutation: the optimistic layer
+ * is rolled back, a late server response is not published, and neither
+ * callback is invoked. [onCompleted] fires only on success; GraphQL
+ * `errors` (see item 01 policy) and network failures go to [onError]
+ * exactly once. Deviation from relay-runtime: `onCompleted` does not
+ * receive an errors array, because errors are never delivered as success.
+ */
+fun <TData> commitMutationDisposable(
+    environment: RelayEnvironment,
+    scope: kotlinx.coroutines.CoroutineScope,
+    mutation: RelayMutation<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+    optimisticResponse: Map<String, Any?>? = null,
+    optimisticUpdater: ((RecordSourceProxy) -> Unit)? = null,
+    updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
+    onCompleted: ((TData?) -> Unit)? = null,
+    onError: ((Throwable) -> Unit)? = null,
+): io.relaykotlin.runtime.store.Disposable {
+    val job = scope.launch {
+        try {
+            val result = commitMutation(
+                environment = environment,
+                mutation = mutation,
+                variables = variables,
+                optimisticResponse = optimisticResponse,
+                optimisticUpdater = optimisticUpdater,
+                updater = updater,
+            )
+            onCompleted?.invoke(result)
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            onError?.invoke(t)
+        }
+    }
+    return RefetchDisposable(job)
+}
+
+/**
+ * Callback/`Disposable` variant of [requestSubscription], mirroring
+ * relay-runtime's `requestSubscription(environment, config): Disposable`.
+ * [onNext] receives parsed data, or `null` for a data-less payload without
+ * errors (e.g. a keepalive), which the [Flow] variant drops. A payload with
+ * GraphQL `errors` publishes partial data, then terminates via [onError]
+ * (no [onNext] for that payload). [onCompleted] fires when the subscription
+ * completes normally. Disposing cancels collection; neither [onError] nor
+ * [onCompleted] fires for disposal.
+ */
+fun <TData> requestSubscriptionDisposable(
+    environment: RelayEnvironment,
+    scope: kotlinx.coroutines.CoroutineScope,
+    subscription: RelaySubscription<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+    updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
+    onNext: ((TData?) -> Unit)? = null,
+    onError: ((Throwable) -> Unit)? = null,
+    onCompleted: (() -> Unit)? = null,
+): io.relaykotlin.runtime.store.Disposable {
+    val job = scope.launch {
+        try {
+            environment.executeSubscription(
+                request = subscription.request,
+                variables = variables,
+                updater = updater?.let { userUpdater ->
+                    { proxy, raw -> userUpdater(proxy, raw?.let { subscription.parseData(it) }) }
+                },
+            ).collect { response ->
+                if (response.errors.isNullOrEmpty()) {
+                    onNext?.invoke(response.data?.let { subscription.parseData(it) })
+                }
+            }
+            onCompleted?.invoke()
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            onError?.invoke(t)
+        }
+    }
+    return RefetchDisposable(job)
 }

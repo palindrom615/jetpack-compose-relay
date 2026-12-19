@@ -63,12 +63,14 @@ object ConnectionHandler : Handler {
         val existingPageInfo = existingConnection.getLinkedRecord(PAGE_INFO)
         val serverPageInfo = serverConnection.getLinkedRecord(PAGE_INFO)
         if (existingPageInfo != null && serverPageInfo != null) {
+            // Only overwrite with non-null values: a pageInfo selection that
+            // omits a field must not erase previously known pagination state.
             if (after != null) {
-                existingPageInfo.setValue(serverPageInfo.getValue(HAS_NEXT_PAGE), HAS_NEXT_PAGE)
-                existingPageInfo.setValue(serverPageInfo.getValue(END_CURSOR), END_CURSOR)
+                serverPageInfo.getValue(HAS_NEXT_PAGE)?.let { existingPageInfo.setValue(it, HAS_NEXT_PAGE) }
+                serverPageInfo.getValue(END_CURSOR)?.let { existingPageInfo.setValue(it, END_CURSOR) }
             } else if (before != null) {
-                existingPageInfo.setValue(serverPageInfo.getValue(HAS_PREV_PAGE), HAS_PREV_PAGE)
-                existingPageInfo.setValue(serverPageInfo.getValue(START_CURSOR), START_CURSOR)
+                serverPageInfo.getValue(HAS_PREV_PAGE)?.let { existingPageInfo.setValue(it, HAS_PREV_PAGE) }
+                serverPageInfo.getValue(START_CURSOR)?.let { existingPageInfo.setValue(it, START_CURSOR) }
             }
         } else if (serverPageInfo != null) {
             existingConnection.setLinkedRecord(serverPageInfo, PAGE_INFO)

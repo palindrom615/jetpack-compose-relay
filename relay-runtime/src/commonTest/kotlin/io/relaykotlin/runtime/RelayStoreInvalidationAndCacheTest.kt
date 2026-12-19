@@ -46,7 +46,7 @@ class RelayStoreInvalidationAndCacheTest {
     )
 
     @Test
-    fun invalidateStoreAndInvalidateRecordMakeCheckReturnMissingUntilRepublished() {
+    fun invalidateStoreAndInvalidateRecordMakeCheckReturnStaleUntilRepublished() {
         val store = RelayStore()
         store.publish(
             RecordSource(
@@ -61,7 +61,7 @@ class RelayStoreInvalidationAndCacheTest {
 
         // Record-level invalidation
         store.commitUpdate { proxy -> proxy.get("u1")?.invalidateRecord() }
-        assertEquals(Availability.MISSING, store.check(op))
+        assertEquals(Availability.STALE, store.check(op))
 
         // Republishing u1 restores AVAILABLE
         store.publish(RecordSource(mapOf("u1" to Record("u1", "User", mutableMapOf("name" to RecordValue.ScalarValue("Alice2"))))))
@@ -69,7 +69,7 @@ class RelayStoreInvalidationAndCacheTest {
 
         // Global store invalidation
         store.invalidateStore()
-        assertEquals(Availability.MISSING, store.check(op))
+        assertEquals(Availability.STALE, store.check(op))
 
         // Republishing root + u1 restores AVAILABLE
         store.publish(

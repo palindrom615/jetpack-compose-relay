@@ -1,14 +1,16 @@
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import io.relaykotlin.runtime.environment.commitMutationDisposable
 import io.relaykotlin.runtime.query.RelayMutation
+import io.relaykotlin.runtime.store.Disposable
 import io.relaykotlin.runtime.store.RecordSourceProxy
-import kotlinx.coroutines.launch
 
 data class MutationConfig<TData>(
     val variables: Map<String, Any?> = emptyMap(),
@@ -21,45 +23,86 @@ data class MutationConfig<TData>(
 
 typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
 
+@Stable
+data class MutationResult<TData>(
+    val commit: MutationCommit<TData>,
+    /** True while at least one committed mutation is in flight. */
+    val isInFlight: Boolean,
+    /**
+     * Like [commit] but returns a [Disposable]: disposing cancels that
+     * mutation, rolls back its optimistic layer, and suppresses its
+     * callbacks, mirroring react-relay's `commit(config): Disposable`.
+     */
+    val commitWithDisposable: (MutationConfig<TData>) -> Disposable,
+)
+
 /**
  * Returns a `(commit, isInFlight)` pair for executing a [RelayMutation] with optional
  * `optimisticResponse`, `optimisticUpdater`, and server `updater`.
+ * `isInFlight` stays true until ALL concurrent commits settle.
+ * [MutationConfig.onCompleted] fires only on success; GraphQL errors and
+ * network failures go to [MutationConfig.onError] exactly once; neither
+ * fires on cancellation/disposal.
  */
 @Composable
 fun <TData> useMutation(
     mutation: RelayMutation<TData>,
 ): Pair<MutationCommit<TData>, Boolean> {
+    val result = useMutationState(mutation)
+    return result.commit to result.isInFlight
+}
+
+/** [MutationResult]-returning variant of [useMutation] with disposable commits. */
+@Composable
+fun <TData> useMutationState(
+    mutation: RelayMutation<TData>,
+): MutationResult<TData> {
     val environment = useRelayEnvironment()
     val scope = rememberCoroutineScope()
-    var isInFlight by remember(mutation) { mutableStateOf(false) }
+    var inFlightCount by remember(mutation) { mutableIntStateOf(0) }
 
-    val commit: MutationCommit<TData> = remember(environment, mutation) {
-        { config ->
-            isInFlight = true
-            scope.launch {
-                try {
-                    val response = environment.executeMutation(
-                        request = mutation.request,
-                        variables = config.variables,
-                        optimisticResponse = config.optimisticResponse,
-                        optimisticUpdater = config.optimisticUpdater,
-                        updater = config.updater?.let { userUpdater ->
-                            { proxy, raw ->
-                                val parsed = raw?.let { mutation.parseData(it) }
-                                userUpdater(proxy, parsed)
-                            }
-                        },
-                    )
-                    val parsed = response.data?.let { mutation.parseData(it) }
-                    config.onCompleted?.invoke(parsed)
-                } catch (t: Throwable) {
-                    config.onError?.invoke(t)
-                } finally {
-                    isInFlight = false
+    val commitWithDisposable: (MutationConfig<TData>) -> Disposable =
+        remember(environment, mutation, scope) {
+            { config ->
+                inFlightCount++
+                var settled = false
+                fun settle() {
+                    if (!settled) {
+                        settled = true
+                        inFlightCount--
+                    }
+                }
+                val disposable = commitMutationDisposable(
+                    environment = environment,
+                    scope = scope,
+                    mutation = mutation,
+                    variables = config.variables,
+                    optimisticResponse = config.optimisticResponse,
+                    optimisticUpdater = config.optimisticUpdater,
+                    updater = config.updater,
+                    onCompleted = { data ->
+                        settle()
+                        config.onCompleted?.invoke(data)
+                    },
+                    onError = { error ->
+                        settle()
+                        config.onError?.invoke(error)
+                    },
+                )
+                Disposable {
+                    disposable.dispose()
+                    settle()
                 }
             }
         }
+
+    val commit: MutationCommit<TData> = remember(commitWithDisposable) {
+        { config -> commitWithDisposable(config) }
     }
 
-    return commit to isInFlight
+    return MutationResult(
+        commit = commit,
+        isInFlight = inFlightCount > 0,
+        commitWithDisposable = commitWithDisposable,
+    )
 }

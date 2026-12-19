@@ -16,6 +16,21 @@ data class SingularReaderSelector(
     val variables: Map<String, Any?> = emptyMap(),
 )
 
+/**
+ * Thrown by fragment hooks when the fragment's data is missing from the
+ * store (or its record was deleted) instead of silently parsing an empty
+ * map into default values. React Relay suspends in this situation; this
+ * library's non-null fragment hooks throw, and the `*OrNull` variants
+ * return `null` only for a null fragment ref or a deleted record.
+ */
+class MissingFragmentDataException(
+    val fragmentName: String,
+    val dataID: DataID,
+) : RuntimeException(
+    "Missing data for fragment '$fragmentName' on record '$dataID': " +
+        "the fragment was not fetched, or its record was deleted.",
+)
+
 data class Snapshot(
     val data: Map<String, Any?>?,
     val isMissingData: Boolean,

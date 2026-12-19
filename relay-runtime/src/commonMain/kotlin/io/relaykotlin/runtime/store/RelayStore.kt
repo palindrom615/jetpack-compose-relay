@@ -6,8 +6,19 @@ fun interface Disposable {
     fun dispose()
 }
 
+/**
+ * Result of [RelayStore.check], mirroring relay-runtime's `Availability`:
+ * - [AVAILABLE]: all data is present and fresh.
+ * - [STALE]: all data is present but at least one seen record was invalidated
+ *   (via [RelayStore.invalidateStore], [RelayStore.invalidateRecord], or
+ *   `RecordProxy.invalidateRecord`) and not republished since. Stale data may
+ *   still be rendered (`STORE_ONLY`, cached-first `STORE_AND_NETWORK`), but
+ *   `STORE_OR_NETWORK` must refetch.
+ * - [MISSING]: some required data is absent (takes precedence over [STALE]).
+ */
 enum class Availability {
     AVAILABLE,
+    STALE,
     MISSING,
 }
 
@@ -65,54 +76,126 @@ class RelayStore(
         return overlay
     }
 
+    /**
+     * Marks every record published so far as stale: [check] returns
+     * [Availability.STALE] (not [Availability.MISSING]) for operations whose
+     * data is present until each seen record is republished. Records
+     * published after this call are fresh. Does not delete any data and does
+     * not notify subscribers, matching relay-runtime: mounted queries do not
+     * refetch solely because of invalidation; the next fetch-policy
+     * evaluation (mount, fetchKey/variables change, refetch) observes it.
+     */
     fun invalidateStore() {
-        globalEpoch++
-        globalInvalidatedAt = globalEpoch
+        lock.withLock {
+            globalEpoch++
+            globalInvalidatedAt = globalEpoch
+        }
+    }
+
+    /**
+     * Marks a single record stale (see [Availability.STALE]). No-op if the
+     * record does not exist. Republishing the record (e.g. refetching a query
+     * that includes it) clears the stale mark. Equivalent to
+     * `commitUpdate { it.get(dataID)?.invalidateRecord() }`.
+     */
+    fun invalidateRecord(dataID: DataID) {
+        commitUpdate { proxy -> proxy.get(dataID)?.invalidateRecord() }
     }
 
     fun publish(source: RecordSource) {
         val callbacksToFire = lock.withLock {
-            globalEpoch++
-            val updatedIDs = mutableSetOf<DataID>()
-            for ((id, incoming) in source.entries()) {
-                if (incoming == null) {
-                    if (baseSource.has(id) && !baseSource.isDeleted(id)) {
-                        baseSource.delete(id)
-                        updatedIDs.add(id)
-                    }
-                } else {
-                    val cleanIncoming = incoming.copyDeep().also { it.fields.remove(INVALIDATED_AT_KEY) }
-                    recordPublishedEpoch[id] = globalEpoch
-                    val existing = baseSource.get(id)
-                    if (existing == null) {
-                        baseSource.set(id, cleanIncoming)
-                        updatedIDs.add(id)
-                    } else {
-                        existing.fields.remove(INVALIDATED_AT_KEY)
-                        var changed = false
-                        for ((fieldKey, fieldValue) in cleanIncoming.fields) {
-                            if (existing.fields[fieldKey] != fieldValue) {
-                                existing.fields[fieldKey] = fieldValue
-                                changed = true
-                            }
-                        }
-                        if (changed) {
-                            updatedIDs.add(id)
-                        }
-                    }
-                }
-            }
+            val updatedIDs = mergeLocked(source)
             if (updatedIDs.isNotEmpty()) collectNotificationsLocked(updatedIDs) else emptyList()
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
     }
 
+    /**
+     * Atomically removes [update] from the optimistic layer and merges
+     * [source] into the base source, notifying subscribers once with the
+     * post-replacement state. This is how a mutation's server payload
+     * replaces its optimistic update without subscribers ever observing an
+     * intermediate revert to the pre-mutation value.
+     */
+    fun publishReplacingOptimistic(update: OptimisticUpdate, source: RecordSource) {
+        val callbacksToFire = lock.withLock {
+            optimisticUpdates.remove(update)
+            val updatedIDs = mergeLocked(source)
+            // Notify even if the merge changed nothing: removing the
+            // optimistic layer itself may change visible data.
+            collectNotificationsLocked(updatedIDs + source.entries().keys)
+        }
+        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+    }
+
+    /**
+     * Atomically removes [update] and applies a local [updater] to the base
+     * source (mutation completed without data but with an updater).
+     */
+    fun commitUpdateReplacingOptimistic(
+        update: OptimisticUpdate,
+        updater: (RecordSourceProxy) -> Unit,
+    ) {
+        val callbacksToFire = lock.withLock {
+            optimisticUpdates.remove(update)
+            val overlay = OverlayRecordSource(baseSource)
+            updater(RecordSourceProxy(overlay, invalidateStore = { invalidateStore() }))
+            val delta = overlay.deltaEntries()
+            val updatedIDs = mergeLocked(RecordSource(delta), clearInvalidated = false)
+            collectNotificationsLocked(updatedIDs + delta.keys)
+        }
+        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+    }
+
+    /**
+     * Merges [source] into the base source; caller must hold [lock].
+     * [clearInvalidated] is true for server payloads (republishing clears
+     * staleness) and false for local updaters, which may deliberately
+     * invalidate records.
+     */
+    private fun mergeLocked(source: RecordSource, clearInvalidated: Boolean = true): Set<DataID> {
+        globalEpoch++
+        val updatedIDs = mutableSetOf<DataID>()
+        for ((id, incoming) in source.entries()) {
+            if (incoming == null) {
+                if (baseSource.has(id) && !baseSource.isDeleted(id)) {
+                    baseSource.delete(id)
+                    updatedIDs.add(id)
+                }
+            } else {
+                val cleanIncoming = incoming.copyDeep().also {
+                    if (clearInvalidated) it.fields.remove(INVALIDATED_AT_KEY)
+                }
+                recordPublishedEpoch[id] = globalEpoch
+                val existing = baseSource.get(id)
+                if (existing == null) {
+                    baseSource.set(id, cleanIncoming)
+                    updatedIDs.add(id)
+                } else {
+                    if (clearInvalidated) existing.fields.remove(INVALIDATED_AT_KEY)
+                    var changed = false
+                    for ((fieldKey, fieldValue) in cleanIncoming.fields) {
+                        if (existing.fields[fieldKey] != fieldValue) {
+                            existing.fields[fieldKey] = fieldValue
+                            changed = true
+                        }
+                    }
+                    if (changed) {
+                        updatedIDs.add(id)
+                    }
+                }
+            }
+        }
+        return updatedIDs
+    }
+
     fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
         val callbacksToFire = lock.withLock {
             val overlay = OverlayRecordSource(baseSource)
-            updater(RecordSourceProxy(overlay))
+            updater(RecordSourceProxy(overlay, invalidateStore = { invalidateStore() }))
             val delta = overlay.deltaEntries()
             if (delta.isEmpty()) return@withLock emptyList()
+            globalEpoch++
             val updatedIDs = mutableSetOf<DataID>()
             for ((id, next) in delta) {
                 val prev = baseSource.get(id)
@@ -123,6 +206,10 @@ class RelayStore(
                     }
                 } else if (prev != next) {
                     baseSource.set(id, next)
+                    // A locally written record is fresh w.r.t. a prior
+                    // invalidateStore(); an explicit __invalidated_at flag
+                    // in the delta still marks it stale in check().
+                    recordPublishedEpoch[id] = globalEpoch
                     updatedIDs.add(id)
                 }
             }
@@ -144,12 +231,12 @@ class RelayStore(
         for (id in snapshot.seenRecords) {
             val rec = source.get(id)
             if (rec?.getScalar(INVALIDATED_AT_KEY) == true) {
-                return Availability.MISSING
+                return Availability.STALE
             }
             if (globalInvalidatedAt >= 0L) {
                 val pubEpoch = recordPublishedEpoch[id] ?: -1L
                 if (pubEpoch <= globalInvalidatedAt) {
-                    return Availability.MISSING
+                    return Availability.STALE
                 }
             }
         }
@@ -270,6 +357,11 @@ class RelayStore(
     }
 
     fun applyOptimisticUpdate(update: OptimisticUpdate): Disposable {
+        // Validate against a throwaway overlay first: an updater that throws
+        // must not enter the optimistic layer, where it would re-throw on
+        // every subsequent read. (Updaters must be pure: the layer is
+        // re-applied on each read until overlay caching lands, parity 24.)
+        update.apply(RecordSourceProxy(OverlayRecordSource(currentSource())))
         optimisticUpdates.add(update)
         notifyAllSubscribers()
         var disposed = false
@@ -283,6 +375,13 @@ class RelayStore(
     }
 
     fun getRecordSourceSnapshot(): RecordSource = currentSource()
+
+    /**
+     * Snapshot of the base source WITHOUT the optimistic layer. Server
+     * payloads normalize against this so optimistic values never leak into
+     * the base store or into server updaters' reads.
+     */
+    fun getBaseRecordSourceSnapshot(): RecordSource = baseSource
 
     /**
      * Pretty-prints the current normalized store state for Logcat / debugging.

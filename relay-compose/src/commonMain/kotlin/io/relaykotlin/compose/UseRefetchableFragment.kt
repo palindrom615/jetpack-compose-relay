@@ -1,38 +1,112 @@
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.environment.RefetchController
+import io.relaykotlin.runtime.environment.RefetchOptions
 import io.relaykotlin.runtime.query.FragmentRef
 import io.relaykotlin.runtime.query.RelayRefetchableFragment
-import kotlinx.coroutines.launch
+import io.relaykotlin.runtime.store.Disposable
 
 typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
 
+@Stable
+data class RefetchableResult<out TData>(
+    val data: TData,
+    val refetch: RefetchFn,
+    val isRefetching: Boolean,
+    /**
+     * Callback/cancellation variant mirroring react-relay's
+     * `refetch(variables, {fetchPolicy, onComplete}): Disposable`.
+     * Disposing the handle cancels the refetch; `onComplete` is then not
+     * invoked. Plain [refetch] delegates with no callback.
+     */
+    val refetchWithCallback: (
+        variables: Map<String, Any?>,
+        fetchPolicy: FetchPolicy,
+        onComplete: ((Throwable?) -> Unit)?,
+    ) -> Disposable,
+)
+
 /**
- * Relay `useRefetchableFragment` hook for `@refetchable` fragments.
+ * Relay `useRefetchableFragment` hook for `@refetchable` fragments, with
+ * refetching state and callback/cancellation support. `refetch` honors its
+ * [FetchPolicy]: `STORE_OR_NETWORK` skips the network when the refetch
+ * operation is already available, `STORE_ONLY` never fetches. In-flight
+ * refetches are cancelled on unmount or fragment-ref change.
  */
+@Composable
+fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
+    fragment: RelayRefetchableFragment<TKey, TData>,
+    fragmentRef: TKey,
+): RefetchableResult<TData> {
+    val result = useRefetchableFragmentStateOrNull(fragment, fragmentRef)
+    val data = result.data
+        ?: throw io.relaykotlin.runtime.store.MissingFragmentDataException(
+            fragment.fragment.name,
+            fragmentRef.__id,
+        )
+    return RefetchableResult(
+        data = data,
+        refetch = result.refetch,
+        isRefetching = result.isRefetching,
+        refetchWithCallback = result.refetchWithCallback,
+    )
+}
+
+/**
+ * Nullable-ref variant: a null [fragmentRef] yields null data and a no-op
+ * refetch that completes with `null`, mirroring React Relay.
+ */
+@Composable
+fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
+    fragment: RelayRefetchableFragment<TKey, TData>,
+    fragmentRef: TKey?,
+): RefetchableResult<TData?> {
+    val environment = useRelayEnvironment()
+    val scope = rememberCoroutineScope()
+    val data = useFragmentOrNull(fragment, fragmentRef)
+    val baseVariables = fragmentRef?.__fragments?.get(fragment.fragment.name) ?: emptyMap()
+
+    val controller = remember(environment, fragment, fragmentRef?.__id, baseVariables) {
+        fragmentRef?.let { RefetchController(environment, scope, fragment, it) }
+    }
+    DisposableEffect(controller) {
+        onDispose { controller?.dispose() }
+    }
+    val idle = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
+    val isRefetching by (controller?.isRefetching ?: idle).collectAsState()
+
+    val refetchWithCallback: (Map<String, Any?>, FetchPolicy, ((Throwable?) -> Unit)?) -> Disposable =
+        remember(controller) {
+            { vars, policy, onComplete ->
+                controller?.refetch(vars, RefetchOptions(fetchPolicy = policy, onComplete = onComplete))
+                    ?: run { onComplete?.invoke(null); Disposable { } }
+            }
+        }
+    val refetch: RefetchFn = remember(refetchWithCallback) {
+        { vars, policy -> refetchWithCallback(vars, policy, null) }
+    }
+    return RefetchableResult(
+        data = data,
+        refetch = refetch,
+        isRefetching = isRefetching,
+        refetchWithCallback = refetchWithCallback,
+    )
+}
+
+/** Pair-returning variant kept for compatibility; see [useRefetchableFragmentState]. */
 @Composable
 fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
     fragment: RelayRefetchableFragment<TKey, TData>,
     fragmentRef: TKey,
 ): Pair<TData, RefetchFn> {
-    val environment = useRelayEnvironment()
-    val scope = rememberCoroutineScope()
-    val data = useFragment(fragment, fragmentRef)
-    val baseVariables = fragmentRef.__fragments[fragment.fragment.name] ?: emptyMap()
-
-    val refetch: RefetchFn = remember(environment, fragment, fragmentRef.__id, baseVariables) {
-        { overrideVars, _ ->
-            scope.launch {
-                val vars = baseVariables.toMutableMap()
-                vars["id"] = fragmentRef.__id
-                vars.putAll(overrideVars)
-                environment.execute(fragment.refetchQuery.request, vars)
-            }
-        }
-    }
-
-    return data to refetch
+    val result = useRefetchableFragmentState(fragment, fragmentRef)
+    return result.data to result.refetch
 }

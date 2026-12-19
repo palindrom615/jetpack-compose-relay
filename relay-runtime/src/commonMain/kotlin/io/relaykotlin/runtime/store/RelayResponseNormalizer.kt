@@ -64,6 +64,7 @@ class RecordProxy(
         record.fields.putAll(otherRecord.fields)
     }
 
+    /** Marks this record stale; see [Availability.STALE]. Data is retained. */
     fun invalidateRecord() {
         record.setScalar(INVALIDATED_AT_KEY, true)
     }
@@ -74,7 +75,18 @@ class RecordProxy(
  */
 class RecordSourceProxy(
     val source: RecordSource,
+    private val invalidateStore: (() -> Unit)? = null,
 ) {
+    /**
+     * Marks the whole store stale, mirroring relay-runtime's
+     * `store.invalidateStore()` inside an updater. Only wired for proxies
+     * handed to `commitUpdate`/mutation updaters; a no-op on detached
+     * proxies (e.g. handler-only construction in tests).
+     */
+    fun invalidateStore() {
+        invalidateStore?.invoke()
+    }
+
     fun get(dataID: DataID): RecordProxy? =
         source.getForWrite(dataID)?.let { RecordProxy(source, it) }
 

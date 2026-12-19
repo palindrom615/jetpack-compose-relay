@@ -31,10 +31,68 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     handler args. Absent handle fields emit no payload (no stale-value firing).
     `ConnectionHandler.deleteNode` compares raw linked IDs so `@deleteEdge` still works
     after `@deleteRecord` deleted the node record. E2E test has no separate `id` selection.
-- [ ] 07 Fetch policy semantics: default, `STORE_AND_NETWORK` cached-first, stale/invalidation
-- [ ] 08 Pagination/refetch completeness: loadPrevious, refetch policy, errors, cancellation, non-hardcoded id
-- [ ] 09 Mutation/subscription callbacks, cancellation, optimisticUpdater coverage, concurrent optimistic updates
-- [ ] 10 Compose hook lifecycle: null fragment, missing data, variables/fetchKey changes, dispose, stale closures
+- [x] 07 Fetch policy semantics: default, `STORE_AND_NETWORK` cached-first, stale/invalidation
+  - `Availability.STALE` added: present-but-invalidated data is stale, not missing
+    (missing still wins). `fetchQuery` default is now `STORE_OR_NETWORK`;
+    `STORE_ONLY` serves stale, `STORE_OR_NETWORK` refetches stale (incl. Compose
+    `useLazyLoadQuery`/`loadQuery`). New `fetchQueryFlow` gives relay-runtime's
+    Observable shape: `STORE_AND_NETWORK` emits cached (even stale) first, then
+    network, error terminates after cached emission; suspend `fetchQuery` with
+    `STORE_AND_NETWORK` returns the fresh value only. `RelayStore.invalidateRecord(id)`
+    and `RecordSourceProxy.invalidateStore()` (wired in commitUpdate/mutation
+    updaters, no-op on detached/optimistic proxies) added; republish or local
+    write clears staleness. Invalidation does not notify mounted queries.
+- [x] 08 Pagination/refetch completeness: loadPrevious, refetch policy, errors, cancellation, non-hardcoded id
+  - Logic extracted to runtime `PaginationController`/`RefetchController`
+    (Compose hooks delegate): `loadNext`/`loadPrevious`/`refetch` take
+    `onComplete` options and return a cancelling `Disposable`
+    (dispose/supersede = silent cancel, no callback; refetch supersedes
+    in-flight loads; concurrent same-direction load or no-page load is a
+    no-op completing with null). Refetch honors fetchPolicy
+    (default store-or-network; store-only missing reports via onComplete).
+    ID variable derived from refetch operation argument definitions
+    (`PaginationMetadata.idVariable` override), never injected for root
+    fragments. `hasNext`/`hasPrevious`/cursors read from store records, so
+    they work without a `pageInfo` fragment selection; missing pageInfo
+    falls back to edge cursors. `isLoadingNext/Previous/isRefetching` are
+    StateFlows; Compose `PaginationResult` gained additive
+    `isRefetching` + `*WithCallback` variants, `useRefetchableFragmentState`
+    added. ConnectionHandler no longer overwrites pageInfo fields with nulls.
+- [x] 09 Mutation/subscription callbacks, cancellation, optimisticUpdater coverage, concurrent optimistic updates
+  - Server payload now replaces the optimistic layer atomically
+    (`publishReplacingOptimistic`): no intermediate revert observed by
+    subscribers, incl. out-of-order concurrent completions (still-in-flight
+    layers stay visible over newest base; nested increments compose).
+    Server payloads normalize against the base source so optimistic values
+    never leak into base/updater reads. Throwing optimisticUpdater sends
+    nothing and cannot poison the store (validated before entering layer);
+    throwing server updater publishes nothing and rolls back.
+  - New `commitMutationDisposable`/`requestSubscriptionDisposable`
+    (scope + onCompleted/onError/onNext + cancelling Disposable; dispose =
+    rollback/stop, callbacks suppressed; subscription data-less payloads
+    deliver onNext(null), errors payload terminates via onError).
+    Compose `useMutationState`/`MutationResult.commitWithDisposable` added;
+    `isInFlight` counts concurrent commits. Deviation: onCompleted carries
+    no errors array (GraphQL errors go to onError per item 01).
+- [x] 10 Compose hook lifecycle: null fragment, missing data, variables/fetchKey changes, dispose, stale closures
+  - `useFragmentOrNull`/`usePluralFragmentOrNull`/
+    `usePaginationFragmentOrNull`/`useRefetchableFragmentStateOrNull`:
+    null ref -> null data (pagination/refetch inert, completing with null).
+    Non-null hooks throw `MissingFragmentDataException` on missing/deleted
+    data instead of parsing empty-map defaults. `useLazyLoadQuery`:
+    variables change refetches per policy, fetchKey change forces refetch
+    (except store-only), cancellation is not swallowed into Error, data
+    becoming missing surfaces Error with cached data. `usePreloadedQuery`
+    disposes on unmount (idempotent, disposed fetch is not an error) and
+    validates query match. `useQueryLoader` gained argument defaults
+    (`load()`/`load(variables)`/`loadQueryWithDefaults`) and latest-ref
+    dispose on unmount. `useSubscription` uses rememberUpdatedState for
+    callbacks (no stale closures, no resubscribe on callback change) and
+    gained `onCompleted`.
+  - Compose tests now run headlessly: `ComposeLifecycleTest` (7 tests) on
+    the Compose runtime with a BroadcastFrameClock harness
+    (`verify-compose-tests.sh` in .tools). Existing ui-test suites still
+    not run: no compose ui-test jars available.
 
 ## P1 completeness
 

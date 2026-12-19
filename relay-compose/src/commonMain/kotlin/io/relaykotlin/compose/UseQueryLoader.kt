@@ -16,12 +16,31 @@ data class QueryLoader<TData>(
     val queryRef: PreloadedQuery<TData>?,
     val loadQuery: (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit,
     val disposeQuery: () -> Unit,
-)
+    /**
+     * [loadQuery] with argument defaults, mirroring React Relay's
+     * `loadQuery(variables, options?)`: variables default to empty and
+     * fetchPolicy to [FetchPolicy.STORE_OR_NETWORK]. (Defaults cannot be
+     * expressed on the [loadQuery] function type itself.)
+     */
+    val loadQueryWithDefaults: (
+        variables: Map<String, Any?>,
+        fetchPolicy: FetchPolicy,
+    ) -> Unit = loadQuery,
+) {
+    /** Loads with default variables (empty) and fetch policy (store-or-network). */
+    fun load() = loadQueryWithDefaults(emptyMap(), FetchPolicy.STORE_OR_NETWORK)
+
+    /** Loads [variables] with the default fetch policy (store-or-network). */
+    fun load(variables: Map<String, Any?>) =
+        loadQueryWithDefaults(variables, FetchPolicy.STORE_OR_NETWORK)
+}
 
 /**
  * Mirrors `react-relay`'s `useQueryLoader` hook for Render-as-You-Fetch triggered by
  * user interactions (e.g., button clicks or navigation). Automatically disposes any
- * active [PreloadedQuery] when the Composable leaves composition.
+ * active [PreloadedQuery] when the Composable leaves composition; loading again
+ * disposes the previous query first. [initialQueryRef] is only the initial
+ * value: later changes to the argument are ignored, as in React Relay.
  */
 @Composable
 fun <TData> useQueryLoader(
@@ -31,24 +50,31 @@ fun <TData> useQueryLoader(
     val environment = useRelayEnvironment()
     val scope = rememberCoroutineScope()
     var queryRef by remember(query) { mutableStateOf(initialQueryRef) }
+    // Holder so dispose-on-unmount always sees the latest queryRef, not the
+    // value captured when the effect was first composed.
+    val holder = remember(query) { QueryRefHolder<TData>() }
+    holder.ref = queryRef
 
     DisposableEffect(query) {
         onDispose {
-            queryRef?.dispose()
-            queryRef = null
+            holder.ref?.dispose()
+            holder.ref = null
         }
     }
 
     val load: (Map<String, Any?>, FetchPolicy) -> Unit = remember(environment, scope, query) {
         { variables, fetchPolicy ->
-            queryRef?.dispose()
-            queryRef = loadQuery(environment, scope, query, variables, fetchPolicy)
+            holder.ref?.dispose()
+            val next = loadQuery(environment, scope, query, variables, fetchPolicy)
+            holder.ref = next
+            queryRef = next
         }
     }
 
     val dispose: () -> Unit = remember(query) {
         {
-            queryRef?.dispose()
+            holder.ref?.dispose()
+            holder.ref = null
             queryRef = null
         }
     }
@@ -57,5 +83,10 @@ fun <TData> useQueryLoader(
         queryRef = queryRef,
         loadQuery = load,
         disposeQuery = dispose,
+        loadQueryWithDefaults = load,
     )
+}
+
+private class QueryRefHolder<TData> {
+    var ref: PreloadedQuery<TData>? = null
 }
