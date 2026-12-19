@@ -44,6 +44,15 @@ sealed interface RecordValue {
     data class ScalarValue(val value: Any?) : RecordValue
     data class LinkedRecordRef(val dataId: DataID?) : RecordValue
     data class LinkedRecordListRef(val dataIds: List<DataID?>) : RecordValue
+
+    /**
+     * Weak linked record (loop2 L2-5), mirroring relay-runtime weak
+     * models / client edges: readable like a linked record while the
+     * target exists, but GC does not mark the target through this field,
+     * so the target is collectable once nothing strong retains it.
+     * Readers resolve a collected target as null.
+     */
+    data class WeakLinkedRecordRef(val dataId: DataID?) : RecordValue
 }
 
 data class Record(
@@ -60,6 +69,7 @@ data class Record(
                 is RecordValue.LinkedRecordRef -> value
                 is RecordValue.LinkedRecordListRef ->
                     RecordValue.LinkedRecordListRef(value.dataIds.toList())
+                is RecordValue.WeakLinkedRecordRef -> value
             }
         },
     )
@@ -68,7 +78,18 @@ data class Record(
         (fields[storageKey] as? RecordValue.ScalarValue)?.value
 
     fun getLinkedRecordId(storageKey: String): DataID? =
-        (fields[storageKey] as? RecordValue.LinkedRecordRef)?.dataId
+        when (val v = fields[storageKey]) {
+            is RecordValue.LinkedRecordRef -> v.dataId
+            is RecordValue.WeakLinkedRecordRef -> v.dataId
+            else -> null
+        }
+
+    fun getWeakLinkedRecordId(storageKey: String): DataID? =
+        (fields[storageKey] as? RecordValue.WeakLinkedRecordRef)?.dataId
+
+    fun setWeakLinkedRecordId(storageKey: String, dataId: DataID?) {
+        fields[storageKey] = RecordValue.WeakLinkedRecordRef(dataId)
+    }
 
     fun getLinkedRecordIds(storageKey: String): List<DataID?>? =
         (fields[storageKey] as? RecordValue.LinkedRecordListRef)?.dataIds
@@ -93,6 +114,12 @@ open class RecordSource(
     initialRecords: Map<DataID, Record?> = emptyMap(),
     copyInitialRecords: Boolean = true,
 ) {
+    /**
+     * True when this source owns its records exclusively (adopting
+     * construction): publish may adopt new records without copyDeep
+     * (loop2 L2-7 allocation reduction).
+     */
+    internal val adopted: Boolean = !copyInitialRecords
     protected val records: MutableMap<DataID, Record?> = if (copyInitialRecords) {
         initialRecords.mapValues { (_, v) -> v?.copyDeep() }.toMutableMap()
     } else {

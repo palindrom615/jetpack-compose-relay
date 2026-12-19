@@ -5,6 +5,7 @@ plugins {
     kotlin("plugin.compose") version "2.1.20" apply false
     id("org.jetbrains.compose") version "1.8.0" apply false
     id("com.android.library") version "8.10.0" apply false
+    id("com.android.application") version "8.10.0" apply false
     // Opt-in Android benchmark module only (see settings.gradle.kts).
     id("com.android.test") version "8.10.0" apply false
     kotlin("android") version "2.1.20" apply false

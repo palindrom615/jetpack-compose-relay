@@ -137,7 +137,10 @@ class RelayReader(
                         }
                     } else {
                         val childId = record.getLinkedRecordId(key)
-                        if (childId == null) {
+                        val isWeak = record.fields[key] is RecordValue.WeakLinkedRecordRef
+                        if (childId == null || (isWeak && recordSource.get(childId) == null)) {
+                            // Weak target collected by GC reads as null,
+                            // not missing data (loop2 L2-5).
                             target[selection.responseKey] = null
                         } else {
                             target[selection.responseKey] = readLinkedRecord(childId, selection.selections, state)

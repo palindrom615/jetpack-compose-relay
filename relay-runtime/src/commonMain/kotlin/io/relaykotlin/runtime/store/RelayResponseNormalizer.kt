@@ -42,6 +42,22 @@ class RecordProxy(
         return this
     }
 
+    /**
+     * Weak linked record (loop2 L2-5): readable while the target exists,
+     * but GC does not retain the target through this field. Mirrors
+     * relay-runtime weak models / client edges.
+     */
+    fun setWeakLinkedRecord(linkedRecord: RecordProxy?, name: String, args: Map<String, Any?>? = null): RecordProxy {
+        record.setWeakLinkedRecordId(StorageKey.format(name, args), linkedRecord?.dataID)
+        return this
+    }
+
+    fun getWeakLinkedRecord(name: String, args: Map<String, Any?>? = null): RecordProxy? {
+        val id = record.getWeakLinkedRecordId(StorageKey.format(name, args)) ?: return null
+        val target = source.getForWrite(id) ?: return null
+        return RecordProxy(source, target)
+    }
+
     fun getLinkedRecords(name: String, args: Map<String, Any?>? = null): List<RecordProxy?>? {
         val ids = record.getLinkedRecordIds(StorageKey.format(name, args)) ?: return null
         return ids.map { id -> id?.let { source.getForWrite(it)?.let { r -> RecordProxy(source, r) } } }
@@ -176,6 +192,7 @@ fun interface HandlerProvider {
  */
 class RelayResponseNormalizer(
     private val recordSource: RecordSource = RecordSource(),
+    private val scalarCodecs: ScalarCodecRegistry? = null,
 ) {
     private val handlePayloads = mutableListOf<HandleFieldPayload>()
 
@@ -244,7 +261,9 @@ class RelayResponseNormalizer(
                     if (selection.name == "__typename" && value == null) {
                         record.setScalar(storageKey, record.typename)
                     } else {
-                        record.setScalar(storageKey, value)
+                        // Typed custom scalar decode (loop2 L2-5).
+                        val codec = scalarCodecs?.codecFor(selection.concreteType)
+                        record.setScalar(storageKey, codec?.decode(value) ?: value)
                     }
                 }
 

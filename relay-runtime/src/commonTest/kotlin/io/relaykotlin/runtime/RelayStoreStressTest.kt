@@ -56,7 +56,7 @@ class RelayStoreStressTest {
             },
         )
 
-        val store = RelayStore()
+        val store = RelayStore(gcReleaseBufferSize = 0)
         val elapsed = measureTime {
             val normalized = RelayResponseNormalizer().normalize(normOp, emptyMap(), payload)
             store.publish(normalized.recordSource)

@@ -123,7 +123,7 @@ class RelayRuntimeSpecTest {
     // S01-4, S01-5, S01-6: Store reactivity, GC, and Optimistic updates
     @Test
     fun storeReactivityGcAndOptimisticUpdatesWorkPerSpec() {
-        val store = RelayStore()
+        val store = RelayStore(gcReleaseBufferSize = 0)
         val fragment = ReaderFragment(
             name = "UserQuery",
             type = "Query",

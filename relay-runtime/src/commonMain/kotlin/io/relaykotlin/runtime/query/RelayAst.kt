@@ -71,6 +71,8 @@ sealed interface ReaderSelection {
         val alias: String? = null,
         val args: List<ReaderArgument> = emptyList(),
         val storageKey: String? = null,
+        /** GraphQL scalar type name when known (codegen, from schema); drives [io.relaykotlin.runtime.store.ScalarCodec] decode. */
+        val concreteType: String? = null,
     ) : ReaderSelection {
         val responseKey: String get() = alias ?: name
     }
@@ -209,6 +211,8 @@ sealed interface NormalizationSelection {
         val alias: String? = null,
         val args: List<NormalizationArgument> = emptyList(),
         val storageKey: String? = null,
+        /** See [ReaderSelection.ScalarField.concreteType]. */
+        val concreteType: String? = null,
     ) : NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }

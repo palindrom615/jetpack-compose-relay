@@ -77,6 +77,20 @@ class IncrementalPayload(
 }
 
 /**
+ * How GraphQL `errors` accompanying partial `data` are surfaced
+ * (loop2 L2-5).
+ *
+ * - [THROW] (default, parity item 01): partial data is published, then
+ *   [GraphQLResponseException] is thrown / terminates the flow.
+ * - [DELIVER] (relay-runtime JS behavior): partial data is published and
+ *   the response is delivered normally with its `errors` intact (field
+ *   errors are also stored on records as `__errors`); callers inspect
+ *   [GraphQLResponse.errors]. Errors with no data at all still throw,
+ *   matching JS request-error delivery.
+ */
+enum class GraphQLErrorPolicy { THROW, DELIVER }
+
+/**
  * Thrown when a GraphQL response carries a non-empty `errors` array.
  *
  * Error policy (parity item 01, applied consistently by `RelayEnvironment` to

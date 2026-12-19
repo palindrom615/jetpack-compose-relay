@@ -96,7 +96,7 @@ class RelayStoreBehaviorTest {
                 "orphan" to Record("orphan", "User", mutableMapOf("name" to RecordValue.ScalarValue("Orphan"))),
             ),
         )
-        val store = RelayStore(source)
+        val store = RelayStore(source, gcReleaseBufferSize = 0)
         val op = OperationDescriptor(
             ConcreteRequest(
                 params = RequestParameters("ViewerQuery", OperationKind.QUERY),

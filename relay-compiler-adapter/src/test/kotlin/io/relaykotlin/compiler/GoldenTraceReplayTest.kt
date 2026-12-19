@@ -101,6 +101,9 @@ class GoldenTraceReplayTest {
         )
         val env = RelayEnvironment(
             network = network,
+            // Mirror generate-traces.js: gcReleaseBufferSize 0 for
+            // deterministic GC traces (library default is now 10).
+            store = io.relaykotlin.runtime.store.RelayStore(gcReleaseBufferSize = 0),
             relayResolvers = io.relaykotlin.runtime.store.RelayResolverRegistry()
                 .register("User", "greeting", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
                     // Mirrors the JS fixture resolver in FixturesClient.js.
@@ -366,6 +369,10 @@ class GoldenTraceReplayTest {
                     is RecordValue.LinkedRecordRef ->
                         value.dataId?.let {
                             JsonObject(mapOf("__ref" to JsonPrimitive(it)))
+                        } ?: JsonNull
+                    is RecordValue.WeakLinkedRecordRef ->
+                        value.dataId?.let {
+                            JsonObject(mapOf("__weakRef" to JsonPrimitive(it)))
                         } ?: JsonNull
                     is RecordValue.LinkedRecordListRef -> JsonObject(
                         mapOf(

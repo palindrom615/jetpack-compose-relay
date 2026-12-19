@@ -754,3 +754,28 @@ Verification gaps (implemented but not proven here):
   no performance parity claim beyond benchmarks/results.md.
 - `explicitApi()`/`apiCheck` not adopted (spec 23 decision); public API
   stability rests on `@RelayInternalApi` only until pre-1.0 revisit.
+
+## Loop 2 (2026-12-19, base `79df0cc`)
+
+Remaining-gaps follow-up. Work on `main`, commit per item, push to
+remote `main`. CI status at loop start: **failing since `21f90f4`**
+(items 04b/04c push); last green `533e055` (items 07-10).
+
+- [ ] L2-1 CI/Gradle: diagnose CI failure, run Gradle locally if
+      possible, fix root cause; CI runs check + TestKit +
+      publishToMavenLocal dry run
+- [ ] L2-2 Compose ui-test + sample FeedAppTest actually run
+      (headless locally or wired for CI with compile proof)
+- [ ] L2-3 Local-socket network tests: in-process fake equivalents
+      asserting same behavior; real socket tests kept for CI
+- [ ] L2-4 Android: sample-app Android target, real
+      android-benchmark wiring, library Android compile proof
+- [ ] L2-5 Deviations closer to Relay-JS: errors delivery option,
+      GC defaults + queryCacheExpirationTime, custom scalar codecs /
+      typed resolver returns, client edge / weak model minimal
+- [ ] L2-6 explicitApi()/apiCheck adoption or documented decision
+      with API dump
+- [ ] L2-7 Performance: JSON decode path, publish allocation;
+      re-run benchmarks and record
+- [ ] L2-8 Final: docs/checklist update, full available test run,
+      honest remaining-gaps rewrite

@@ -46,7 +46,7 @@ class RelayEnvironmentBuilder {
     private var network: Network? = null
     private var subscribeFn: SubscribeFunction? = null
     var initialSource: RecordSource = RecordSource()
-    var gcReleaseBufferSize: Int = 0
+    var gcReleaseBufferSize: Int = 10
     var missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler)
     var handlerProvider: HandlerProvider = RelayEnvironment.defaultHandlerProvider()
     var logger: RelayLogger? = null

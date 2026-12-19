@@ -3,6 +3,7 @@
 package io.relaykotlin.runtime.store
 
 import io.relaykotlin.runtime.RelayInternalApi
+import io.relaykotlin.runtime.network.currentTimeMillis
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationSelection
@@ -19,8 +20,8 @@ fun interface Disposable {
  * coroutine scope after a delay, or on an idle callback). Without a
  * scheduler (the default) GC is manual via [RelayStore.gc] only, which
  * keeps tests deterministic; relay-runtime defaults to an immediate-async
- * scheduler and a release buffer of 10, this store defaults to manual GC
- * and a release buffer of 0.
+ * scheduler, this store defaults to manual GC (release buffer defaults
+ * to 10 on both sides since loop2 L2-5).
  */
 fun interface GcScheduler {
     fun schedule(task: () -> Unit)
@@ -75,9 +76,23 @@ const val INVALIDATED_AT_KEY: String = "__invalidated_at"
 class RelayStore(
     initialSource: RecordSource = RecordSource(),
     private val missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler),
-    val gcReleaseBufferSize: Int = 0,
+    /**
+     * Release-buffer size; relay-runtime JS defaults to 10 recently
+     * released queries retained against GC (loop2 L2-5; was 0).
+     */
+    val gcReleaseBufferSize: Int = 10,
+    /**
+     * relay-runtime `queryCacheExpirationTime` equivalent: retained
+     * operations stop protecting records from GC this many milliseconds
+     * after retain. Null (default) = never expire, as in JS when unset.
+     */
+    val queryCacheExpirationTimeMillis: Long? = null,
+    /** Clock for [queryCacheExpirationTimeMillis]; injectable for tests. */
+    private val clock: () -> Long = { currentTimeMillis() },
     /** Relay Resolver implementations read by [RelayReader]; see [RelayResolverRegistry]. */
     val relayResolvers: RelayResolverRegistry = RelayResolverRegistry(),
+    /** Typed custom-scalar codecs; see [ScalarCodecRegistry]. */
+    val scalarCodecs: ScalarCodecRegistry = ScalarCodecRegistry(),
     /** When set, retain disposal schedules GC; see [GcScheduler]. */
     private val gcScheduler: GcScheduler? = null,
 ) {
@@ -122,7 +137,8 @@ class RelayStore(
 
     private val subscribers = mutableSetOf<Subscription>()
     private val subscribersByRecord = mutableMapOf<DataID, MutableSet<Subscription>>()
-    private val retainedOperations = mutableListOf<OperationDescriptor>()
+    private class RetainedOperation(val operation: OperationDescriptor, val retainedAtMillis: Long)
+    private val retainedOperations = mutableListOf<RetainedOperation>()
     private val releaseBuffer = ArrayDeque<OperationDescriptor>()
     private var gcHoldCounter = 0
     private var gcPending = false
@@ -289,7 +305,7 @@ class RelayStore(
 
     /** Snapshot of currently retained operations (mounted/preloaded/in-flight). */
     fun retainedOperationsSnapshot(): List<OperationDescriptor> =
-        lock.withLock { retainedOperations.toList() }
+        lock.withLock { retainedOperations.map { it.operation } }
 
     /**
      * Atomically removes [update] from the optimistic layer and merges
@@ -368,8 +384,10 @@ class RelayStore(
                 val existing = baseSource.get(id)
                 if (existing == null) {
                     // New record: copy so later caller mutation of the
-                    // incoming source cannot leak into the store.
-                    val cleanIncoming = incoming.copyDeep().also {
+                    // incoming source cannot leak into the store — unless
+                    // the source is adopted (exclusively owned delta,
+                    // loop2 L2-7), where adoption is safe and free.
+                    val cleanIncoming = (if (source.adopted) incoming else incoming.copyDeep()).also {
                         if (clearInvalidated) it.fields.remove(INVALIDATED_AT_KEY)
                     }
                     baseSource.set(id, cleanIncoming)
@@ -592,7 +610,7 @@ class RelayStore(
     fun retain(operation: OperationDescriptor): Disposable {
         lock.withLock {
             releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
-            retainedOperations.add(operation)
+            retainedOperations.add(RetainedOperation(operation, clock()))
         }
         var disposed = false
         return Disposable {
@@ -600,8 +618,11 @@ class RelayStore(
             lock.withLock {
                 if (!disposed) {
                     disposed = true
-                    retainedOperations.remove(operation)
-                    if (retainedOperations.none { it.sameRetainIdentityAs(operation) }) {
+                    // Remove only this retain's entry (same operation may
+                    // be retained multiple times; reference counting).
+                    val idx = retainedOperations.indexOfFirst { it.operation === operation }
+                    if (idx >= 0) retainedOperations.removeAt(idx)
+                    if (retainedOperations.none { it.operation.sameRetainIdentityAs(operation) }) {
                         if (gcReleaseBufferSize > 0) {
                             releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
                             releaseBuffer.addLast(operation)
@@ -704,7 +725,12 @@ class RelayStore(
             }
             gcPending = false
             val reachable = mutableSetOf<DataID>()
-            for (operation in retainedOperations + releaseBuffer) {
+            val expiration = queryCacheExpirationTimeMillis
+            val now = clock()
+            val liveRetained = retainedOperations
+                .filter { expiration == null || now - it.retainedAtMillis < expiration }
+                .map { it.operation }
+            for (operation in liveRetained + releaseBuffer) {
                 if (operation.request.operation.selections.isEmpty()) {
                     markLinkedGraph(operation.root.dataID, reachable)
                 } else {
@@ -1050,6 +1076,8 @@ class RelayStore(
                         }
                     }
                     is RecordValue.ScalarValue -> Unit
+                    // Weak refs do not mark their target (loop2 L2-5).
+                    is RecordValue.WeakLinkedRecordRef -> Unit
                 }
             }
         }
@@ -1156,7 +1184,7 @@ class RelayStore(
      * [RelayStorePersistence] for format/fidelity details.
      */
     fun exportSnapshot(): String =
-        RelayStorePersistence.serialize(getBaseRecordSourceSnapshot())
+        RelayStorePersistence.serialize(getBaseRecordSourceSnapshot(), scalarCodecs)
 
     /**
      * Hydrates this store from a snapshot produced by [exportSnapshot]
@@ -1167,7 +1195,7 @@ class RelayStore(
      * malformed or unsupported-version input without changing the store.
      */
     fun importSnapshot(snapshotJson: String) {
-        val imported = RelayStorePersistence.deserialize(snapshotJson)
+        val imported = RelayStorePersistence.deserialize(snapshotJson, scalarCodecs)
         val (callbacksToFire, importedCount) = lock.withLock {
             baseSource.replaceAll(imported)
             if (!baseSource.has(ROOT_ID)) {
@@ -1218,12 +1246,14 @@ class RelayStore(
         is RecordValue.ScalarValue -> RecordValue.ScalarValue(deepCopyScalarValue(value))
         is RecordValue.LinkedRecordRef -> this
         is RecordValue.LinkedRecordListRef -> RecordValue.LinkedRecordListRef(dataIds.toList())
+        is RecordValue.WeakLinkedRecordRef -> this
     }
 
     private fun RecordValue.isNullValue(): Boolean = when (this) {
         is RecordValue.ScalarValue -> value == null
         is RecordValue.LinkedRecordRef -> dataId == null
         is RecordValue.LinkedRecordListRef -> false
+        is RecordValue.WeakLinkedRecordRef -> dataId == null
     }
 
     private fun collectNotificationsLocked(updatedIDs: Set<DataID>): List<Pair<(Snapshot) -> Unit, Snapshot>> {
@@ -1278,10 +1308,12 @@ class RelayStore(
          */
         fun restoreSnapshot(
             snapshotJson: String,
-            gcReleaseBufferSize: Int = 0,
+            gcReleaseBufferSize: Int = 10,
+            scalarCodecs: ScalarCodecRegistry = ScalarCodecRegistry(),
         ): RelayStore = RelayStore(
-            initialSource = RelayStorePersistence.deserialize(snapshotJson),
+            initialSource = RelayStorePersistence.deserialize(snapshotJson, scalarCodecs),
             gcReleaseBufferSize = gcReleaseBufferSize,
+            scalarCodecs = scalarCodecs,
         )
     }
 }

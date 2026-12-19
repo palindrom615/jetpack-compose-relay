@@ -1,4 +1,4 @@
-// Android macro/microbenchmark module skeleton (parity item 27).
+// Android macro/microbenchmark module (parity item 27, wired loop2 L2-4).
 //
 // Opt-in: this module is only included when RELAY_ANDROID_BENCHMARK=1
 // (see settings.gradle.kts), because it needs an Android SDK and a
@@ -23,13 +23,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // TODO(parity-27): point this at the Android app under test once
-    // sample-app gains an Android target/applicationId (it is currently
-    // Kotlin/JVM + Compose Desktop only). Macrobenchmarks measure that
-    // app's process; microbenchmarks only need this module's own code
-    // plus :relay-runtime. Until then this module will not configure
-    // into a runnable benchmark APK.
-    // targetProjectPath = ":sample-app"
+    // App under test (loop2 L2-4): sample-app Android target,
+    // applicationId io.relaykotlin.sample (= StartupMacrobenchmark
+    // TARGET_PACKAGE). Macrobenchmarks measure that app's process;
+    // microbenchmarks only need this module's own code + :relay-runtime.
+    targetProjectPath = ":sample-app"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

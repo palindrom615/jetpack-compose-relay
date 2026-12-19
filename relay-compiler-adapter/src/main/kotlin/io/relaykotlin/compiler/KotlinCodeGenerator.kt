@@ -232,7 +232,7 @@ object KotlinCodeGenerator {
             }),")
             appendLine("            selections = listOf(")
             for (sel in request.operation.selections) {
-                appendLine("                ${emitNormSelection(sel, schema)},")
+                appendLine("                ${emitNormSelection(sel, schema, request.fragment.type)},")
             }
             appendLine("            ),")
             appendLine("        ),")
@@ -803,6 +803,39 @@ object KotlinCodeGenerator {
             ", possibleTypes = setOf(${possible.sorted().joinToString(", ") { quote(it) }})"
         }
 
+    /** Base named type of a schema field type ref, unwrapping lists. */
+    private fun baseTypeName(ref: GraphQLTypeRef?): String? = when (ref) {
+        is GraphQLTypeRef.Named -> ref.name
+        is GraphQLTypeRef.ListType -> baseTypeName(ref.element)
+        null -> null
+    }
+
+    /**
+     * Custom-scalar type name for a scalar selection (loop2 L2-5): from
+     * the AST if present, else schema field type when it is a declared
+     * custom scalar. Drives ScalarCodec decode at normalization.
+     */
+    private fun scalarConcreteType(
+        existing: String?,
+        parentType: String?,
+        fieldName: String,
+        schema: GraphQLSchema?,
+    ): String? = existing ?: run {
+        if (parentType == null || schema == null) return@run null
+        val base = baseTypeName(schema.resolveFieldType(parentType, fieldName))
+        base?.takeIf { it in schema.scalars }
+    }
+
+    private fun childParentType(
+        concreteType: String?,
+        parentType: String?,
+        fieldName: String,
+        schema: GraphQLSchema?,
+    ): String? = concreteType ?: run {
+        if (parentType == null || schema == null) return@run null
+        baseTypeName(schema.resolveFieldType(parentType, fieldName))
+    }
+
     private fun emitReaderFragment(fragment: ReaderFragment, indent: String, schema: GraphQLSchema?): String {
         val argDefs = fragment.argumentDefinitions.joinToString(", ") { def ->
             when (def) {
@@ -812,27 +845,27 @@ object KotlinCodeGenerator {
                     "ReaderArgumentDefinition.RootArgument(${quote(def.name)})"
             }
         }
-        val sels = fragment.selections.joinToString(", ") { emitReaderSelection(it, schema) }
+        val sels = fragment.selections.joinToString(", ") { emitReaderSelection(it, schema, fragment.type) }
         return "ReaderFragment(name = ${quote(fragment.name)}, type = ${quote(fragment.type)}, argumentDefinitions = listOf($argDefs), selections = listOf($sels))"
     }
 
-    private fun emitReaderSelection(sel: ReaderSelection, schema: GraphQLSchema?): String = when (sel) {
+    private fun emitReaderSelection(sel: ReaderSelection, schema: GraphQLSchema?, parentType: String? = null): String = when (sel) {
         is ReaderSelection.ScalarField ->
-            "ReaderSelection.ScalarField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)})"
+            "ReaderSelection.ScalarField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, concreteType = ${quoteOrNull(scalarConcreteType(sel.concreteType, parentType, sel.name, schema))})"
         is ReaderSelection.LinkedField ->
-            "ReaderSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
+            "ReaderSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema, childParentType(sel.concreteType, parentType, sel.name, schema)) }}))"
         is ReaderSelection.FragmentSpread ->
             "ReaderSelection.FragmentSpread(name = ${quote(sel.name)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}))"
         is ReaderSelection.InlineFragment ->
-            "ReaderSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}), abstractKey = ${quoteOrNull(sel.abstractKey)}${emitPossibleTypes(inlineFragmentPossibleTypes(sel, schema))})"
+            "ReaderSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema, sel.type) }}), abstractKey = ${quoteOrNull(sel.abstractKey)}${emitPossibleTypes(inlineFragmentPossibleTypes(sel, schema))})"
         is ReaderSelection.RequiredField ->
-            "ReaderSelection.RequiredField(field = ${emitReaderSelection(sel.field, schema)}, action = RequiredAction.${sel.action.name}, path = ${quote(sel.path)})"
+            "ReaderSelection.RequiredField(field = ${emitReaderSelection(sel.field, schema, parentType)}, action = RequiredAction.${sel.action.name}, path = ${quote(sel.path)})"
         is ReaderSelection.CatchField ->
-            "ReaderSelection.CatchField(field = ${emitReaderSelection(sel.field, schema)}, to = CatchTo.${sel.to.name})"
+            "ReaderSelection.CatchField(field = ${emitReaderSelection(sel.field, schema, parentType)}, to = CatchTo.${sel.to.name})"
         is ReaderSelection.ClientExtension ->
-            "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
+            "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema, parentType) }}))"
         is ReaderSelection.Condition ->
-            "ReaderSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
+            "ReaderSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema, parentType) }}))"
         is ReaderSelection.RelayResolver -> {
             // fragmentName resolves to the generated root-fragment object in
             // the same package (artifacts are generated as a set); the
@@ -843,7 +876,7 @@ object KotlinCodeGenerator {
             "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, fragment = $fragmentExpr, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), fragmentName = ${quoteOrNull(sel.fragmentName)}, resolverModule = ${quoteOrNull(sel.resolverModule)}, path = ${quoteOrNull(sel.path)})"
         }
         is ReaderSelection.InlineDataFragmentSpread ->
-            "ReaderSelection.InlineDataFragmentSpread(name = ${quote(sel.name)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}), args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), argumentDefinitions = listOf(${sel.argumentDefinitions.joinToString(", ") { def -> when (def) { is ReaderArgumentDefinition.LocalArgument -> "ReaderArgumentDefinition.LocalArgument(${quote(def.name)}, ${emitLiteralValue(def.defaultValue)})"; is ReaderArgumentDefinition.RootArgument -> "ReaderArgumentDefinition.RootArgument(${quote(def.name)})" } }}))"
+            "ReaderSelection.InlineDataFragmentSpread(name = ${quote(sel.name)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema, parentType) }}), args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), argumentDefinitions = listOf(${sel.argumentDefinitions.joinToString(", ") { def -> when (def) { is ReaderArgumentDefinition.LocalArgument -> "ReaderArgumentDefinition.LocalArgument(${quote(def.name)}, ${emitLiteralValue(def.defaultValue)})"; is ReaderArgumentDefinition.RootArgument -> "ReaderArgumentDefinition.RootArgument(${quote(def.name)})" } }}))"
     }
 
     private fun emitReaderArg(arg: ReaderArgument): String = when (arg) {
@@ -851,27 +884,27 @@ object KotlinCodeGenerator {
         is ReaderArgument.Variable -> "ReaderArgument.Variable(${quote(arg.name)}, ${quote(arg.variableName)})"
     }
 
-    private fun emitNormSelection(sel: NormalizationSelection, schema: GraphQLSchema?): String = when (sel) {
+    private fun emitNormSelection(sel: NormalizationSelection, schema: GraphQLSchema?, parentType: String? = null): String = when (sel) {
         is NormalizationSelection.ScalarField ->
-            "NormalizationSelection.ScalarField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)})"
+            "NormalizationSelection.ScalarField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, concreteType = ${quoteOrNull(scalarConcreteType(sel.concreteType, parentType, sel.name, schema))})"
         is NormalizationSelection.LinkedField ->
-            "NormalizationSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
+            "NormalizationSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema, childParentType(sel.concreteType, parentType, sel.name, schema)) }}))"
         is NormalizationSelection.LinkedHandle ->
             "NormalizationSelection.LinkedHandle(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), handle = ${quote(sel.handle)}, key = ${quote(sel.key)}, filters = ${sel.filters?.let { f -> "listOf(${f.joinToString(", ") { quote(it) }})" } ?: "null"}, handleArgs = listOf(${sel.handleArgs.joinToString(", ") { emitNormArg(it) }}))"
         is NormalizationSelection.InlineFragment ->
-            "NormalizationSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}), abstractKey = ${quoteOrNull(sel.abstractKey)}${emitPossibleTypes(sel.possibleTypes.ifEmpty { schema?.possibleTypes?.get(sel.type) ?: emptySet() })})"
+            "NormalizationSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema, sel.type) }}), abstractKey = ${quoteOrNull(sel.abstractKey)}${emitPossibleTypes(sel.possibleTypes.ifEmpty { schema?.possibleTypes?.get(sel.type) ?: emptySet() })})"
         is NormalizationSelection.TypeDiscriminator ->
             "NormalizationSelection.TypeDiscriminator(abstractKey = ${quote(sel.abstractKey)})"
         is NormalizationSelection.Condition ->
-            "NormalizationSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
+            "NormalizationSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema, parentType) }}))"
         is NormalizationSelection.ClientExtension ->
-            "NormalizationSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
+            "NormalizationSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema, parentType) }}))"
         is NormalizationSelection.ScalarHandle ->
             "NormalizationSelection.ScalarHandle(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), handle = ${quote(sel.handle)}, key = ${quote(sel.key)}, filters = ${sel.filters?.let { f -> "listOf(${f.joinToString(", ") { quote(it) }})" } ?: "null"}, handleArgs = listOf(${sel.handleArgs.joinToString(", ") { emitNormArg(it) }}))"
         is NormalizationSelection.Defer ->
-            "NormalizationSelection.Defer(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
+            "NormalizationSelection.Defer(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema, parentType) }}))"
         is NormalizationSelection.Stream ->
-            "NormalizationSelection.Stream(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
+            "NormalizationSelection.Stream(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema, parentType) }}))"
         is NormalizationSelection.RelayResolver ->
             "NormalizationSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, fragment = ${sel.fragment?.let { emitNormSelection(it, schema) } ?: "null"}, isOutputType = ${sel.isOutputType})"
     }

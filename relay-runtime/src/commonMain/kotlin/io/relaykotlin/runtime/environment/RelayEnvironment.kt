@@ -11,6 +11,7 @@ import io.relaykotlin.runtime.handlers.PrependEdgeHandler
 import io.relaykotlin.runtime.handlers.PrependNodeHandler
 import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.network.GraphQLResponse
+import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
@@ -82,6 +83,12 @@ open class RelayEnvironment(
      * disables it. Clear via `queryResponseCache?.clear()`.
      */
     val queryResponseCache: QueryResponseCache? = null,
+    /**
+     * GraphQL `errors` delivery policy; see [GraphQLErrorPolicy].
+     * Default [GraphQLErrorPolicy.THROW] preserves item-01 behavior;
+     * [GraphQLErrorPolicy.DELIVER] matches relay-runtime JS.
+     */
+    val graphQLErrorPolicy: GraphQLErrorPolicy = GraphQLErrorPolicy.THROW,
 ) {
     init {
         if (relayResolvers != null) store.relayResolvers.registerAll(relayResolvers)
@@ -187,8 +194,10 @@ open class RelayEnvironment(
                     }
                 }
                 throwIfErrors(response)
-                // Only error-free responses are cached (throwIfErrors above).
-                queryResponseCache?.set(cacheID, variables, response)
+                // Only error-free responses are cached (also under DELIVER).
+                if (response.errors.isNullOrEmpty()) {
+                    queryResponseCache?.set(cacheID, variables, response)
+                }
                 response
             }
             shared.invokeOnCompletion { cause ->
@@ -238,7 +247,9 @@ open class RelayEnvironment(
             emit(chunk)
             val errors = chunk.errors.orEmpty() +
                 incrementalList.orEmpty().flatMap { it.errors.orEmpty() }
-            if (errors.isNotEmpty()) {
+            if (errors.isNotEmpty() &&
+                (graphQLErrorPolicy == GraphQLErrorPolicy.THROW || !chunk.hasData)
+            ) {
                 throw GraphQLResponseException(errors, chunk.data)
             }
         }
@@ -367,7 +378,7 @@ open class RelayEnvironment(
         val optimisticUpdate = if (optimisticResponse != null || optimisticUpdater != null) {
             OptimisticUpdate { proxy ->
                 if (optimisticResponse != null) {
-                    val normalizer = RelayResponseNormalizer(proxy.source)
+                    val normalizer = RelayResponseNormalizer(proxy.source, store.scalarCodecs)
                     val result = normalizer.normalize(
                         request.operation, variables, optimisticResponse, rootID = mutationRootID,
                     )
@@ -501,7 +512,9 @@ open class RelayEnvironment(
      */
     private fun throwIfErrors(response: GraphQLResponse) {
         val errors = response.errors
-        if (!errors.isNullOrEmpty()) {
+        if (!errors.isNullOrEmpty() &&
+            (graphQLErrorPolicy == GraphQLErrorPolicy.THROW || !response.hasData)
+        ) {
             throw GraphQLResponseException(errors, response.data)
         }
     }
@@ -547,7 +560,7 @@ open class RelayEnvironment(
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
         rootID: DataID = ROOT_ID,
     ): RecordSource = store.withBaseOverlay { overlay ->
-        val normalizer = RelayResponseNormalizer(overlay)
+        val normalizer = RelayResponseNormalizer(overlay, store.scalarCodecs)
         val dataJson = response.dataJson
         val result = if (dataJson != null) {
             normalizer.normalize(request.operation, variables, dataJson, rootID = rootID)
@@ -590,6 +603,7 @@ open class RelayEnvironment(
                 is io.relaykotlin.runtime.store.RecordValue.ScalarValue -> value.value == null
                 is io.relaykotlin.runtime.store.RecordValue.LinkedRecordRef -> value.dataId == null
                 is io.relaykotlin.runtime.store.RecordValue.LinkedRecordListRef -> false
+                is io.relaykotlin.runtime.store.RecordValue.WeakLinkedRecordRef -> value.dataId == null
             }
             if (!fieldIsNull) continue
             val errorsKey = fieldEntry.key
@@ -631,6 +645,10 @@ open class RelayEnvironment(
                         }
                         is io.relaykotlin.runtime.store.RecordValue.LinkedRecordListRef ->
                             currentList = value.dataIds
+                        is io.relaykotlin.runtime.store.RecordValue.WeakLinkedRecordRef -> {
+                            currentID = value.dataId ?: return null
+                            currentList = null
+                        }
                         is io.relaykotlin.runtime.store.RecordValue.ScalarValue -> return null
                     }
                 }

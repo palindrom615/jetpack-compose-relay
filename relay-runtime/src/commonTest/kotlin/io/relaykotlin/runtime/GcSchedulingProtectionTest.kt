@@ -90,7 +90,7 @@ class GcSchedulingProtectionTest {
     @Test
     fun disposeSchedulesGcThroughSchedulerAndHoldDefers() {
         val scheduler = ManualScheduler()
-        val store = RelayStore(sourceWith("viewer" to "u1"), gcScheduler = scheduler)
+        val store = RelayStore(sourceWith("viewer" to "u1"), gcReleaseBufferSize = 0, gcScheduler = scheduler)
         val retain = store.retain(operation("ViewerQuery", "viewer"))
         retain.dispose()
         assertEquals(1, scheduler.tasks.size, "dispose with empty buffer schedules GC")
@@ -99,7 +99,7 @@ class GcSchedulingProtectionTest {
         assertFalse(store.getBaseRecordSourceSnapshot().has("u1"))
 
         // holdGC defers scheduled runs until released.
-        val store2 = RelayStore(sourceWith("viewer" to "u1"), gcScheduler = scheduler)
+        val store2 = RelayStore(sourceWith("viewer" to "u1"), gcReleaseBufferSize = 0, gcScheduler = scheduler)
         val hold = store2.holdGC()
         store2.retain(operation("ViewerQuery", "viewer")).dispose()
         assertTrue(scheduler.tasks.isEmpty(), "held: nothing scheduled yet")
