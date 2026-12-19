@@ -8,6 +8,7 @@ import io.relaykotlin.runtime.handlers.DeleteRecordHandler
 import io.relaykotlin.runtime.handlers.PrependEdgeHandler
 import io.relaykotlin.runtime.handlers.PrependNodeHandler
 import io.relaykotlin.runtime.network.GraphQLResponse
+import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
@@ -29,7 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 
 enum class FetchPolicy {
@@ -58,6 +59,7 @@ open class RelayEnvironment(
             if (response.data != null) {
                 publishResponse(request, variables, response.data)
             }
+            throwIfErrors(response)
             return response
         }
 
@@ -77,6 +79,7 @@ open class RelayEnvironment(
                     publishResponse(request, variables, response.data)
                 }
             }
+            throwIfErrors(response)
             deferred.complete(response)
             response
         } catch (t: Throwable) {
@@ -93,8 +96,8 @@ open class RelayEnvironment(
     fun executeIncremental(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
-    ): Flow<GraphQLResponse> {
-        return network.executeStream(request.params, variables).onEach { chunk ->
+    ): Flow<GraphQLResponse> = flow {
+        network.executeStream(request.params, variables).collect { chunk ->
             if (chunk.data != null) {
                 publishResponse(request, variables, chunk.data)
             }
@@ -103,6 +106,12 @@ open class RelayEnvironment(
                 for (inc in incrementalList) {
                     applyIncrementalPayload(inc)
                 }
+            }
+            emit(chunk)
+            val errors = chunk.errors.orEmpty() +
+                incrementalList.orEmpty().flatMap { it.errors.orEmpty() }
+            if (errors.isNotEmpty()) {
+                throw GraphQLResponseException(errors, chunk.data)
             }
         }
     }
@@ -208,6 +217,7 @@ open class RelayEnvironment(
             } else if (updater != null) {
                 store.commitUpdate { proxy -> updater(proxy, null) }
             }
+            throwIfErrors(response)
             response
         } catch (t: Throwable) {
             optimisticDisposable?.dispose()
@@ -219,11 +229,24 @@ open class RelayEnvironment(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
-    ): Flow<GraphQLResponse> {
-        return network.subscribe(request.params, variables).onEach { response ->
+    ): Flow<GraphQLResponse> = flow {
+        network.subscribe(request.params, variables).collect { response ->
             if (response.data != null) {
                 publishResponse(request, variables, response.data, updater)
             }
+            emit(response)
+            throwIfErrors(response)
+        }
+    }
+
+    /**
+     * Surfaces GraphQL `errors` after any partial data has been published.
+     * See [GraphQLResponseException] for the full policy.
+     */
+    private fun throwIfErrors(response: GraphQLResponse) {
+        val errors = response.errors
+        if (!errors.isNullOrEmpty()) {
+            throw GraphQLResponseException(errors, response.data)
         }
     }
 

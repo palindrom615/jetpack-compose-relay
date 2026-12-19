@@ -116,7 +116,9 @@ fun <TData> usePreloadedQuery(
                     result = QueryResult.Success(query.parseData(snapData))
                 }
             } catch (t: Throwable) {
-                val cached = (result as? QueryResult.Success)?.data
+                val partial = env.store.lookup(op.root).data
+                    ?.let { runCatching { query.parseData(it) }.getOrNull() }
+                val cached = partial ?: (result as? QueryResult.Success)?.data
                 result = QueryResult.Error(t, cached)
             }
         }

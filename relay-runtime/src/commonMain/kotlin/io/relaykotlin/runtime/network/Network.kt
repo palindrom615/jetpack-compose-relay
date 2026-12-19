@@ -15,6 +15,31 @@ data class IncrementalPayload(
     val path: List<Any> = emptyList(),
     val data: Map<String, Any?>? = null,
     val items: List<Map<String, Any?>?>? = null,
+    val errors: List<GraphQLError>? = null,
+)
+
+/**
+ * Thrown when a GraphQL response carries a non-empty `errors` array.
+ *
+ * Error policy (parity item 01, applied consistently by `RelayEnvironment` to
+ * query, mutation, subscription, and incremental delivery): partial `data`
+ * accompanying the errors is normalized and published to the store first
+ * (mutation/subscription updaters and handlers run, optimistic updates are
+ * rolled back), and only then is this exception surfaced — thrown from
+ * `execute`/`executeMutation`/`fetchQuery`/`commitMutation`, or terminating
+ * the subscription/incremental flow after the partial chunk has been emitted.
+ * Errors are therefore never silently swallowed, and callers that can use
+ * partial data can read it from the store or from [data].
+ */
+class GraphQLResponseException(
+    val errors: List<GraphQLError>,
+    val data: Map<String, Any?>? = null,
+) : RuntimeException(
+    "GraphQL response contained ${errors.size} error(s): " +
+        errors.joinToString("; ") { error ->
+            val path = error.path?.takeIf { it.isNotEmpty() }?.joinToString(".", prefix = " at ")
+            error.message + (path ?: "")
+        },
 )
 
 data class GraphQLResponse(

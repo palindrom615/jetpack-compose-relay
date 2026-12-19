@@ -95,6 +95,18 @@ sealed interface ReaderSelection {
         val selections: List<ReaderSelection> = emptyList(),
     ) : ReaderSelection
 
+    /**
+     * `@include(if:)` / `@skip(if:)` guard, mirroring the normalization AST.
+     * [selections] are read only when the boolean variable named [condition]
+     * equals [passingValue]; otherwise they are absent from the snapshot and
+     * do not mark it as missing data.
+     */
+    data class Condition(
+        val condition: String,
+        val passingValue: Boolean,
+        val selections: List<ReaderSelection> = emptyList(),
+    ) : ReaderSelection
+
     data class RequiredField(
         val field: ReaderSelection,
         val action: RequiredAction,

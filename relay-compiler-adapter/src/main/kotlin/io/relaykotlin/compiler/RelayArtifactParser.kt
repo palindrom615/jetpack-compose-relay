@@ -182,6 +182,21 @@ object RelayArtifactParser {
             "ClientExtension" -> ReaderSelection.ClientExtension(
                 selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
             )
+            "RelayResolver" -> ReaderSelection.RelayResolver(
+                name = obj["name"]!!.jsonPrimitive.content,
+                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                fragment = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject
+                    ?.let { parseReaderFragment(it) },
+                // No resolver registration model yet (parity item 16): the
+                // selection and its typed field are preserved, the function
+                // is a stub returning null until registration lands.
+                resolverFunction = { null },
+            )
+            "Condition" -> ReaderSelection.Condition(
+                condition = obj["condition"]!!.jsonPrimitive.content,
+                passingValue = obj["passingValue"]!!.jsonPrimitive.boolean,
+                selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
+            )
             else -> null
         }
     }

@@ -42,14 +42,7 @@ object GraphQLJsonCodec {
         @Suppress("UNCHECKED_CAST")
         val data = root["data"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? Map<String, Any?> }
 
-        val errors = root["errors"]?.takeUnless { it is JsonNull }?.jsonArray?.map { el ->
-            val obj = el.jsonObject
-            val msg = obj["message"]?.jsonPrimitive?.content ?: "Unknown GraphQL error"
-            val path = obj["path"]?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { fromJsonElement(it) }
-            @Suppress("UNCHECKED_CAST")
-            val ext = obj["extensions"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? Map<String, Any?> }
-            GraphQLError(message = msg, path = path, extensions = ext)
-        }
+        val errors = parseErrors(root["errors"])
 
         val incremental = root["incremental"]?.takeUnless { it is JsonNull }?.jsonArray?.map { el ->
             val obj = el.jsonObject
@@ -59,12 +52,22 @@ object GraphQLJsonCodec {
             val incData = obj["data"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? Map<String, Any?> }
             @Suppress("UNCHECKED_CAST")
             val items = obj["items"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? List<Map<String, Any?>?> }
-            IncrementalPayload(label = label, path = path, data = incData, items = items)
+            IncrementalPayload(label = label, path = path, data = incData, items = items, errors = parseErrors(obj["errors"]))
         }
 
         val hasNext = root["hasNext"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false
         return GraphQLResponse(data = data, errors = errors, incremental = incremental, hasNext = hasNext)
     }
+
+    private fun parseErrors(element: JsonElement?): List<GraphQLError>? =
+        element?.takeUnless { it is JsonNull }?.jsonArray?.map { el ->
+            val obj = el.jsonObject
+            val msg = obj["message"]?.jsonPrimitive?.content ?: "Unknown GraphQL error"
+            val path = obj["path"]?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { fromJsonElement(it) }
+            @Suppress("UNCHECKED_CAST")
+            val ext = obj["extensions"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? Map<String, Any?> }
+            GraphQLError(message = msg, path = path, extensions = ext)
+        }
 
     private fun toJsonElement(value: Any?): JsonElement = when (value) {
         null -> JsonNull
