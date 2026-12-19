@@ -3,6 +3,7 @@ package io.relaykotlin.runtime.environment
 import io.relaykotlin.runtime.network.HttpGraphQLNetwork
 import io.relaykotlin.runtime.network.HttpTransport
 import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.network.QueryResponseCache
 import io.relaykotlin.runtime.network.SubscribeFunction
 import io.relaykotlin.runtime.store.HandlerProvider
 import io.relaykotlin.runtime.store.MissingFieldHandler
@@ -10,6 +11,25 @@ import io.relaykotlin.runtime.store.NodeMissingFieldHandler
 import io.relaykotlin.runtime.store.RecordSource
 import io.relaykotlin.runtime.store.RelayStore
 
+/**
+ * Logger events (parity item 21: all five kinds are actually emitted).
+ *
+ * - [QueryFetch]: a query network fetch starts (once per deduplicated
+ *   fetch; cache hits and store-only reads do not log, mutations and
+ *   subscriptions do not log this event).
+ * - [StorePublish]: a publish/commit batch changed [StorePublish.recordCount]
+ *   records (including mutation server payloads replacing optimistic layers;
+ *   no event for a no-change batch).
+ * - [OptimisticApply]: a mutation's optimistic layer was applied.
+ * - [OptimisticRevert]: that layer was rolled back (network failure,
+ *   GraphQL errors without data, cancellation, or a data-less completion
+ *   with no updater). Successful replacement by the server payload is not
+ *   a revert.
+ * - [GcCompleted]: a GC mark-and-sweep actually ran (not when deferred by
+ *   optimistic updates/holds), with the remaining record count.
+ *
+ * A throwing logger never breaks execution: log calls are guarded.
+ */
 sealed interface RelayLogEvent {
     data class QueryFetch(val operationName: String, val variables: Map<String, Any?>) : RelayLogEvent
     data class StorePublish(val recordCount: Int) : RelayLogEvent
@@ -30,6 +50,13 @@ class RelayEnvironmentBuilder {
     var missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler)
     var handlerProvider: HandlerProvider = RelayEnvironment.defaultHandlerProvider()
     var logger: RelayLogger? = null
+    /** Opt-in query response cache; see [RelayEnvironment.queryResponseCache]. */
+    var queryResponseCache: QueryResponseCache? = null
+
+    /** Enables the query response cache with the given LRU [size] and [ttlMs]. */
+    fun queryResponseCache(size: Int = 100, ttlMs: Long = 60_000L) {
+        queryResponseCache = QueryResponseCache(size = size, ttlMs = ttlMs)
+    }
 
     fun network(network: Network) {
         this.network = network
@@ -60,6 +87,7 @@ class RelayEnvironmentBuilder {
             store = store,
             handlerProvider = handlerProvider,
             logger = logger,
+            queryResponseCache = queryResponseCache,
         )
     }
 }

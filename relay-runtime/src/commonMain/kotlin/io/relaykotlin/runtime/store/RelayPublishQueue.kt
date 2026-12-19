@@ -1,66 +1,88 @@
 package io.relaykotlin.runtime.store
 
 /**
- * Mirrors Meta Relay `RelayPublishQueue`: batches pending store updates and payloads
- * and drains them in deterministic FIFO order, safely handling re-entrant updates
- * triggered from inside subscriber callbacks.
+ * Mirrors Meta Relay `RelayPublishQueue`: batches pending store updates and
+ * payloads and drains them in deterministic FIFO order (parity item 19).
+ *
+ * This is the store's actual publish path, not a standalone helper:
+ * [RelayStore.publish] and [RelayStore.commitUpdate] enqueue onto
+ * [RelayStore.publishQueue] and drain it immediately, so a single publish
+ * behaves exactly as a direct merge+notify. Explicit staging
+ * (`queue.commitUpdate { ... }; queue.commitSource(...); queue.run()`)
+ * batches several works into one merge and one subscriber notification
+ * round. Work enqueued re-entrantly from a subscriber callback during a
+ * drain is deferred until the current batch's notifications finish, then
+ * drained in order — subscribers never observe nested/interleaved states.
+ *
+ * If a work item throws (e.g. a `commitUpdate` updater), works already
+ * applied in that batch stay applied and their notifications fire; the
+ * failing work is dropped, later queued works stay queued for the next
+ * [run], and the exception propagates to the caller whose [run] drained it.
+ * Note this means a re-entrantly enqueued work's failure surfaces from the
+ * outermost publish/commit call, not from the enqueueing callback.
+ *
+ * Thread-safe: enqueue/drain state is serialized on internal locks. A
+ * [run] from another thread blocks until the active drain finishes (and
+ * then drains anything left), so `publish`/`commitUpdate` stay synchronous
+ * for the calling thread; only same-thread re-entrant [run] calls defer.
  */
 class RelayPublishQueue(
     private val store: RelayStore,
 ) {
-    private sealed interface PendingWork {
+    internal sealed interface PendingWork {
         data class SourceWork(val source: RecordSource) : PendingWork
         data class UpdaterWork(val updater: (RecordSourceProxy) -> Unit) : PendingWork
     }
 
+    private val lock = StoreLock()
+    private val drainLock = StoreLock()
     private val queue = ArrayDeque<PendingWork>()
-    private var isRunning = false
+    private val runningThreads = mutableSetOf<Any>()
 
     fun commitSource(source: RecordSource) {
-        queue.addLast(PendingWork.SourceWork(source))
+        lock.withLock { queue.addLast(PendingWork.SourceWork(source)) }
     }
 
     fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
-        queue.addLast(PendingWork.UpdaterWork(updater))
+        lock.withLock { queue.addLast(PendingWork.UpdaterWork(updater)) }
+    }
+
+    /** Puts unapplied works back at the front, preserving FIFO order. */
+    internal fun requeueFront(works: List<PendingWork>) {
+        if (works.isEmpty()) return
+        lock.withLock {
+            for (work in works.asReversed()) queue.addFirst(work)
+        }
     }
 
     fun run() {
-        if (isRunning) return
-        isRunning = true
+        val token = currentThreadToken()
+        val alreadyRunning = lock.withLock {
+            if (token in runningThreads) {
+                true
+            } else {
+                runningThreads.add(token)
+                false
+            }
+        }
+        if (alreadyRunning) return
         try {
-            while (queue.isNotEmpty()) {
-                val batch = ArrayList<PendingWork>(queue.size)
-                while (queue.isNotEmpty()) {
-                    batch.add(queue.removeFirst())
-                }
-                val overlay = OverlayRecordSource(store.getRecordSourceSnapshot())
-                val proxy = RecordSourceProxy(overlay)
-                for (work in batch) {
-                    when (work) {
-                        is PendingWork.SourceWork -> {
-                            for ((id, rec) in work.source.entries()) {
-                                if (rec == null) {
-                                    overlay.delete(id)
-                                } else {
-                                    val existing = overlay.getForWrite(id)
-                                    if (existing == null) {
-                                        overlay.set(id, rec.copyDeep())
-                                    } else {
-                                        existing.fields.putAll(rec.fields)
-                                    }
-                                }
-                            }
+            drainLock.withLock {
+                while (true) {
+                    val batch = lock.withLock {
+                        if (queue.isEmpty()) {
+                            null
+                        } else {
+                            val drained = ArrayList<PendingWork>(queue.size)
+                            while (queue.isNotEmpty()) drained.add(queue.removeFirst())
+                            drained
                         }
-                        is PendingWork.UpdaterWork -> work.updater(proxy)
-                    }
-                }
-                val delta = overlay.toDeltaRecordSource()
-                if (delta.size() > 0) {
-                    store.publish(delta)
+                    } ?: break
+                    store.applyPublishBatch(batch)
                 }
             }
         } finally {
-            isRunning = false
+            lock.withLock { runningThreads.remove(token) }
         }
     }
 }

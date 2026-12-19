@@ -385,26 +385,30 @@ interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefet
  * schema-derived map once at startup; generated schema types can emit it.
  */
 object PossibleTypesRegistry {
+    private val lock = io.relaykotlin.runtime.store.StoreLock()
     private val registry = mutableMapOf<String, Set<String>>()
 
     fun register(abstractType: String, possibleTypes: Set<String>) {
-        registry[abstractType] = possibleTypes
+        lock.withLock { registry[abstractType] = possibleTypes.toSet() }
     }
 
     fun registerAll(possibleTypes: Map<String, Set<String>>) {
-        registry.putAll(possibleTypes)
+        lock.withLock {
+            for ((type, types) in possibleTypes) registry[type] = types.toSet()
+        }
     }
 
     fun unregister(abstractType: String) {
-        registry.remove(abstractType)
+        lock.withLock { registry.remove(abstractType) }
     }
 
     fun clear() {
-        registry.clear()
+        lock.withLock { registry.clear() }
     }
 
+    /** Returns a copy; mutating it (or the set passed to [register]) cannot affect the registry. */
     fun possibleTypesFor(abstractType: String): Set<String> =
-        registry[abstractType] ?: emptySet()
+        lock.withLock { registry[abstractType]?.toSet() ?: emptySet() }
 }
 
 /**

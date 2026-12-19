@@ -14,22 +14,39 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Serializes and deserializes a [RecordSource] to/from JSON for offline persistence.
+ * Serializes and deserializes a [RecordSource] to/from JSON for offline
+ * persistence and hydration (parity item 22).
+ *
+ * Format version 2 (current): `{"version":2,"records":{...}}` where every
+ * scalar carries an explicit type tag, so values round-trip with fidelity:
+ * `Int` vs `Long` (including > 2^53), `Float` vs `Double`, `Boolean`,
+ * `String`, null, and nested lists/maps (e.g. stored `__errors`). Numbers
+ * are encoded as strings to avoid JSON number precision loss. Custom
+ * scalar values of other types are stored via `toString()` and restore as
+ * `String` (documented lossy case; register a converter at the app layer
+ * if a custom scalar must round-trip typed).
+ *
+ * [deserialize] also reads the legacy unversioned v1 format (bare records
+ * map, untyped scalars: integers restore as `Int`, decimals as `Double`).
+ * An unknown future version fails fast instead of silently misreading.
+ * Malformed input throws [IllegalArgumentException] with context.
  */
 object RelayStorePersistence {
+    const val CURRENT_VERSION: Int = 2
+
     private val json = Json { ignoreUnknownKeys = true }
 
     fun serialize(source: RecordSource): String {
-        val rootMap = mutableMapOf<String, JsonElement>()
+        val recordsMap = mutableMapOf<String, JsonElement>()
         for ((id, record) in source.entries()) {
             if (record == null) {
-                rootMap[id] = JsonNull
+                recordsMap[id] = JsonNull
             } else {
                 val fieldsMap = mutableMapOf<String, JsonElement>()
                 for ((k, v) in record.fields) {
                     fieldsMap[k] = when (v) {
                         is RecordValue.ScalarValue -> JsonObject(
-                            mapOf("k" to JsonPrimitive("s"), "v" to toJsonPrimitive(v.value)),
+                            mapOf("k" to JsonPrimitive("s"), "v" to encodeScalar(v.value)),
                         )
                         is RecordValue.LinkedRecordRef -> JsonObject(
                             mapOf("k" to JsonPrimitive("r"), "v" to (v.dataId?.let { JsonPrimitive(it) } ?: JsonNull)),
@@ -42,58 +59,149 @@ object RelayStorePersistence {
                         )
                     }
                 }
-                rootMap[id] = JsonObject(
+                recordsMap[id] = JsonObject(
                     mapOf(
-                        "id" to JsonPrimitive(record.id),
                         "typename" to JsonPrimitive(record.typename),
                         "fields" to JsonObject(fieldsMap),
                     ),
                 )
             }
         }
-        return json.encodeToString(JsonObject.serializer(), JsonObject(rootMap))
+        val root = JsonObject(
+            mapOf(
+                "version" to JsonPrimitive(CURRENT_VERSION),
+                "records" to JsonObject(recordsMap),
+            ),
+        )
+        return json.encodeToString(JsonObject.serializer(), root)
     }
 
     fun deserialize(jsonText: String): RecordSource {
-        val root = json.parseToJsonElement(jsonText).jsonObject
+        val root = try {
+            json.parseToJsonElement(jsonText).jsonObject
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Invalid Relay store snapshot JSON: ${e.message}", e)
+        }
+        val versionElement = root["version"]
+        return if (versionElement == null) {
+            // Legacy v1: the root itself is the records map.
+            decodeRecords(root, legacy = true)
+        } else {
+            val version = (versionElement as? JsonPrimitive)?.intOrNull
+                ?: throw IllegalArgumentException("Relay store snapshot version is not an integer: $versionElement")
+            if (version != CURRENT_VERSION) {
+                throw IllegalStateException(
+                    "Unsupported Relay store snapshot version $version " +
+                        "(this build reads version $CURRENT_VERSION and legacy unversioned snapshots)",
+                )
+            }
+            val records = root["records"] as? JsonObject
+                ?: throw IllegalArgumentException("Relay store snapshot v$version has no \"records\" object")
+            decodeRecords(records, legacy = false)
+        }
+    }
+
+    private fun decodeRecords(records: JsonObject, legacy: Boolean): RecordSource {
         val source = RecordSource()
-        for ((id, el) in root) {
+        for ((id, el) in records) {
             if (el is JsonNull) {
                 source.delete(id)
-            } else {
-                val obj = el.jsonObject
-                val typename = obj["typename"]!!.jsonPrimitive.content
-                val fieldsObj = obj["fields"]!!.jsonObject
-                val fields = mutableMapOf<String, RecordValue>()
-                for ((fk, fv) in fieldsObj) {
-                    val fObj = fv.jsonObject
-                    val kind = fObj["k"]!!.jsonPrimitive.content
-                    val rawVal = fObj["v"]!!
-                    fields[fk] = when (kind) {
-                        "r" -> RecordValue.LinkedRecordRef(rawVal.takeUnless { it is JsonNull }?.jsonPrimitive?.content)
-                        "l" -> RecordValue.LinkedRecordListRef(
-                            rawVal.jsonArray.map { it.takeUnless { x -> x is JsonNull }?.jsonPrimitive?.content },
-                        )
-                        else -> RecordValue.ScalarValue(fromJsonPrimitive(rawVal))
-                    }
-                }
-                source.set(id, Record(id = id, typename = typename, fields = fields))
+                continue
             }
+            val obj = el as? JsonObject
+                ?: throw IllegalArgumentException("Snapshot record \"$id\" is not an object")
+            val typename = (obj["typename"] as? JsonPrimitive)?.content
+                ?: throw IllegalArgumentException("Snapshot record \"$id\" has no typename")
+            val fieldsObj = obj["fields"] as? JsonObject
+                ?: throw IllegalArgumentException("Snapshot record \"$id\" has no fields object")
+            val fields = mutableMapOf<String, RecordValue>()
+            for ((fk, fv) in fieldsObj) {
+                val fObj = fv as? JsonObject
+                    ?: throw IllegalArgumentException("Snapshot field \"$id.$fk\" is not an object")
+                val kind = (fObj["k"] as? JsonPrimitive)?.content
+                    ?: throw IllegalArgumentException("Snapshot field \"$id.$fk\" has no kind")
+                val rawVal = fObj["v"]
+                    ?: throw IllegalArgumentException("Snapshot field \"$id.$fk\" has no value")
+                fields[fk] = when (kind) {
+                    "r" -> RecordValue.LinkedRecordRef(
+                        rawVal.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                    )
+                    "l" -> RecordValue.LinkedRecordListRef(
+                        rawVal.jsonArray.map { it.takeUnless { x -> x is JsonNull }?.jsonPrimitive?.content },
+                    )
+                    "s" -> RecordValue.ScalarValue(
+                        if (legacy) fromLegacyPrimitive(rawVal) else decodeScalar(rawVal, "$id.$fk"),
+                    )
+                    else -> throw IllegalArgumentException(
+                        "Snapshot field \"$id.$fk\" has unknown kind \"$kind\"",
+                    )
+                }
+            }
+            source.set(id, Record(id = id, typename = typename, fields = fields))
         }
         return source
     }
 
-    private fun toJsonPrimitive(value: Any?): JsonElement = when (value) {
-        null -> JsonNull
-        is String -> JsonPrimitive(value)
-        is Boolean -> JsonPrimitive(value)
-        is Number -> JsonPrimitive(value)
-        else -> JsonPrimitive(value.toString())
+    private fun encodeScalar(value: Any?): JsonElement = when (value) {
+        null -> JsonObject(mapOf("t" to JsonPrimitive("null")))
+        is String -> typed("string", JsonPrimitive(value))
+        is Boolean -> typed("boolean", JsonPrimitive(value))
+        is Int -> typed("int", JsonPrimitive(value.toString()))
+        is Long -> typed("long", JsonPrimitive(value.toString()))
+        is Float -> typed("float", JsonPrimitive(value.toString()))
+        is Double -> typed("double", JsonPrimitive(value.toString()))
+        is Short -> typed("int", JsonPrimitive(value.toInt().toString()))
+        is Byte -> typed("int", JsonPrimitive(value.toInt().toString()))
+        is List<*> -> typed("list", JsonArray(value.map { encodeScalar(it) }))
+        is Map<*, *> -> typed(
+            "map",
+            JsonObject(value.entries.associate { (k, v) -> k.toString() to encodeScalar(v) }),
+        )
+        // Custom scalar of an unmodeled type: lossy toString (see KDoc).
+        else -> typed("string", JsonPrimitive(value.toString()))
     }
 
-    private fun fromJsonPrimitive(el: JsonElement): Any? = when (el) {
+    private fun typed(type: String, value: JsonElement): JsonObject =
+        JsonObject(mapOf("t" to JsonPrimitive(type), "v" to value))
+
+    private fun decodeScalar(el: JsonElement, context: String): Any? {
+        val obj = el as? JsonObject
+            ?: throw IllegalArgumentException("Snapshot scalar \"$context\" is not a typed object")
+        val type = (obj["t"] as? JsonPrimitive)?.content
+            ?: throw IllegalArgumentException("Snapshot scalar \"$context\" has no type tag")
+        val raw = obj["v"]
+        fun text(): String = (raw as? JsonPrimitive)?.content
+            ?: throw IllegalArgumentException("Snapshot scalar \"$context\" ($type) has no string value")
+        return try {
+            when (type) {
+                "null" -> null
+                "string" -> text()
+                "boolean" -> (raw as? JsonPrimitive)?.booleanOrNull
+                    ?: throw IllegalArgumentException("Snapshot scalar \"$context\" is not a boolean")
+                "int" -> text().toInt()
+                "long" -> text().toLong()
+                "float" -> text().toFloat()
+                "double" -> text().toDouble()
+                "list" -> (raw as? JsonArray
+                    ?: throw IllegalArgumentException("Snapshot scalar \"$context\" is not a list"))
+                    .map { decodeScalar(it, context) }
+                "map" -> (raw as? JsonObject
+                    ?: throw IllegalArgumentException("Snapshot scalar \"$context\" is not a map"))
+                    .entries.associateTo(LinkedHashMap()) { (k, v) -> k to decodeScalar(v, context) }
+                else -> throw IllegalArgumentException(
+                    "Snapshot scalar \"$context\" has unknown type tag \"$type\"",
+                )
+            }
+        } catch (e: NumberFormatException) {
+            throw IllegalArgumentException("Snapshot scalar \"$context\" ($type) is malformed: ${e.message}", e)
+        }
+    }
+
+    private fun fromLegacyPrimitive(el: JsonElement): Any? = when (el) {
         is JsonNull -> null
-        is JsonPrimitive -> if (el.isString) el.content else el.booleanOrNull ?: el.intOrNull ?: el.doubleOrNull ?: el.content
+        is JsonPrimitive ->
+            if (el.isString) el.content
+            else el.booleanOrNull ?: el.intOrNull ?: el.doubleOrNull ?: el.content
         else -> el.toString()
     }
 }

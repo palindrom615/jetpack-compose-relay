@@ -399,10 +399,104 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
   - Verified: verify-runtime 142/142 (5 new scheduling/buffer/subscriber/
     optimistic/in-flight tests), verify-compiler 45/45 (golden traces incl.
     gc-retain unchanged), verify-compose-tests 9/9.
-- [ ] 19 Integrate or remove OperationTracker/RelayPublishQueue/QueryResponseCache; fix cache clock
-- [ ] 20 Thread safety and request dedup races; snapshot immutability
-- [ ] 21 Mock environment/payload generator gaps; logger events; sample app executable demo
-- [ ] 22 Persistence fidelity/versioning/atomic write; hydration snapshot API
+- [x] 19 Integrate or remove OperationTracker/RelayPublishQueue/QueryResponseCache; fix cache clock
+  - All three integrated (none removed). OperationTracker: environment registers
+    every in-flight query/mutation/subscription/live/incremental operation
+    against retained owners + itself, completes on finish/fail/cancel;
+    reference-counted for dedup awaiters; thread-safe. Affected-owner
+    detection is conservative (all retained owners).
+  - RelayPublishQueue is now the store's publish path: `publish`/`commitUpdate`
+    enqueue + drain immediately (single-work semantics unchanged, golden
+    traces green); staging on `store.publishQueue` batches into one merge +
+    one notification; same-thread re-entrant work defers until the batch's
+    notifications finish; cross-thread run blocks so publish stays
+    synchronous; a throwing work drops itself, re-queues the rest, still
+    notifies applied works.
+  - QueryResponseCache: default clock is the platform wall clock
+    (`expect/actual currentTimeMillis`, JVM+Android `System.currentTimeMillis`;
+    was a per-call counter making TTL inert); thread-safe LRU. Integrated as
+    opt-in `RelayEnvironment(queryResponseCache = ...)` / builder
+    `queryResponseCache(size, ttlMs)` — the network-layer-cache equivalent:
+    fresh hits publish + return without network, error-free query responses
+    stored, mutations/subscriptions/errors never cached.
+  - Verified: verify-runtime 150/150 (8 new integration tests),
+    verify-compiler 45/45 (golden traces; run from repo cwd or fixture
+    lookup fails).
+- [x] 20 Thread safety and request dedup races; snapshot immutability
+  - Store: subscribe/unsubscribe, retain/dispose, holdGC, scheduleGC, gc,
+    optimistic apply/dispose, check, invalidate, retained-snapshot reads all
+    serialized on the store lock; subscriber callbacks fire outside the lock
+    and may re-enter. Optimistic notifications collect under lock like
+    publish. Tracker/cache/publish-queue/possible-types/resolver registries
+    locked (possible-types copies on register and read).
+  - Dedup: check-and-put on the in-flight map is atomic; the shared fetch
+    runs in a detached supervisor scope inheriting the leader's dispatcher,
+    so cancelling the leader or any follower never cancels the fetch for
+    other awaiters (each cancels only its own await; if all cancel, the
+    fetch still completes and publishes/caches).
+  - Snapshot immutability: `getRecordSourceSnapshot`/`getBaseRecordSourceSnapshot`
+    return deep copies (records, field maps, nested scalar containers,
+    linked lists) — mutating a snapshot cannot leak into the store and
+    later writes cannot mutate a snapshot. `Record.copyDeep` deepened
+    accordingly; `paginationState` reads the live source under lock instead
+    of copying. `generateUniqueClientID` counter is atomic.
+  - Verified: verify-runtime 157/157 (4 new dedup/snapshot/registry tests +
+    3 new multi-threaded stress tests: subscribe/retain/gc/optimistic/
+    invalidate/check churn, 8000 unique client IDs, registry churn),
+    verify-compiler 45/45 (golden traces green).
+- [x] 21 Mock environment/payload generator gaps; logger events; sample app executable demo
+  - Mock: getMostRecentOperation/resolveOperation/rejectOperation (reject
+    most-recent already existed), subscription preview
+    (queueSubscriptionResolver, getMostRecentSubscription,
+    next/error/complete most-recent + per-subscription next), clear()
+    (cancels pending ops instead of hanging awaiters — documented deviation
+    from relay-test-utils), createMockEnvironment(store, logger).
+    Test-utils separation: stays in runtime under `runtime.testing` package;
+    a separate artifact would break the API or create a circular dependency
+    (rationale in docs/testing-and-previews.md).
+  - Payload generator: `MockPayloadGenerator.Null` sentinel mocks scalar or
+    linked fields as GraphQL null (resolver null still means default),
+    `pluralCount` for plural fields, atomic mock ids + `resetIdCounter()`.
+  - Logger: all 5 kinds emitted — QueryFetch (query network fetch only),
+    StorePublish (batch record count, incl. optimistic replacement),
+    OptimisticApply/Revert (revert only on rollback, not server
+    replacement), GcCompleted (actual sweep). Throwing logger guarded.
+  - Sample: LikePostMutation.parseData fixed (was stub 0); @connection
+    pagination fragment + refetch query, PaginatedFeedDemo (loadNext/
+    refetch), PreloadedFeedDemo (useQueryLoader/usePreloadedQuery),
+    @Preview FeedAppPreview via mock env (uiToolingPreview dep added),
+    imperative demo (preloaded loadQuery/fetchQuery/commitMutation/
+    commitLocalUpdate/connection) + jvmMain main() against a fake-network
+    sample environment.
+  - Verified: verify-runtime 162/162 (5 new mock/logger/generator tests),
+    verify-compose compile OK, verify-compose-tests 9/9. Sample
+    commonMain+jvmMain compile-checked with stubbed foundation/material3/
+    Preview (real jars unavailable here; Gradle unrun) and main() executed:
+    preloaded/fetchQuery/mutation likes=43/local update/connection page
+    printed. New sample unit test (2 tests) compile+run manually the same
+    way, 2/2; FeedAppTest ui-tests still unrun (no ui-test jars).
+- [x] 22 Persistence fidelity/versioning/atomic write; hydration snapshot API
+  - Versioned format v2 (`{"version":2,"records":{...}}`): every scalar
+    type-tagged, numbers string-encoded — Int vs Long (>2^53), Float vs
+    Double, Boolean/String/null and nested list/map (e.g. __errors)
+    round-trip exactly. Custom scalars of unmodeled types restore as
+    String (documented lossy case). Legacy unversioned v1 snapshots still
+    load; unknown versions and malformed input fail fast with context.
+  - Atomic write: FileRecordSourceStorage saves via temp file in the same
+    directory + fsync + atomic rename (JVM Files.move ATOMIC_MOVE with
+    fallback; Android POSIX renameTo since nio.file needs API 26 > minSdk
+    24). Save now exports the base source only (optimistic layer excluded).
+  - Hydration API: `store.exportSnapshot()` / `store.importSnapshot(json)`
+    (replaces base, discards optimistic, imported records fresh,
+    subscribers notified, failed import leaves store unchanged),
+    `RelayStore.restoreSnapshot(json)` cold-start factory, and
+    `environment.exportStoreSnapshot()/importStoreSnapshot(json)`.
+  - Verified: verify-runtime 168/168 (5 new fidelity/versioning/hydration
+    tests + atomic-save overwrite/no-temp-leftovers test),
+    verify-compiler 45/45 (golden traces green), verify-compose compile
+    OK, verify-compose-tests 9/9. Android source set (common+androidMain
+    incl. storage) compile-checked with kotlinc against okhttp jars;
+    no Android SDK/device run available.
 
 ## Performance
 

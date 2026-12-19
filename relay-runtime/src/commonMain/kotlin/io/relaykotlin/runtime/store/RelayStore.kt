@@ -61,6 +61,13 @@ const val INVALIDATED_AT_KEY: String = "__invalidated_at"
  * - Reference-counted `retain` + `gcReleaseBufferSize` + mark-and-sweep `gc()`
  * - Store & record invalidation (`invalidateStore`, `invalidateRecord`)
  * - Layered optimistic updates with clean rollback
+ *
+ * Thread safety (parity item 20): every public operation is serialized on
+ * an internal re-entrant lock; subscriber callbacks fire outside the lock
+ * (after the state change is visible) and may re-enter the store.
+ * [getRecordSourceSnapshot]/[getBaseRecordSourceSnapshot] return deep
+ * copies, never live references. User updaters run under the lock (they may
+ * re-enter reads on the same thread) and must be pure and non-blocking.
  */
 class RelayStore(
     initialSource: RecordSource = RecordSource(),
@@ -98,6 +105,28 @@ class RelayStore(
     private var globalEpoch: Long = 0L
     private var globalInvalidatedAt: Long = -1L
     private val recordPublishedEpoch = mutableMapOf<DataID, Long>()
+
+    /**
+     * The store's publish queue (parity item 19): [publish] and
+     * [commitUpdate] enqueue here and drain immediately. Stage several
+     * works on it directly and call [RelayPublishQueue.run] to batch them
+     * into one merge + one notification round.
+     */
+    val publishQueue: RelayPublishQueue = RelayPublishQueue(this)
+
+    /**
+     * Observability hooks wired by `RelayEnvironment` to its logger
+     * (StorePublish/GcCompleted events, parity item 21). Invoked outside
+     * the store lock; exceptions are swallowed so logging cannot break
+     * the store. If several environments share one store, the last
+     * constructed environment's logger wins.
+     */
+    internal var onStorePublish: ((recordCount: Int) -> Unit)? = null
+    internal var onGcCompleted: ((remainingRecords: Int) -> Unit)? = null
+
+    private fun emitStorePublish(recordCount: Int) {
+        if (recordCount > 0) runCatching { onStorePublish?.invoke(recordCount) }
+    }
 
     private class Subscription(
         var snapshot: Snapshot,
@@ -141,12 +170,47 @@ class RelayStore(
     }
 
     fun publish(source: RecordSource) {
+        publishQueue.commitSource(source)
+        publishQueue.run()
+    }
+
+    /**
+     * Applies one drained [RelayPublishQueue] batch: works merge in FIFO
+     * order under the store lock, subscribers are notified once with the
+     * batch's final state. A throwing work drops itself, re-queues the
+     * batch's remaining works, still notifies for what was applied, and
+     * rethrows.
+     */
+    internal fun applyPublishBatch(batch: List<RelayPublishQueue.PendingWork>) {
+        var failure: Throwable? = null
+        var publishedCount = 0
         val callbacksToFire = lock.withLock {
-            val updatedIDs = mergeLocked(source)
+            val updatedIDs = mutableSetOf<DataID>()
+            for ((index, work) in batch.withIndex()) {
+                try {
+                    when (work) {
+                        is RelayPublishQueue.PendingWork.SourceWork ->
+                            updatedIDs.addAll(mergeLocked(work.source))
+                        is RelayPublishQueue.PendingWork.UpdaterWork ->
+                            updatedIDs.addAll(mergeUpdaterLocked(work.updater))
+                    }
+                } catch (t: Throwable) {
+                    failure = t
+                    publishQueue.requeueFront(batch.drop(index + 1))
+                    break
+                }
+            }
+            publishedCount = updatedIDs.size
             if (updatedIDs.isNotEmpty()) collectNotificationsLocked(updatedIDs) else emptyList()
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        emitStorePublish(publishedCount)
+        failure?.let { throw it }
     }
+
+    /** Snapshot of currently retained operations (mounted/preloaded/in-flight). */
+    fun retainedOperationsSnapshot(): List<OperationDescriptor> =
+        lock.withLock { retainedOperations.toList() }
 
     /**
      * Atomically removes [update] from the optimistic layer and merges
@@ -156,14 +220,18 @@ class RelayStore(
      * intermediate revert to the pre-mutation value.
      */
     fun publishReplacingOptimistic(update: OptimisticUpdate, source: RecordSource) {
+        publishQueue.run()
+        var publishedCount = 0
         val callbacksToFire = lock.withLock {
             optimisticUpdates.remove(update)
             val updatedIDs = mergeLocked(source)
+            publishedCount = updatedIDs.size
             // Notify even if the merge changed nothing: removing the
             // optimistic layer itself may change visible data.
             collectNotificationsLocked(updatedIDs + source.entries().keys)
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        emitStorePublish(publishedCount)
         runPendingGcIfDrained()
     }
 
@@ -175,15 +243,19 @@ class RelayStore(
         update: OptimisticUpdate,
         updater: (RecordSourceProxy) -> Unit,
     ) {
+        publishQueue.run()
+        var publishedCount = 0
         val callbacksToFire = lock.withLock {
             optimisticUpdates.remove(update)
             val overlay = OverlayRecordSource(baseSource)
             updater(RecordSourceProxy(overlay, invalidateStore = { invalidateStore() }))
             val delta = overlay.deltaEntries()
             val updatedIDs = mergeLocked(RecordSource(delta), clearInvalidated = false)
+            publishedCount = updatedIDs.size
             collectNotificationsLocked(updatedIDs + delta.keys)
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        emitStorePublish(publishedCount)
     }
 
     /**
@@ -245,39 +317,42 @@ class RelayStore(
     }
 
     fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
-        val callbacksToFire = lock.withLock {
-            val overlay = OverlayRecordSource(baseSource)
-            updater(RecordSourceProxy(overlay, invalidateStore = { invalidateStore() }))
-            val delta = overlay.deltaEntries()
-            if (delta.isEmpty()) return@withLock emptyList()
-            globalEpoch++
-            val updatedIDs = mutableSetOf<DataID>()
-            for ((id, next) in delta) {
-                val prev = baseSource.get(id)
-                if (next == null) {
-                    if (!baseSource.isDeleted(id)) {
-                        baseSource.delete(id)
-                        updatedIDs.add(id)
-                    }
-                } else if (prev != next) {
-                    baseSource.set(id, next)
-                    // A locally written record is fresh w.r.t. a prior
-                    // invalidateStore(); an explicit __invalidated_at flag
-                    // in the delta still marks it stale in check().
-                    recordPublishedEpoch[id] = globalEpoch
+        publishQueue.commitUpdate(updater)
+        publishQueue.run()
+    }
+
+    /** Applies a local updater against the base source; caller holds [lock]. */
+    private fun mergeUpdaterLocked(updater: (RecordSourceProxy) -> Unit): Set<DataID> {
+        val overlay = OverlayRecordSource(baseSource)
+        updater(RecordSourceProxy(overlay, invalidateStore = { invalidateStore() }))
+        val delta = overlay.deltaEntries()
+        if (delta.isEmpty()) return emptySet()
+        globalEpoch++
+        val updatedIDs = mutableSetOf<DataID>()
+        for ((id, next) in delta) {
+            val prev = baseSource.get(id)
+            if (next == null) {
+                if (!baseSource.isDeleted(id)) {
+                    baseSource.delete(id)
                     updatedIDs.add(id)
                 }
+            } else if (prev != next) {
+                baseSource.set(id, next)
+                // A locally written record is fresh w.r.t. a prior
+                // invalidateStore(); an explicit __invalidated_at flag
+                // in the delta still marks it stale in check().
+                recordPublishedEpoch[id] = globalEpoch
+                updatedIDs.add(id)
             }
-            if (updatedIDs.isNotEmpty()) collectNotificationsLocked(updatedIDs) else emptyList()
         }
-        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        return updatedIDs
     }
 
     fun lookup(selector: SingularReaderSelector): Snapshot = lock.withLock {
         RelayReader(currentSource(), missingFieldHandlers, relayResolvers).read(selector)
     }
 
-    fun check(operation: OperationDescriptor): Availability {
+    fun check(operation: OperationDescriptor): Availability = lock.withLock {
         val snapshot = lookup(operation.root)
         val source = currentSource()
         val seenRecords = snapshot.seenRecords.toMutableSet()
@@ -297,30 +372,34 @@ class RelayStore(
             ) || missing
         }
         if (missing) {
-            return Availability.MISSING
+            return@withLock Availability.MISSING
         }
         for (id in seenRecords) {
             val rec = source.get(id)
             if (rec?.getScalar(INVALIDATED_AT_KEY) == true) {
-                return Availability.STALE
+                return@withLock Availability.STALE
             }
             if (globalInvalidatedAt >= 0L) {
                 val pubEpoch = recordPublishedEpoch[id] ?: -1L
                 if (pubEpoch <= globalInvalidatedAt) {
-                    return Availability.STALE
+                    return@withLock Availability.STALE
                 }
             }
         }
-        return Availability.AVAILABLE
+        Availability.AVAILABLE
     }
 
     fun subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable {
         val sub = Subscription(snapshot, callback)
-        subscribers.add(sub)
-        indexSubscription(sub, snapshot.seenRecords)
+        lock.withLock {
+            subscribers.add(sub)
+            indexSubscription(sub, snapshot.seenRecords)
+        }
         return Disposable {
-            if (subscribers.remove(sub)) {
-                unindexSubscription(sub, sub.snapshot.seenRecords)
+            lock.withLock {
+                if (subscribers.remove(sub)) {
+                    unindexSubscription(sub, sub.snapshot.seenRecords)
+                }
             }
         }
     }
@@ -360,30 +439,36 @@ class RelayStore(
     }
 
     fun retain(operation: OperationDescriptor): Disposable {
-        releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
-        retainedOperations.add(operation)
+        lock.withLock {
+            releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
+            retainedOperations.add(operation)
+        }
         var disposed = false
         return Disposable {
-            if (!disposed) {
-                disposed = true
-                retainedOperations.remove(operation)
-                if (retainedOperations.none { it.sameRetainIdentityAs(operation) }) {
-                    if (gcReleaseBufferSize > 0) {
-                        releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
-                        releaseBuffer.addLast(operation)
-                        if (releaseBuffer.size > gcReleaseBufferSize) {
-                            // Oldest released operation leaves the buffer:
-                            // its records are now collectable.
-                            while (releaseBuffer.size > gcReleaseBufferSize) {
-                                releaseBuffer.removeFirst()
+            var needSchedule = false
+            lock.withLock {
+                if (!disposed) {
+                    disposed = true
+                    retainedOperations.remove(operation)
+                    if (retainedOperations.none { it.sameRetainIdentityAs(operation) }) {
+                        if (gcReleaseBufferSize > 0) {
+                            releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
+                            releaseBuffer.addLast(operation)
+                            if (releaseBuffer.size > gcReleaseBufferSize) {
+                                // Oldest released operation leaves the buffer:
+                                // its records are now collectable.
+                                while (releaseBuffer.size > gcReleaseBufferSize) {
+                                    releaseBuffer.removeFirst()
+                                }
+                                needSchedule = true
                             }
-                            scheduleGC()
+                        } else {
+                            needSchedule = true
                         }
-                    } else {
-                        scheduleGC()
                     }
                 }
             }
+            if (needSchedule) scheduleGC()
         }
     }
 
@@ -397,17 +482,21 @@ class RelayStore(
      * (relay-runtime `holdGC`). Manual [gc] still runs immediately.
      */
     fun holdGC(): Disposable {
-        gcHoldCounter++
+        lock.withLock { gcHoldCounter++ }
         var disposed = false
         return Disposable {
-            if (!disposed) {
-                disposed = true
-                if (gcHoldCounter > 0) gcHoldCounter--
-                if (gcHoldCounter == 0 && gcPending) {
-                    gcPending = false
-                    scheduleGC()
+            var needSchedule = false
+            lock.withLock {
+                if (!disposed) {
+                    disposed = true
+                    if (gcHoldCounter > 0) gcHoldCounter--
+                    if (gcHoldCounter == 0 && gcPending) {
+                        gcPending = false
+                        needSchedule = true
+                    }
                 }
             }
+            if (needSchedule) scheduleGC()
         }
     }
 
@@ -418,14 +507,22 @@ class RelayStore(
      */
     fun scheduleGC() {
         val scheduler = gcScheduler ?: return
-        if (gcHoldCounter > 0 || optimisticUpdates.isNotEmpty()) {
-            gcPending = true
-            return
+        val shouldSchedule = lock.withLock {
+            when {
+                gcHoldCounter > 0 || optimisticUpdates.isNotEmpty() -> {
+                    gcPending = true
+                    false
+                }
+                gcScheduled -> false
+                else -> {
+                    gcScheduled = true
+                    true
+                }
+            }
         }
-        if (gcScheduled) return
-        gcScheduled = true
+        if (!shouldSchedule) return
         scheduler.schedule {
-            gcScheduled = false
+            lock.withLock { gcScheduled = false }
             gc()
         }
     }
@@ -449,12 +546,12 @@ class RelayStore(
      * scheduler is configured or [gc] is called again.
      */
     fun gc() {
-        if (optimisticUpdates.isNotEmpty()) {
-            gcPending = true
-            return
-        }
-        gcPending = false
-        lock.withLock {
+        val remaining = lock.withLock {
+            if (optimisticUpdates.isNotEmpty()) {
+                gcPending = true
+                return@withLock null
+            }
+            gcPending = false
             val reachable = mutableSetOf<DataID>()
             for (operation in retainedOperations + releaseBuffer) {
                 if (operation.request.operation.selections.isEmpty()) {
@@ -478,13 +575,22 @@ class RelayStore(
             for (id in toRemove) {
                 baseSource.remove(id)
             }
+            baseSource.size()
         }
+        if (remaining != null) runCatching { onGcCompleted?.invoke(remaining) }
     }
 
     /** Runs a deferred GC after optimistic updates drain, if one is pending. */
     private fun runPendingGcIfDrained() {
-        if (optimisticUpdates.isEmpty() && gcPending) {
-            gcPending = false
+        val shouldRun = lock.withLock {
+            if (optimisticUpdates.isEmpty() && gcPending) {
+                gcPending = false
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldRun) {
             if (gcScheduler != null) scheduleGC() else gc()
         }
     }
@@ -795,38 +901,108 @@ class RelayStore(
     }
 
     fun applyOptimisticUpdate(update: OptimisticUpdate): Disposable {
-        // Validate against a throwaway overlay first: an updater that throws
-        // must not enter the optimistic layer, where it would re-throw on
-        // every subsequent read. (Updaters must be pure: the layer is
-        // re-applied on each read until overlay caching lands, parity 24.)
-        update.apply(RecordSourceProxy(OverlayRecordSource(currentSource())))
-        optimisticUpdates.add(update)
-        notifyAllSubscribers()
+        val callbacksToFire = lock.withLock {
+            // Validate against a throwaway overlay first: an updater that throws
+            // must not enter the optimistic layer, where it would re-throw on
+            // every subsequent read. (Updaters must be pure: the layer is
+            // re-applied on each read until overlay caching lands, parity 24.)
+            update.apply(RecordSourceProxy(OverlayRecordSource(currentSource())))
+            optimisticUpdates.add(update)
+            collectAllNotificationsLocked()
+        }
+        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
         var disposed = false
         return Disposable {
-            if (!disposed) {
-                disposed = true
-                optimisticUpdates.remove(update)
-                notifyAllSubscribers()
-                runPendingGcIfDrained()
+            val toFire = lock.withLock {
+                if (disposed) {
+                    emptyList()
+                } else {
+                    disposed = true
+                    optimisticUpdates.remove(update)
+                    collectAllNotificationsLocked()
+                }
             }
+            toFire.forEach { (cb, snap) -> cb(snap) }
+            runPendingGcIfDrained()
         }
     }
 
-    fun getRecordSourceSnapshot(): RecordSource = currentSource()
+    /**
+     * Deep copy of the current source (base + optimistic layer). Mutating
+     * the returned records never affects the store, and later store writes
+     * never mutate the snapshot (parity item 20; previously this returned
+     * the live source when no optimistic update was active).
+     */
+    fun getRecordSourceSnapshot(): RecordSource = lock.withLock {
+        RecordSource(currentSource().entries())
+    }
 
     /**
-     * Snapshot of the base source WITHOUT the optimistic layer. Server
+     * Deep copy of the base source WITHOUT the optimistic layer. Server
      * payloads normalize against this so optimistic values never leak into
      * the base store or into server updaters' reads.
      */
-    fun getBaseRecordSourceSnapshot(): RecordSource = baseSource
+    fun getBaseRecordSourceSnapshot(): RecordSource = lock.withLock {
+        RecordSource(baseSource.entries())
+    }
+
+    /**
+     * Runs [block] against the live current source under the store lock,
+     * for internal read-only traversals that must not pay for a snapshot
+     * copy. [block] must not retain or mutate the source.
+     */
+    internal fun <T> readCurrentSource(block: (RecordSource) -> T): T =
+        lock.withLock { block(currentSource()) }
+
+    /**
+     * Exports a versioned JSON snapshot of the BASE source for hydration /
+     * offline persistence (parity item 22). The optimistic layer is not
+     * exported. Restore with [importSnapshot] or [restoreSnapshot]; see
+     * [RelayStorePersistence] for format/fidelity details.
+     */
+    fun exportSnapshot(): String =
+        RelayStorePersistence.serialize(getBaseRecordSourceSnapshot())
+
+    /**
+     * Hydrates this store from a snapshot produced by [exportSnapshot]
+     * (or a legacy unversioned snapshot): base contents are replaced,
+     * optimistic updates are discarded, imported records are fresh (not
+     * stale), retained operations/subscribers stay registered and
+     * subscribers are notified with the hydrated state. Throws on
+     * malformed or unsupported-version input without changing the store.
+     */
+    fun importSnapshot(snapshotJson: String) {
+        val imported = RelayStorePersistence.deserialize(snapshotJson)
+        val (callbacksToFire, importedCount) = lock.withLock {
+            baseSource.replaceAll(imported)
+            if (!baseSource.has(ROOT_ID)) {
+                baseSource.set(
+                    ROOT_ID,
+                    Record(
+                        ROOT_ID,
+                        ROOT_TYPE,
+                        mutableMapOf("__typename" to RecordValue.ScalarValue(ROOT_TYPE)),
+                    ),
+                )
+            }
+            optimisticUpdates.clear()
+            globalEpoch++
+            globalInvalidatedAt = -1L
+            recordPublishedEpoch.clear()
+            for (id in baseSource.getRecordIDs()) {
+                recordPublishedEpoch[id] = globalEpoch
+            }
+            collectAllNotificationsLocked() to baseSource.size()
+        }
+        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        emitStorePublish(importedCount)
+    }
 
     /**
      * Pretty-prints the current normalized store state for Logcat / debugging.
      */
     fun dumpDebugString(): String = buildString {
-        val snap = currentSource()
+        val snap = getRecordSourceSnapshot()
         appendLine("=== RelayStore (${snap.size()} records) ===")
         for ((id, record) in snap.entries().entries.sortedBy { it.key }) {
             if (record == null) {
@@ -870,15 +1046,12 @@ class RelayStore(
         return pending
     }
 
-    private fun notifySubscribers(updatedIDs: Set<DataID>) {
-        val pending = lock.withLock { collectNotificationsLocked(updatedIDs) }
-        pending.forEach { (cb, snap) -> cb(snap) }
-    }
-
-    private fun notifyAllSubscribers() {
-        if (subscribers.isEmpty()) return
+    /** Re-reads every subscriber; caller holds [lock], callbacks fire outside it. */
+    private fun collectAllNotificationsLocked(): List<Pair<(Snapshot) -> Unit, Snapshot>> {
+        if (subscribers.isEmpty()) return emptyList()
         val source = currentSource()
         val reader = RelayReader(source, missingFieldHandlers, relayResolvers)
+        val pending = mutableListOf<Pair<(Snapshot) -> Unit, Snapshot>>()
         for (sub in subscribers.toList()) {
             val rawNext = reader.read(sub.snapshot.selector)
             @Suppress("UNCHECKED_CAST")
@@ -887,8 +1060,24 @@ class RelayStore(
             updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
             if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
                 sub.snapshot = next
-                sub.callback(next)
+                pending.add(sub.callback to next)
             }
         }
+        return pending
+    }
+
+    companion object {
+        /**
+         * Creates a store hydrated from a snapshot produced by
+         * [exportSnapshot] (or a legacy unversioned snapshot) — the
+         * cold-start / SSR hydration entry point (parity item 22).
+         */
+        fun restoreSnapshot(
+            snapshotJson: String,
+            gcReleaseBufferSize: Int = 0,
+        ): RelayStore = RelayStore(
+            initialSource = RelayStorePersistence.deserialize(snapshotJson),
+            gcReleaseBufferSize = gcReleaseBufferSize,
+        )
     }
 }

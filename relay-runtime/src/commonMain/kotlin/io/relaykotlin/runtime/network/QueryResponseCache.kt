@@ -1,9 +1,26 @@
 package io.relaykotlin.runtime.network
 
 import io.relaykotlin.runtime.store.StorageKey
+import io.relaykotlin.runtime.store.StoreLock
 
 /**
- * Mirrors Meta Relay `RelayQueryResponseCache`: LRU + TTL cache for GraphQL network responses.
+ * Mirrors Meta Relay `RelayQueryResponseCache`: LRU + TTL cache for GraphQL
+ * network responses (parity item 19).
+ *
+ * The default [clock] is the platform wall clock ([currentTimeMillis]), so
+ * [ttlMs] is real elapsed time. (It previously defaulted to a per-call
+ * counter, which made the TTL effectively inert.) Pass a fake [clock] in
+ * tests for deterministic expiry.
+ *
+ * Integration: pass an instance as
+ * [io.relaykotlin.runtime.environment.RelayEnvironment.queryResponseCache]
+ * (or via the `relayEnvironment { }` builder) and query execution consults
+ * it before the network — the equivalent of wiring Relay's cache into the
+ * network layer. It is opt-in (null by default), as in JS where the cache
+ * only exists if the network function uses it. Mutations and subscriptions
+ * are never cached, and responses carrying GraphQL `errors` are not stored.
+ *
+ * Thread-safe: all operations are serialized on an internal lock.
  */
 class QueryResponseCache(
     private val size: Int = 100,
@@ -15,39 +32,38 @@ class QueryResponseCache(
         val payload: GraphQLResponse,
     )
 
+    private val lock = StoreLock()
     private val entries = LinkedHashMap<String, CacheEntry>()
 
-    fun get(queryID: String, variables: Map<String, Any?> = emptyMap()): GraphQLResponse? {
-        val key = cacheKey(queryID, variables)
-        val entry = entries.remove(key) ?: return null
-        if (clock() - entry.fetchTime > ttlMs) {
-            return null
+    fun get(queryID: String, variables: Map<String, Any?> = emptyMap()): GraphQLResponse? =
+        lock.withLock {
+            val key = cacheKey(queryID, variables)
+            val entry = entries.remove(key) ?: return@withLock null
+            if (clock() - entry.fetchTime > ttlMs) {
+                return@withLock null
+            }
+            // Re-insert to maintain LRU order
+            entries[key] = entry
+            entry.payload
         }
-        // Re-insert to maintain LRU order
-        entries[key] = entry
-        return entry.payload
-    }
 
     fun set(queryID: String, variables: Map<String, Any?> = emptyMap(), payload: GraphQLResponse) {
         if (size <= 0) return
-        val key = cacheKey(queryID, variables)
-        entries.remove(key)
-        if (entries.size >= size) {
-            val oldest = entries.keys.firstOrNull()
-            if (oldest != null) entries.remove(oldest)
+        lock.withLock {
+            val key = cacheKey(queryID, variables)
+            entries.remove(key)
+            while (entries.size >= size) {
+                val oldest = entries.keys.firstOrNull() ?: break
+                entries.remove(oldest)
+            }
+            entries[key] = CacheEntry(fetchTime = clock(), payload = payload)
         }
-        entries[key] = CacheEntry(fetchTime = clock(), payload = payload)
     }
 
     fun clear() {
-        entries.clear()
+        lock.withLock { entries.clear() }
     }
 
     private fun cacheKey(queryID: String, variables: Map<String, Any?>): String =
         StorageKey.format(queryID, variables)
-
-    companion object {
-        private var fallbackClock = 0L
-        private fun currentTimeMillis(): Long = ++fallbackClock
-    }
 }

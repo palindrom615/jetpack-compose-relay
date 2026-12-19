@@ -12,6 +12,7 @@ import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.network.QueryResponseCache
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.store.generateClientID
@@ -30,9 +31,14 @@ import io.relaykotlin.runtime.store.RelayResolverRegistry
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.RelayStore
 import io.relaykotlin.runtime.store.StorageKey
+import io.relaykotlin.runtime.store.StoreLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
@@ -63,12 +69,42 @@ open class RelayEnvironment(
     val normalizationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Relay Resolver implementations; merged into [store]'s registry. */
     relayResolvers: RelayResolverRegistry? = null,
+    /**
+     * Opt-in network response cache (parity item 19), the equivalent of
+     * wiring Relay's `RelayQueryResponseCache` into the network layer:
+     * query execution serves a fresh cached response (publishing it to the
+     * store) without a network request, and stores error-free query
+     * responses. Mutations/subscriptions are never cached. Null (default)
+     * disables it. Clear via `queryResponseCache?.clear()`.
+     */
+    val queryResponseCache: QueryResponseCache? = null,
 ) {
     init {
         if (relayResolvers != null) store.relayResolvers.registerAll(relayResolvers)
+        if (logger != null) {
+            store.onStorePublish = { count -> logSafely(RelayLogEvent.StorePublish(count)) }
+            store.onGcCompleted = { remaining -> logSafely(RelayLogEvent.GcCompleted(remaining)) }
+        }
     }
 
+    /** Logging must never break execution. */
+    private fun logSafely(event: RelayLogEvent) {
+        runCatching { logger?.log(event) }
+    }
+
+    private val inFlightLock = StoreLock()
     private val inFlightQueries = mutableMapOf<String, CompletableDeferred<GraphQLResponse>>()
+
+    /**
+     * Registers [operation] as pending in [operationTracker] against the
+     * owners it can affect (operations retained right now, plus itself);
+     * returns the completion callback. See [OperationTracker].
+     */
+    private fun trackPending(operation: OperationDescriptor): () -> Unit {
+        val affectedOwners = store.retainedOperationsSnapshot().toSet() + operation
+        operationTracker.update(operation, affectedOwners)
+        return { operationTracker.complete(operation) }
+    }
 
     suspend fun execute(
         request: ConcreteRequest,
@@ -79,9 +115,11 @@ open class RelayEnvironment(
         // operation is about to publish/read.
         val operation = OperationDescriptor(request, variables)
         val inFlightRetain = store.retain(operation)
+        val completeTracking = trackPending(operation)
         try {
             return executeRetained(request, variables, operation)
         } finally {
+            completeTracking()
             inFlightRetain.dispose()
             // Recently-executed queries enter the release buffer (when
             // configured), mirroring relay-runtime's temporary query roots:
@@ -108,31 +146,62 @@ open class RelayEnvironment(
             return response
         }
 
-        val dedupKey = StorageKey.format(request.params.id ?: request.params.name, variables)
-        val existing = inFlightQueries[dedupKey]
-        if (existing != null) {
-            return existing.await()
+        val cacheID = request.params.id ?: request.params.name
+        queryResponseCache?.get(cacheID, variables)?.let { cached ->
+            if (cached.data != null) {
+                publishResponse(request, variables, cached.data, errors = cached.errors.orEmpty())
+            }
+            throwIfErrors(cached)
+            return cached
         }
 
-        val deferred = CompletableDeferred<GraphQLResponse>()
-        inFlightQueries[dedupKey] = deferred
-        logger?.log(RelayLogEvent.QueryFetch(request.params.name, variables))
-        return try {
-            val response = network.execute(request.params, variables)
-            if (response.data != null) {
-                withContext(normalizationDispatcher) {
-                    publishResponse(request, variables, response.data, errors = response.errors.orEmpty())
+        // In-flight dedup (parity item 20): identical concurrent queries
+        // share one network fetch. The shared fetch runs in a detached
+        // supervisor scope inheriting the leader's dispatcher, so cancelling
+        // the leader (or any awaiter) never cancels the fetch for the other
+        // awaiters; each awaiter only cancels its own await. If every
+        // awaiter cancels, the fetch still completes and publishes/caches.
+        val dedupKey = StorageKey.format(cacheID, variables)
+        val (deferred, isLeader) = inFlightLock.withLock {
+            val existing = inFlightQueries[dedupKey]
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<GraphQLResponse>()
+                inFlightQueries[dedupKey] = created
+                created to true
+            }
+        }
+        if (isLeader) {
+            val sharedScope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
+            val shared = sharedScope.async {
+                logSafely(RelayLogEvent.QueryFetch(request.params.name, variables))
+                val response = network.execute(request.params, variables)
+                if (response.data != null) {
+                    withContext(normalizationDispatcher) {
+                        publishResponse(request, variables, response.data, errors = response.errors.orEmpty())
+                    }
+                }
+                throwIfErrors(response)
+                // Only error-free responses are cached (throwIfErrors above).
+                queryResponseCache?.set(cacheID, variables, response)
+                response
+            }
+            shared.invokeOnCompletion { cause ->
+                if (cause == null) {
+                    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+                    deferred.complete(shared.getCompleted())
+                } else {
+                    deferred.completeExceptionally(cause)
+                }
+                inFlightLock.withLock {
+                    if (inFlightQueries[dedupKey] === deferred) {
+                        inFlightQueries.remove(dedupKey)
+                    }
                 }
             }
-            throwIfErrors(response)
-            deferred.complete(response)
-            response
-        } catch (t: Throwable) {
-            deferred.completeExceptionally(t)
-            throw t
-        } finally {
-            inFlightQueries.remove(dedupKey)
         }
+        return deferred.await()
     }
 
     /**
@@ -142,7 +211,9 @@ open class RelayEnvironment(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
     ): Flow<GraphQLResponse> = flow {
-        val inFlightRetain = store.retain(OperationDescriptor(request, variables))
+        val operation = OperationDescriptor(request, variables)
+        val inFlightRetain = store.retain(operation)
+        val completeTracking = trackPending(operation)
         try {
         network.executeStream(request.params, variables).collect { chunk ->
             if (chunk.data != null) {
@@ -168,6 +239,7 @@ open class RelayEnvironment(
             }
         }
         } finally {
+            completeTracking()
             inFlightRetain.dispose()
         }
     }
@@ -283,16 +355,20 @@ open class RelayEnvironment(
             null
         }
         val optimisticDisposable = optimisticUpdate?.let { store.applyOptimisticUpdate(it) }
+        if (optimisticDisposable != null) {
+            logSafely(RelayLogEvent.OptimisticApply(request.params.name))
+        }
+        var optimisticSettled = false
         // In-flight protection: retain under the mutation root for the
         // duration (optimistic GC deferral also applies when present).
-        val inFlightRetain = store.retain(
-            OperationDescriptor(
-                request, variables,
-                root = io.relaykotlin.runtime.store.SingularReaderSelector(
-                    mutationRootID, request.fragment, variables,
-                ),
+        val mutationOperation = OperationDescriptor(
+            request, variables,
+            root = io.relaykotlin.runtime.store.SingularReaderSelector(
+                mutationRootID, request.fragment, variables,
             ),
         )
+        val inFlightRetain = store.retain(mutationOperation)
+        val completeTracking = trackPending(mutationOperation)
 
         return try {
             val response = network.execute(request.params, variables)
@@ -314,14 +390,24 @@ open class RelayEnvironment(
                         store.commitUpdate { proxy -> updater(proxy, null) }
                     }
                 }
-                else -> optimisticDisposable?.dispose()
+                else -> {
+                    optimisticDisposable?.dispose()
+                    if (optimisticDisposable != null && !optimisticSettled) {
+                        logSafely(RelayLogEvent.OptimisticRevert(request.params.name))
+                    }
+                }
             }
+            optimisticSettled = true
             throwIfErrors(response)
             response
         } catch (t: Throwable) {
             optimisticDisposable?.dispose()
+            if (optimisticDisposable != null && !optimisticSettled) {
+                logSafely(RelayLogEvent.OptimisticRevert(request.params.name))
+            }
             throw t
         } finally {
+            completeTracking()
             inFlightRetain.dispose()
         }
     }
@@ -331,7 +417,9 @@ open class RelayEnvironment(
         variables: Map<String, Any?> = emptyMap(),
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
     ): Flow<GraphQLResponse> = flow {
-        val inFlightRetain = store.retain(OperationDescriptor(request, variables))
+        val operation = OperationDescriptor(request, variables)
+        val inFlightRetain = store.retain(operation)
+        val completeTracking = trackPending(operation)
         try {
         network.subscribe(request.params, variables).collect { response ->
             if (response.data != null) {
@@ -347,6 +435,7 @@ open class RelayEnvironment(
             throwIfErrors(response)
         }
         } finally {
+            completeTracking()
             inFlightRetain.dispose()
         }
     }
@@ -363,7 +452,9 @@ open class RelayEnvironment(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
     ): Flow<GraphQLResponse> = flow {
-        val inFlightRetain = store.retain(OperationDescriptor(request, variables))
+        val operation = OperationDescriptor(request, variables)
+        val inFlightRetain = store.retain(operation)
+        val completeTracking = trackPending(operation)
         try {
         network.subscribe(request.params, variables).collect { response ->
             if (response.data != null) {
@@ -377,6 +468,7 @@ open class RelayEnvironment(
             throwIfErrors(response)
         }
         } finally {
+            completeTracking()
             inFlightRetain.dispose()
         }
     }
@@ -394,6 +486,14 @@ open class RelayEnvironment(
 
     fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
         store.commitUpdate(updater)
+    }
+
+    /** Versioned JSON snapshot of the store for hydration; see [RelayStore.exportSnapshot]. */
+    fun exportStoreSnapshot(): String = store.exportSnapshot()
+
+    /** Hydrates the store from a snapshot; see [RelayStore.importSnapshot]. */
+    fun importStoreSnapshot(snapshotJson: String) {
+        store.importSnapshot(snapshotJson)
     }
 
     private fun publishResponse(

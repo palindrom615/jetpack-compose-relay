@@ -36,9 +36,11 @@ class MissingRelayResolverException(
  * with the root fragment's typed `Data` and the docblock return type.
  *
  * Registration is expected once at environment setup, before reads; the
- * registry is not synchronized for concurrent register/read.
+ * registry is nevertheless synchronized for concurrent register/read
+ * (parity item 20).
  */
 class RelayResolverRegistry {
+    private val lock = StoreLock()
     private val byTypeField = mutableMapOf<Pair<String, String>, RelayResolverFunction>()
     private val byModule = mutableMapOf<String, RelayResolverFunction>()
 
@@ -46,7 +48,9 @@ class RelayResolverRegistry {
         parentType: String,
         fieldName: String,
         resolver: RelayResolverFunction,
-    ): RelayResolverRegistry = apply { byTypeField[parentType to fieldName] = resolver }
+    ): RelayResolverRegistry = apply {
+        lock.withLock { byTypeField[parentType to fieldName] = resolver }
+    }
 
     /** Lambda form of [register]; [T] is the resolver's return type. */
     fun <T> register(
@@ -58,19 +62,27 @@ class RelayResolverRegistry {
     fun registerModule(
         resolverModule: String,
         resolver: RelayResolverFunction,
-    ): RelayResolverRegistry = apply { byModule[resolverModule] = resolver }
+    ): RelayResolverRegistry = apply {
+        lock.withLock { byModule[resolverModule] = resolver }
+    }
 
     fun resolve(
         parentType: String,
         fieldName: String,
         resolverModule: String?,
-    ): RelayResolverFunction? =
+    ): RelayResolverFunction? = lock.withLock {
         byTypeField[parentType to fieldName] ?: resolverModule?.let { byModule[it] }
+    }
 
     /** Copies every registration from [other] into this registry (other wins). */
     fun registerAll(other: RelayResolverRegistry): RelayResolverRegistry = apply {
-        byTypeField.putAll(other.byTypeField)
-        byModule.putAll(other.byModule)
+        val (typeFields, modules) = other.lock.withLock {
+            other.byTypeField.toMap() to other.byModule.toMap()
+        }
+        lock.withLock {
+            byTypeField.putAll(typeFields)
+            byModule.putAll(modules)
+        }
     }
 
     fun isRegistered(parentType: String, fieldName: String, resolverModule: String? = null): Boolean =

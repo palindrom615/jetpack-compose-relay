@@ -112,7 +112,11 @@ object LikePostMutation : RelayMutation<Int> {
         fragment = ReaderFragment("LikePostMutation", "Mutation"),
     )
 
-    override fun parseData(raw: Map<String, Any?>): Int = 0
+    @Suppress("UNCHECKED_CAST")
+    override fun parseData(raw: Map<String, Any?>): Int {
+        val likePost = raw["likePost"] as? Map<String, Any?> ?: return 0
+        return (likePost["likes"] as? Number)?.toInt() ?: 0
+    }
 }
 
 object LiveBannerSubscription : RelaySubscription<String> {

@@ -120,9 +120,16 @@ fun paginationState(
     environment: RelayEnvironment,
     fragment: RelayPaginationFragment<*, *>,
     fragmentRef: FragmentRef<*>,
+): PaginationState = environment.store.readCurrentSource { source ->
+    paginationStateFrom(source, fragment, fragmentRef)
+}
+
+private fun paginationStateFrom(
+    source: io.relaykotlin.runtime.store.RecordSource,
+    fragment: RelayPaginationFragment<*, *>,
+    fragmentRef: FragmentRef<*>,
 ): PaginationState {
     val meta = fragment.paginationMetadata
-    val source = environment.store.getRecordSourceSnapshot()
     val parent = source.get(fragmentRef.__id)
     val connection = parent?.let { findConnectionRecord(source::get, it, meta) }
         ?: return PaginationState(false, false, null, null)

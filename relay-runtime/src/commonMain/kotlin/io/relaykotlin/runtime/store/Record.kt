@@ -19,14 +19,26 @@ fun generateClientID(id: DataID, storageKey: String, index: Int? = null): DataID
     return key
 }
 
+private val localIDLock = StoreLock()
 private var localIDCounter = 0
 
 /**
  * Unique client root ID (`client:local:<n>`), mirroring relay-runtime's
  * `generateUniqueClientID`: mutation and subscription payloads are
  * normalized under a fresh local root, not the query root `client:root`.
+ * Atomic across threads (parity item 20).
  */
-fun generateUniqueClientID(): DataID = "${CLIENT_ID_PREFIX}local:${localIDCounter++}"
+fun generateUniqueClientID(): DataID = localIDLock.withLock {
+    "${CLIENT_ID_PREFIX}local:${localIDCounter++}"
+}
+
+/** Deep-copies scalar container values (maps/lists/sets) so copies share nothing mutable. */
+internal fun deepCopyScalarValue(value: Any?): Any? = when (value) {
+    is Map<*, *> -> value.entries.associateTo(LinkedHashMap()) { (k, v) -> k to deepCopyScalarValue(v) }
+    is List<*> -> value.mapTo(ArrayList()) { deepCopyScalarValue(it) }
+    is Set<*> -> value.mapTo(LinkedHashSet()) { deepCopyScalarValue(it) }
+    else -> value
+}
 
 sealed interface RecordValue {
     data class ScalarValue(val value: Any?) : RecordValue
@@ -42,7 +54,14 @@ data class Record(
     fun copyDeep(): Record = Record(
         id = id,
         typename = typename,
-        fields = fields.toMutableMap(),
+        fields = fields.mapValuesTo(LinkedHashMap()) { (_, value) ->
+            when (value) {
+                is RecordValue.ScalarValue -> RecordValue.ScalarValue(deepCopyScalarValue(value.value))
+                is RecordValue.LinkedRecordRef -> value
+                is RecordValue.LinkedRecordListRef ->
+                    RecordValue.LinkedRecordListRef(value.dataIds.toList())
+            }
+        },
     )
 
     fun getScalar(storageKey: String): Any? =
@@ -106,6 +125,14 @@ open class RecordSource(
     open fun entries(): Map<DataID, Record?> = records.toMap()
 
     open fun size(): Int = records.size
+
+    /** Replaces all contents with deep copies of [other]'s (hydration import). */
+    internal fun replaceAll(other: RecordSource) {
+        records.clear()
+        for ((id, record) in other.entries()) {
+            records[id] = record?.copyDeep()
+        }
+    }
 }
 
 /**

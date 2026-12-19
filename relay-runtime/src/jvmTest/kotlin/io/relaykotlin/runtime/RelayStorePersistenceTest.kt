@@ -75,4 +75,37 @@ class RelayStorePersistenceTest {
 
         tempDir.deleteRecursively()
     }
+
+    @Test
+    fun atomicSaveOverwritesAndLeavesNoTempFiles() {
+        val tempDir = createTempDirectory("relay-atomic-test").toFile()
+        try {
+            val cacheFile = File(tempDir, "relay_store.json")
+            val storage = FileRecordSourceStorage(cacheFile)
+
+            val store1 = RelayStore(
+                RecordSource(
+                    mapOf(
+                        "p1" to Record(
+                            "p1", "Post",
+                            mutableMapOf("title" to RecordValue.ScalarValue("v1")),
+                        ),
+                    ),
+                ),
+            )
+            storage.save(store1)
+            assertEquals("v1", storage.load().get("p1")?.getScalar("title"))
+            assertTrue(cacheFile.readText().contains("\"version\":2"))
+
+            // Overwrite with newer state; readers see the complete new file.
+            store1.commitUpdate { it.get("p1")?.setValue("v2", "title") }
+            storage.save(store1)
+            assertEquals("v2", storage.load().get("p1")?.getScalar("title"))
+
+            val leftovers = tempDir.listFiles()?.filter { it.name != "relay_store.json" }.orEmpty()
+            assertTrue(leftovers.isEmpty(), "no temp files left behind: $leftovers")
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

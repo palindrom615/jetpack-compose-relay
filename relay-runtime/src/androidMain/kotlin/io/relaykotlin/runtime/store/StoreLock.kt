@@ -14,3 +14,5 @@ actual class StoreLock {
         }
     }
 }
+
+actual fun currentThreadToken(): Any = Thread.currentThread()
