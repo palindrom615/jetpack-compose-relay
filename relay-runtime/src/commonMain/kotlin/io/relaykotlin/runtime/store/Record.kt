@@ -114,12 +114,6 @@ open class RecordSource(
     initialRecords: Map<DataID, Record?> = emptyMap(),
     copyInitialRecords: Boolean = true,
 ) {
-    /**
-     * True when this source owns its records exclusively (adopting
-     * construction): publish may adopt new records without copyDeep
-     * (loop2 L2-7 allocation reduction).
-     */
-    internal val adopted: Boolean = !copyInitialRecords
     protected val records: MutableMap<DataID, Record?> = if (copyInitialRecords) {
         initialRecords.mapValues { (_, v) -> v?.copyDeep() }.toMutableMap()
     } else {

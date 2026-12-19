@@ -353,7 +353,7 @@ class RelayStore(
             val overlay = OverlayRecordSource(baseSource)
             updater(RecordSourceProxy(overlay, invalidateStore = { invalidateStore() }))
             val delta = overlay.deltaEntries()
-            val updatedIDs = mergeLocked(RecordSource.adopting(delta), clearInvalidated = false)
+            val updatedIDs = mergeLocked(RecordSource.adopting(delta), clearInvalidated = false, adoptNewRecords = true)
             publishedCount = updatedIDs.size
             changeVersionCounter++
             collectNotificationsLocked(updatedIDs + delta.keys + optimisticAffected)
@@ -368,7 +368,11 @@ class RelayStore(
      * staleness) and false for local updaters, which may deliberately
      * invalidate records.
      */
-    private fun mergeLocked(source: RecordSource, clearInvalidated: Boolean = true): Set<DataID> {
+    private fun mergeLocked(
+        source: RecordSource,
+        clearInvalidated: Boolean = true,
+        adoptNewRecords: Boolean = false,
+    ): Set<DataID> {
         globalEpoch++
         val updatedIDs = mutableSetOf<DataID>()
         var baseMutated = false
@@ -387,7 +391,7 @@ class RelayStore(
                     // incoming source cannot leak into the store — unless
                     // the source is adopted (exclusively owned delta,
                     // loop2 L2-7), where adoption is safe and free.
-                    val cleanIncoming = (if (source.adopted) incoming else incoming.copyDeep()).also {
+                    val cleanIncoming = (if (adoptNewRecords) incoming else incoming.copyDeep()).also {
                         if (clearInvalidated) it.fields.remove(INVALIDATED_AT_KEY)
                     }
                     baseSource.set(id, cleanIncoming)
@@ -460,7 +464,7 @@ class RelayStore(
                 emptyList()
             } else {
                 applied = true
-                val updatedIDs = mergeLocked(RecordSource.adopting(overlay.deltaEntries()))
+                val updatedIDs = mergeLocked(RecordSource.adopting(overlay.deltaEntries()), adoptNewRecords = true)
                 publishedCount = updatedIDs.size
                 if (updatedIDs.isNotEmpty()) changeVersionCounter++
                 collectNotificationsLocked(updatedIDs)
