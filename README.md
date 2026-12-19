@@ -163,8 +163,9 @@ println(env.store.dumpDebugString())
 
 ## Performance characteristics
 
-Measured numbers (shared VM, Temurin 21 vs Node 24, identical payloads) are recorded in [`benchmarks/results.md`](./benchmarks/results.md) and [`docs/benchmarks.md`](./docs/benchmarks.md); no performance claim is made beyond that data. Design points:
+Measured numbers (dedicated Mac OS X aarch64 hardware, OpenJDK 27 vs Node v24.22.1 `relay-runtime@21.0.1`, identical payloads) are recorded in [`benchmarks/results.md`](./benchmarks/results.md) and [`docs/benchmarks.md`](./docs/benchmarks.md); no performance claim is made beyond that data. Design points:
 
+- **Streaming JSON normalizer (`StreamingJsonNormalizer`)**: bypasses kotlinx.serialization's intermediate `JsonObject`/`JsonArray` tree to stream tokens directly into `RecordSource` (reducing 1,000-record decode+normalize allocation from 5.02 MiB to 3.19 MiB).
 - **Sparse-delta `OverlayRecordSource`**: optimistic updates, `commitUpdate`, and incoming normalizations write only changed records into a delta overlay instead of copying the whole store. This avoids full-store copies; it is not literally zero-copy (changed records and delta maps are allocated, and commits merge deltas back).
 - **Inverted-index notifications**: `RelayStore` indexes subscriptions by `seenRecords`, so notification work scales with the subscriptions affected by changed records rather than all subscribers. Lookup is hash-indexed, not a guaranteed O(1) bound.
 - **Structural sharing (`recycleNodesInto`) + Compose `@Immutable`/`@Stable`**: unchanged subtrees preserve reference identity (`===`), enabling Compose to skip recomposing untouched child Composables.
@@ -174,12 +175,16 @@ Measured numbers (shared VM, Temurin 21 vs Node 24, identical payloads) are reco
 
 Deliberate or platform-driven differences from React Relay v21.0.1 (see `docs/parity-fix-loop.md` for the full audit trail):
 
-- **GraphQL `errors` throw**: a non-empty `errors` array throws/terminates with `GraphQLResponseException(errors, data)` after partial data is published (updaters/handlers run, optimistic updates roll back). React Relay instead delivers partial data with errors attached. Subscription/incremental flows emit the partial chunk first, then terminate.
-- **GC defaults**: `RelayStore(gcReleaseBufferSize = 0)` by default and no `queryCacheExpirationTime` equivalent; pass a buffer size explicitly if you want Relay-JS-like release buffering.
-- **`@live` is a runtime API, not a directive**: the OSS relay-compiler 21.0.1 rejects `@live`/`@client_polling`, so live/polling behavior is exposed as `startLiveQuery` / `executeLiveQuery` / Compose `useLiveQuery`/`usePollingQuery` instead of document directives.
-- **Resolver object returns are `Any?`**: `@relay_resolver` / client-extension resolvers returning objects surface as `Any?` in generated Kotlin rather than a generated typed model.
-- **Custom scalars are `Any`**: schema custom scalars map to `Any` in generated code unless a scalar mapping is configured; there is no per-scalar typed codec by default.
-- **Sample/Android limits**: `:sample-app` is a JVM Compose executable (no Android target, no on-device UI tests yet), and `:android-benchmark` is a compile-checked skeleton that has not been run on a device. Android library targets are compile-checked, not device-verified.
+- **GraphQL `errors` default policy**: defaults to `GraphQLErrorPolicy.THROW` (`GraphQLResponseException(errors, data)` after partial data is published), with `GraphQLErrorPolicy.DELIVER` available as an opt-in to mirror React Relay's partial-data-with-errors delivery.
+- **`@live` / `@client_polling` and `JSResource`**: the OSS `relay-compiler@21.0.1` rejects `@live` and `@client_polling` as unknown directives, so they are exposed via directive-style Kotlin APIs (`RelayQuery.withLive()`, `RelayQuery.withClientPolling(intervalMs)`, `startDirectedQuery`, `useLiveQuery`/`usePollingQuery`) and `LazyEntryPointResource<T>` instead of document directives / JS bundler code-splitting. See [`docs/live-polling-and-entrypoints.md`](./docs/live-polling-and-entrypoints.md).
+- **Custom scalars**: `ScalarCodecRegistry` supports typed runtime decode and persistence round-tripping; unconfigured custom scalars in codegen still map to `Any`.
+- **Android benchmarks**: `:sample-app` includes an Android target (`io.relaykotlin.sample`) verified for install/launch on an API 35 emulator, and `:android-benchmark` is wired in `.github/workflows/android-emulator.yml`; physical-device micro/macrobenchmark numbers are not yet recorded.
+- **`explicitApi()` staged rollout**: `relay-network-okhttp`, `relay-gradle-plugin`, and `relay-compose` enforce `explicitApi()` strict mode; `relay-runtime` and `relay-compiler-adapter` are pending the next stage. All 5 published modules are guarded by `kotlinx.validation` (`apiCheck`) and `docs/api-surface.txt` diff checks in CI.
+
+## Versioning & Release Policy
+
+- Follows [Semantic Versioning](https://semver.org/). While in `0.x` (currently `0.1.0`), minor versions may include breaking API changes; public binary APIs across all 5 published modules (`relay-runtime`, `relay-compose`, `relay-compiler-adapter`, `relay-gradle-plugin`, `relay-network-okhttp`) are tracked via `apiCheck` (`.api` files) in CI.
+- Releases are published to Maven Central via `com.vanniktech.maven.publish` (`SonatypeHost.CENTRAL_PORTAL`) and `.github/workflows/release.yml`, with `publishToMavenLocal` dry-run verified on every CI build.
 
 ## Specifications
 

@@ -2,9 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+- **Streaming JSON Normalizer**: `StreamingJsonNormalizer` + `FastJsonReader` (`relay-runtime`) bypassing kotlinx.serialization intermediate JSON trees (-36.9% allocation on 1,000-record payloads).
+- **Typed Relay Resolver Object Returns**: `KotlinCodeGenerator` now generates `<Type>_ResolverData` classes (with `fromMap`) and typed `register<Field>Resolver` helpers for object-returning Relay Resolvers instead of `Any?`.
+- **Directive-style Live/Polling & Entrypoint Resource API**: `QueryDirective.Live` / `QueryDirective.ClientPolling`, `RelayQuery.withLive()` / `RelayQuery.withClientPolling(intervalMs)`, `startDirectedQuery`, `LazyEntryPointResource<T>`, and deviation design guide (`docs/live-polling-and-entrypoints.md`).
+- **Runtime parity options**: `GraphQLErrorPolicy.DELIVER` opt-in, `gcReleaseBufferSize = 10` default, `queryCacheExpirationTimeMillis`, `ScalarCodecRegistry`, weak linked records (`setWeakLinkedRecord` / `getWeakLinkedRecord`).
+- **Android & CI**: `:sample-app` Android target (`io.relaykotlin.sample`), `.github/workflows/android-emulator.yml` emulator verification job, CI JUnit failure annotations, test report artifact uploads, `publishToMavenLocal` dry-run, and `binary-compatibility-validator` (`apiCheck`) across all 5 published modules.
+- **Explicit API staged rollout**: `explicitApi()` strict mode enabled on `:relay-network-okhttp`, `:relay-gradle-plugin`, and `:relay-compose`.
+
 ### Changed
-- Documentation accuracy pass (parity items 28–29): removed overstated claims (100% compatibility, zero-copy, O(1) notifications, blanket thread-safety) from README/specs; performance statements now reference the recorded benchmarks in `benchmarks/results.md`, compatibility statements reference the official relay-compiler 21.0.1 artifacts and cross-language golden traces, and known deviations from React Relay (GraphQL `errors` throw policy, GC defaults, `@live` runtime API, resolver `Any?` object returns, custom scalars as `Any`, sample/Android limits) are documented in the README.
-- Corrected stale counts: 38 specifications (00–37), seven default modules plus opt-in `:android-benchmark` (README previously omitted `:relay-network-okhttp` and `:benchmarks` and said 36 specs).
+- Re-measured JVM vs Node (`relay-runtime@21.0.1`) benchmarks on dedicated Apple Silicon hardware (`benchmarks/results.md`), discarding prior shared-VM measurements.
+- Audited `README.md` parity claims, known deviations, and versioning/release policy against current implementation.
+- Documentation accuracy pass (parity items 28–29): removed overstated claims (100% compatibility, zero-copy, O(1) notifications, blanket thread-safety) from README/specs.
+- Corrected stale counts: 38 specifications (00–37), seven default modules plus opt-in `:android-benchmark`.
 
 ## [0.1.0] - 2026-12-18
 

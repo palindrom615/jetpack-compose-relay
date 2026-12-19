@@ -836,5 +836,8 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
   - Verified: `./gradlew apiDump --no-configuration-cache && ./gradlew apiCheck --no-configuration-cache` BUILD SUCCESSFUL, `docs/api-surface.txt` 갱신.
 - [x] L3-7 벤치마크 재측정: 전용 하드웨어(Mac OS X aarch64, 10코어, OpenJDK 27 vs Node v24.22.1 `relay-runtime@21.0.1` `NODE_ENV=production`)에서 JVM/Node 전체 벤치마크 재실행 및 `benchmarks/results.md`, `benchmarks/jvm-results.json`, `benchmarks/node-results.json` 갱신(공유 VM 수치 폐기).
   - 주요 중앙값: `normalize-publish-flat-1000` 561.61 us vs 3.577 ms (0.16x), `json-decode-normalize-publish-1000` 2.687 ms vs 2.863 ms (0.94x) / `json-stream-normalize-publish-1000` 2.134 ms (alloc 3.19 MiB vs 5.02 MiB), `connection-merge-existing10000-page20` 1.831 ms vs 12.877 ms (0.14x), `gc-retained-10000` 469.32 us vs 1.058 ms (0.44x).
-- [ ] L3-8 릴리스 준비: 버전 정책, CHANGELOG, Maven Central publish dry-run, README 패리티 주장과 실제 상태 재대조
+- [x] L3-8 릴리스 준비:
+  - `README.md` 버전/릴리스 정책(SemVer, 0.x `apiCheck` + `explicitApi()` 단계 적용, Maven Central `CENTRAL_PORTAL` 배포) 추가 및 패리티 주장·Known deviations·성능 수치를 Loop 2/3 실제 구현 상태와 재대조하여 갱신.
+  - `CHANGELOG.md` `[Unreleased]` 섹션에 Loop 2/3 변경사항 전체 반영.
+  - Verified: `./gradlew check apiCheck publishToMavenLocal --no-configuration-cache && bash tools/api-dump.sh | diff -u docs/api-surface.txt -` BUILD SUCCESSFUL (313 tasks, exit 0).
 
