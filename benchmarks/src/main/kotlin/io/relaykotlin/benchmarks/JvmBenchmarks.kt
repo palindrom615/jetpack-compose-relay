@@ -188,6 +188,21 @@ fun benchmarkSpecs(): List<BenchSpec> {
             }
             op
         }
+        specs += BenchSpec(
+            "json-stream-normalize-publish-1000", records, fields,
+            warmupSamples = 10, samples = 25, innerReps = 10,
+        ) {
+            val operation = flatOperation()
+            val op: () -> Long = {
+                val store = RelayStore()
+                val result = io.relaykotlin.runtime.store.StreamingJsonNormalizer(RecordSource())
+                    .normalizeResponseJson(operation, emptyMap(), jsonText)
+                store.publish(result.recordSource)
+                Blackhole.retained = store
+                result.recordSource.size().toLong()
+            }
+            op
+        }
     }
 
     // --- Full environment execute (Kotlin-only): quantifies the

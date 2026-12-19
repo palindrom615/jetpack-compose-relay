@@ -123,6 +123,7 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:7
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStorePersistence.kt:34:object RelayStorePersistence {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/ScalarCodecs.kt:15:class ScalarCodec<T : Any>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/ScalarCodecs.kt:30:class ScalarCodecRegistry {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/StreamingJsonNormalizer.kt:22:class StreamingJsonNormalizer(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:18:data class PendingOperation(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:25:class PendingSubscription internal constructor(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:45:class MockFunctions {

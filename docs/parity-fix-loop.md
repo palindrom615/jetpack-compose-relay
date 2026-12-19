@@ -819,7 +819,11 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
   - `:sample-app:installDebug` 빌드 및 로컬 `emulator-5554` (API 35, `cam-api35`) 설치·실행(`am start -W -n io.relaykotlin.sample/.MainActivity`, `Status: ok`) 확인.
   - `android-benchmark` 실실행 중 발견된 결함 2건 수정: (1) `com.android.test` 모듈 규격에 맞게 소스를 `src/androidTest/kotlin` → `src/main/kotlin`으로 이동(기존 `compileDebugKotlin NO-SOURCE`), (2) `experimentalProperties["android.experimental.self-instrumenting"] = true` 추가.
   - 로컬 에뮬레이터는 `adb`/`PropertyFetcher` 타임아웃 및 `BenchmarkRule` 권한 부여 실패로 완전한 micro/macrobenchmark 수치·recomposition/프레임 시간 측정 미완료 → `.github/workflows/android-emulator.yml` (API 34 x86_64 에뮬레이터 CI job) 추가.
-- [ ] L3-3 JSON 스트리밍 디코딩: kotlinx 트리 디코딩 우회하여 정규화기에 직접 흘리는 경로 구현, 기존 벤치마크 fixture로 전후 수치 및 할당량 기록
+- [x] L3-3 JSON 스트리밍 디코딩: `StreamingJsonNormalizer` + `FastJsonReader` (`relay-runtime` `commonMain`) 구현으로 kotlinx `JsonObject`/`JsonArray`/`JsonPrimitive` 트리 디코딩을 우회해 정규화기에 직접 스트리밍.
+  - Verified: `./gradlew :relay-runtime:jvmTest --tests "*StreamingJsonNormalizerTest*"` PASS (트리 디코딩 정규화 결과와 레코드 단위 100% 일치 확인), `docs/api-surface.txt` 갱신.
+  - Benchmark (`./gradlew :benchmarks:runBenchmarks --args="--filter=json-(decode|stream)"`, Mac OS X aarch64 OpenJDK 27, 25x10):
+    - Before (`json-decode-normalize-publish-1000`): median **2.546 ms/op** (p95 3.857 ms, min 2.014 ms), alloc **5.02 MiB/op**, GC 4/5
+    - After (`json-stream-normalize-publish-1000`): median **1.447 ms/op** (p95 2.063 ms, min 1.119 ms), alloc **3.17 MiB/op**, GC 2/2 (**1.76x faster**, **-36.9% allocation**)
 - [ ] L3-4 Typed resolver 반환: Relay Resolver/client extension의 객체 반환이 `Any?`가 아니라 생성된 타입으로 나오게 코드젠과 런타임 확장
 - [ ] L3-5 `@live`/`@client_polling` 디렉티브와 JSResource/code-split 편차: OSS `relay-compiler` 거부 부분 우회 설계 문서화 및 가능한 범위에서 디렉티브 형태 API 제공
 - [ ] L3-6 `explicitApi()` 도입: 모듈별 단계 적용, visibility/타입 명시 일괄 처리, `apiCheck` CI 연결
