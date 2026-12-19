@@ -249,7 +249,9 @@ class RelayComposeHooksTest {
         assertTrue(latestPagination!!.hasNext)
 
         latestPagination!!.loadNext(1)
-        waitForIdle()
+        waitUntil(timeoutMillis = 3_000) {
+            latestPagination?.data == listOf("Post 1", "Post 2") && latestPagination?.hasNext == false
+        }
         assertEquals(listOf("Post 1", "Post 2"), latestPagination!!.data)
         assertFalse(latestPagination!!.hasNext)
     }
