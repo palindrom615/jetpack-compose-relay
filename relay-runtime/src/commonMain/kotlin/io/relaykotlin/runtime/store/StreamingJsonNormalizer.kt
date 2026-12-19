@@ -1,375 +1,656 @@
 package io.relaykotlin.runtime.store
 
 import io.relaykotlin.runtime.network.GraphQLError
+import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationOperation
 import io.relaykotlin.runtime.query.NormalizationSelection
 import io.relaykotlin.runtime.query.matchesInlineFragmentType
 
 /**
- * Streaming JSON normalizer (loop3 L3-3) that bypasses kotlinx.serialization's
- * intermediate `JsonObject`/`JsonArray`/`JsonPrimitive` tree and streams tokens
- * directly from a JSON string into [RecordSource] records.
- *
- * Supports:
- * - Full GraphQL response envelope (`{"data": {...}, "errors": ..., "extensions": ...}`)
- *   via [normalizeResponseJson]
- * - Raw `"data"` JSON object via [normalizeDataJson]
- * - Out-of-order `"id"` / `"__typename"` fields via zero-allocation top-level peek
- * - Scalar/linked fields, plural linked lists, inline fragments, conditions,
- *   scalar/linked handles, `ScalarCodecRegistry`, and unselected-field skipping.
+ * Result of streaming normalization: the normalized records and handle
+ * payloads (as in [RelayResponseNormalizer.NormalizationResult]) plus the
+ * GraphQL response envelope fields, so `errors`/`incremental`/`hasNext`/
+ * `extensions` are surfaced to the caller instead of being silently skipped
+ * (loop4 L4-1). Envelope fields mirror
+ * [io.relaykotlin.runtime.network.GraphQLJsonCodec.decodeResponse] semantics:
+ * incremental `data`/`items` are materialized as plain maps/lists.
  */
-class StreamingJsonNormalizer(
+public data class StreamingNormalizationResult(
+    val recordSource: RecordSource,
+    val handlePayloads: List<HandleFieldPayload>,
+    /** Top-level `errors`, or null when absent/null. */
+    val errors: List<GraphQLError>? = null,
+    /** Top-level `incremental` payloads, or null when absent/null. */
+    val incremental: List<IncrementalPayload>? = null,
+    /** Top-level `hasNext` (`@defer`/`@stream` continuation flag). */
+    val hasNext: Boolean = false,
+    /** Top-level `extensions` object, or null when absent/null/not an object. */
+    val extensions: Map<String, Any?>? = null,
+    /** True when the envelope carried a non-null `data` object that was normalized. */
+    val hasData: Boolean = false,
+)
+
+/**
+ * Streaming JSON normalizer (loop3 L3-3, semantics aligned in loop4 L4-1)
+ * that bypasses kotlinx.serialization's intermediate
+ * `JsonObject`/`JsonArray`/`JsonPrimitive` tree and streams tokens directly
+ * from a JSON string into [RecordSource] records.
+ *
+ * Semantically equivalent to [RelayResponseNormalizer] over the equivalent
+ * decoded JSON tree, including: type-discriminator records
+ * (`client:__type:<Type>`), Relay Resolver root-fragment dependencies,
+ * client-extension fields never being written from server payloads, inline
+ * fragments matched via `abstractKey` discriminator values, operation
+ * `argumentDefinitions` defaults, linked/scalar handle payloads derived from
+ * the payload value (never a stale record value; absent handle fields emit
+ * no payload), and missing-field writes (scalar/linked fields absent from
+ * the payload are written as null / empty list). JSON numbers normalize to
+ * [Int] when they fit, otherwise [Double], matching the tree normalizer's
+ * JSON scalar conversion. Handle payloads are emitted in payload encounter
+ * order (the tree normalizer emits in selection order; the two coincide for
+ * compiler-shaped operations and query-ordered server payloads).
+ *
+ * Strictness: malformed JSON is rejected with [IllegalArgumentException] —
+ * invalid `true`/`false`/`null` literals, non-grammar numbers (leading
+ * zeros, `+1`, `.5`, `1.`, `1e`), raw control characters in strings, invalid
+ * or truncated `\u` escapes, trailing commas/garbage — including inside
+ * unselected subtrees that are skipped. Container nesting deeper than
+ * [FastJsonReader.MAX_DEPTH] is rejected instead of overflowing the stack.
+ * Duplicate object keys are last-wins for field values, except a duplicate
+ * top-level envelope `"data"` key, which is rejected. (Records normalized
+ * from an earlier duplicate linked-field occurrence may remain orphaned in
+ * the source, unlike the tree path where the JSON decoder dedupes first.)
+ *
+ * Instance reuse: [StreamingNormalizationResult.handlePayloads] is reset on
+ * every call, so sequential reuse is safe. Instances are **not thread-safe**
+ * (the shared [recordSource] and per-call handle list are mutated); use one
+ * instance per thread or synchronize externally.
+ */
+public class StreamingJsonNormalizer(
     private val recordSource: RecordSource = RecordSource(),
     private val scalarCodecs: ScalarCodecRegistry? = null,
 ) {
     private val handlePayloads = mutableListOf<HandleFieldPayload>()
 
-    fun normalizeResponseJson(
+    public fun normalizeResponseJson(
         operation: NormalizationOperation,
         variables: Map<String, Any?>,
         responseJson: String,
         rootID: DataID = ROOT_ID,
         rootType: String = ROOT_TYPE,
-    ): RelayResponseNormalizer.NormalizationResult {
+    ): StreamingNormalizationResult {
+        handlePayloads.clear()
+        val resolvedVariables = resolveVariables(operation, variables)
         val reader = FastJsonReader(responseJson)
         reader.skipWhitespace()
-        reader.expect('{')
-        reader.skipWhitespace()
-        if (reader.peek() != '}') {
-            while (true) {
-                val key = reader.readString()
-                reader.skipWhitespace()
-                reader.expect(':')
-                reader.skipWhitespace()
-                if (key == "data") {
-                    if (reader.peek() == 'n') {
-                        reader.readNull()
-                    } else {
-                        normalizeObject(
-                            reader = reader,
-                            selections = operation.selections,
-                            variables = variables,
-                            dataID = rootID,
-                            typename = rootType,
-                            isRoot = true,
-                        )
+        var errors: List<GraphQLError>? = null
+        var incremental: List<IncrementalPayload>? = null
+        var hasNext = false
+        var extensions: Map<String, Any?>? = null
+        var hasData = false
+        var seenData = false
+        reader.readObjectEntries { key ->
+            when (key) {
+                "data" -> {
+                    if (seenData) {
+                        throw IllegalArgumentException("Duplicate \"data\" key in GraphQL response envelope")
                     }
+                    seenData = true
+                    when (reader.peek()) {
+                        '{' -> {
+                            normalizeObject(
+                                reader = reader,
+                                selections = operation.selections,
+                                variables = resolvedVariables,
+                                fixedID = rootID,
+                                fixedType = rootType,
+                                concreteType = null,
+                                parentID = null,
+                                parentStorageKey = null,
+                                index = null,
+                            )
+                            hasData = true
+                        }
+                        'n' -> reader.readNull()
+                        else -> reader.skipValue()
+                    }
+                }
+                "errors" -> errors = readGraphQLErrors(reader)
+                "incremental" -> incremental = readIncrementalPayloads(reader)
+                "hasNext" -> hasNext = when (reader.peek()) {
+                    't', 'f' -> reader.readBoolean()
+                    else -> {
+                        reader.skipValue()
+                        false
+                    }
+                }
+                "extensions" -> extensions = if (reader.peek() == '{') {
+                    @Suppress("UNCHECKED_CAST")
+                    reader.readAnyValue() as Map<String, Any?>
                 } else {
                     reader.skipValue()
+                    null
                 }
-                reader.skipWhitespace()
-                if (reader.peek() == ',') {
-                    reader.pos++
-                    reader.skipWhitespace()
-                } else {
-                    break
-                }
+                else -> reader.skipValue()
             }
         }
-        reader.expect('}')
-        return RelayResponseNormalizer.NormalizationResult(
+        reader.expectEnd()
+        return StreamingNormalizationResult(
             recordSource = recordSource,
             handlePayloads = handlePayloads.toList(),
+            errors = errors,
+            incremental = incremental,
+            hasNext = hasNext,
+            extensions = extensions,
+            hasData = hasData,
         )
     }
 
-    fun normalizeDataJson(
+    public fun normalizeDataJson(
         operation: NormalizationOperation,
         variables: Map<String, Any?>,
         dataJson: String,
         rootID: DataID = ROOT_ID,
         rootType: String = ROOT_TYPE,
-    ): RelayResponseNormalizer.NormalizationResult {
+    ): StreamingNormalizationResult {
+        handlePayloads.clear()
+        val resolvedVariables = resolveVariables(operation, variables)
         val reader = FastJsonReader(dataJson)
         reader.skipWhitespace()
-        if (reader.peek() == 'n') {
-            reader.readNull()
-        } else {
-            normalizeObject(
-                reader = reader,
-                selections = operation.selections,
-                variables = variables,
-                dataID = rootID,
-                typename = rootType,
-                isRoot = true,
+        var hasData = false
+        when (reader.peek()) {
+            '{' -> {
+                normalizeObject(
+                    reader = reader,
+                    selections = operation.selections,
+                    variables = resolvedVariables,
+                    fixedID = rootID,
+                    fixedType = rootType,
+                    concreteType = null,
+                    parentID = null,
+                    parentStorageKey = null,
+                    index = null,
+                )
+                hasData = true
+            }
+            'n' -> reader.readNull()
+            else -> throw IllegalArgumentException(
+                "GraphQL \"data\" must be an object or null at ${reader.pos}",
             )
         }
-        return RelayResponseNormalizer.NormalizationResult(
+        reader.expectEnd()
+        return StreamingNormalizationResult(
             recordSource = recordSource,
             handlePayloads = handlePayloads.toList(),
+            hasData = hasData,
         )
     }
 
+    /** Identity/discriminator values peeked from an object's top level. */
+    private class PeekedObject(
+        val id: String?,
+        val typename: String?,
+        /** Present abstract-key values (key present even when value is null). */
+        val abstractValues: Map<String, Any?>,
+    )
+
+    /**
+     * Normalizes the JSON object at the reader position and returns its
+     * record ID. The reader must be positioned at `{` (after whitespace).
+     */
     private fun normalizeObject(
         reader: FastJsonReader,
         selections: List<NormalizationSelection>,
         variables: Map<String, Any?>,
-        dataID: DataID,
-        typename: String,
-        isRoot: Boolean,
-    ) {
+        fixedID: DataID?,
+        fixedType: String?,
+        concreteType: String?,
+        parentID: DataID?,
+        parentStorageKey: String?,
+        index: Int?,
+    ): DataID {
+        val peek = peekObject(reader, collectAbstractKeys(selections, variables))
+        val dataID = fixedID
+            ?: peek.id?.takeIf { it.isNotEmpty() }
+            ?: generateClientID(parentID!!, parentStorageKey!!, index)
+        // Payload __typename wins over the selection's concreteType, as in
+        // RelayResponseNormalizer; an existing record keeps its typename.
+        val creationType = fixedType ?: peek.typename ?: concreteType ?: "Unknown"
         val record = recordSource.getForWrite(dataID) ?: Record(
             id = dataID,
-            typename = typename,
-            fields = if (typename.isNotEmpty() && typename != "Unknown") {
-                mutableMapOf("__typename" to RecordValue.ScalarValue(typename))
+            typename = creationType,
+            fields = if (creationType.isNotEmpty() && creationType != "Unknown") {
+                mutableMapOf("__typename" to RecordValue.ScalarValue(creationType))
             } else {
                 mutableMapOf()
             },
         ).also { recordSource.set(dataID, it) }
+        if (record.typename.isNotEmpty() && record.typename != "Unknown") {
+            record.setScalar("__typename", record.typename)
+        }
 
-        val activeSelections = collectActiveSelections(selections, variables, typename)
-        val byResponseKey = HashMap<String, MutableList<NormalizationSelection>>(activeSelections.size * 2)
+        val activeSelections = collectActiveSelections(selections, variables, record, peek)
+        val byResponseKey = LinkedHashMap<String, MutableList<NormalizationSelection>>()
         for (sel in activeSelections) {
             val responseKey = when (sel) {
-                is NormalizationSelection.ScalarField -> sel.alias ?: sel.name
-                is NormalizationSelection.LinkedField -> sel.alias ?: sel.name
-                is NormalizationSelection.ScalarHandle -> sel.alias ?: sel.name
-                is NormalizationSelection.LinkedHandle -> sel.alias ?: sel.name
+                is NormalizationSelection.ScalarField -> sel.responseKey
+                is NormalizationSelection.LinkedField -> sel.responseKey
+                is NormalizationSelection.ScalarHandle -> sel.responseKey
+                is NormalizationSelection.LinkedHandle -> sel.responseKey
                 else -> continue
             }
             byResponseKey.getOrPut(responseKey) { ArrayList(1) }.add(sel)
         }
 
-        reader.expect('{')
-        reader.skipWhitespace()
-        if (reader.peek() != '}') {
-            while (true) {
-                val key = reader.readString()
-                reader.skipWhitespace()
-                reader.expect(':')
-                reader.skipWhitespace()
-
-                val matched = byResponseKey[key]
-                if (matched == null) {
-                    reader.skipValue()
-                } else if (matched.size == 1) {
-                    applySelection(reader, matched[0], record, dataID, variables)
+        val seenResponseKeys = HashSet<String>()
+        reader.readObjectEntries { key ->
+            val matched = byResponseKey[key]
+            if (matched == null) {
+                reader.skipValue()
+            } else {
+                seenResponseKeys.add(key)
+                if (matched.size == 1) {
+                    applySelection(reader, matched[0], record, variables)
                 } else {
-                    // Rare case: multiple selections share the same response key (e.g. field + handle).
-                    // Capture the raw slice and replay for each selection.
+                    // Multiple selections share the response key (e.g. the
+                    // compiler's LinkedField + LinkedHandle pair): capture
+                    // the raw slice and replay it for each selection.
                     val valueStart = reader.pos
                     reader.skipValue()
                     val valueEnd = reader.pos
-                    for (sel in matched) {
-                        val subReader = FastJsonReader(reader.input, valueStart, valueEnd)
-                        applySelection(subReader, sel, record, dataID, variables)
-                    }
-                }
-
-                reader.skipWhitespace()
-                if (reader.peek() == ',') {
-                    reader.pos++
-                    reader.skipWhitespace()
-                } else {
-                    break
+                    applySelectionGroup(reader, matched, record, variables, valueStart, valueEnd)
                 }
             }
         }
-        reader.expect('}')
+
+        // Missing-field semantics, aligned with RelayResponseNormalizer:
+        // absent scalar/linked fields are written as null / empty list;
+        // absent handle fields emit no payload.
+        for (sel in activeSelections) {
+            when (sel) {
+                is NormalizationSelection.ScalarField -> {
+                    if (sel.responseKey !in seenResponseKeys) {
+                        writeScalarField(record, sel, null, variables)
+                    }
+                }
+                is NormalizationSelection.LinkedField -> {
+                    if (sel.responseKey !in seenResponseKeys) {
+                        val storageKey = resolveStorageKey(sel.name, sel.storageKey, sel.args, variables)
+                        if (sel.plural) {
+                            record.setLinkedRecordIds(storageKey, emptyList())
+                        } else {
+                            record.setLinkedRecordId(storageKey, null)
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return dataID
+    }
+
+    private fun applySelectionGroup(
+        reader: FastJsonReader,
+        matched: List<NormalizationSelection>,
+        record: Record,
+        variables: Map<String, Any?>,
+        valueStart: Int,
+        valueEnd: Int,
+    ) {
+        // LinkedHandles sharing the key with a LinkedField take their
+        // fieldValue from the record ID that field normalized out of this
+        // payload slice, regardless of selection order in the AST.
+        val siblingLinkedField = matched.filterIsInstance<NormalizationSelection.LinkedField>().firstOrNull()
+        val deferredHandles = mutableListOf<NormalizationSelection.LinkedHandle>()
+        for (sel in matched) {
+            if (sel is NormalizationSelection.LinkedHandle && siblingLinkedField != null) {
+                deferredHandles.add(sel)
+            } else {
+                val subReader = FastJsonReader(reader.input, valueStart, valueEnd, reader.depth)
+                applySelection(subReader, sel, record, variables)
+            }
+        }
+        if (deferredHandles.isNotEmpty() && siblingLinkedField != null) {
+            val siblingStorageKey = resolveStorageKey(
+                siblingLinkedField.name,
+                siblingLinkedField.storageKey,
+                siblingLinkedField.args,
+                variables,
+            )
+            val fieldValue = if (siblingLinkedField.plural) {
+                record.getLinkedRecordIds(siblingStorageKey)
+            } else {
+                record.getLinkedRecordId(siblingStorageKey)
+            }
+            for (handle in deferredHandles) {
+                emitLinkedHandle(record, handle, variables, fieldValue)
+            }
+        }
     }
 
     private fun applySelection(
         reader: FastJsonReader,
         selection: NormalizationSelection,
         record: Record,
-        parentID: DataID,
         variables: Map<String, Any?>,
     ) {
         when (selection) {
             is NormalizationSelection.ScalarField -> {
-                val storageKey = resolveStorageKey(selection.name, selection.storageKey, selection.args, variables)
-                val rawValue = reader.readAnyValue()
-                val codec = scalarCodecs?.codecFor(selection.concreteType)
-                val decoded = if (rawValue != null && codec != null) codec.decode(rawValue) else rawValue
-                record.setScalar(storageKey, decoded)
+                writeScalarField(record, selection, reader.readAnyValue(), variables)
             }
             is NormalizationSelection.LinkedField -> {
                 val storageKey = resolveStorageKey(selection.name, selection.storageKey, selection.args, variables)
-                if (reader.peek() == 'n') {
-                    reader.readNull()
-                    if (selection.plural) {
-                        record.setLinkedRecordIds(storageKey, emptyList())
-                    } else {
-                        record.setLinkedRecordId(storageKey, null)
-                    }
-                } else if (selection.plural) {
-                    val ids = mutableListOf<DataID?>()
-                    reader.expect('[')
-                    reader.skipWhitespace()
-                    var index = 0
-                    if (reader.peek() != ']') {
-                        while (true) {
-                            if (reader.peek() == 'n') {
-                                reader.readNull()
-                                ids.add(null)
-                            } else {
-                                val fallbackID = "$parentID:$storageKey:$index"
-                                val (childID, childType) = peekIdentity(reader, fallbackID, selection.concreteType)
-                                normalizeObject(
-                                    reader = reader,
-                                    selections = selection.selections,
-                                    variables = variables,
-                                    dataID = childID,
-                                    typename = childType,
-                                    isRoot = false,
-                                )
-                                ids.add(childID)
-                            }
-                            index++
-                            reader.skipWhitespace()
-                            if (reader.peek() == ',') {
-                                reader.pos++
-                                reader.skipWhitespace()
-                            } else {
-                                break
-                            }
+                when {
+                    reader.peek() == 'n' -> {
+                        reader.readNull()
+                        if (selection.plural) {
+                            record.setLinkedRecordIds(storageKey, emptyList())
+                        } else {
+                            record.setLinkedRecordId(storageKey, null)
                         }
                     }
-                    reader.expect(']')
-                    record.setLinkedRecordIds(storageKey, ids)
-                } else {
-                    val fallbackID = "$parentID:$storageKey"
-                    val (childID, childType) = peekIdentity(reader, fallbackID, selection.concreteType)
-                    normalizeObject(
-                        reader = reader,
-                        selections = selection.selections,
-                        variables = variables,
-                        dataID = childID,
-                        typename = childType,
-                        isRoot = false,
-                    )
-                    record.setLinkedRecordId(storageKey, childID)
+                    selection.plural && reader.peek() == '[' -> {
+                        val ids = mutableListOf<DataID?>()
+                        var index = 0
+                        reader.readArrayItems {
+                            if (reader.peek() == '{') {
+                                ids.add(
+                                    normalizeObject(
+                                        reader = reader,
+                                        selections = selection.selections,
+                                        variables = variables,
+                                        fixedID = null,
+                                        fixedType = null,
+                                        concreteType = selection.concreteType,
+                                        parentID = record.id,
+                                        parentStorageKey = storageKey,
+                                        index = index,
+                                    ),
+                                )
+                            } else {
+                                // Null or non-object item, as in the tree
+                                // normalizer's childList mapping.
+                                reader.skipValue()
+                                ids.add(null)
+                            }
+                            index++
+                        }
+                        record.setLinkedRecordIds(storageKey, ids)
+                    }
+                    selection.plural -> {
+                        // Non-array plural value: tree normalizer writes [].
+                        reader.skipValue()
+                        record.setLinkedRecordIds(storageKey, emptyList())
+                    }
+                    reader.peek() == '{' -> {
+                        val childID = normalizeObject(
+                            reader = reader,
+                            selections = selection.selections,
+                            variables = variables,
+                            fixedID = null,
+                            fixedType = null,
+                            concreteType = selection.concreteType,
+                            parentID = record.id,
+                            parentStorageKey = storageKey,
+                            index = null,
+                        )
+                        record.setLinkedRecordId(storageKey, childID)
+                    }
+                    else -> {
+                        // Non-object singular value: tree normalizer writes null.
+                        reader.skipValue()
+                        record.setLinkedRecordId(storageKey, null)
+                    }
                 }
             }
             is NormalizationSelection.ScalarHandle -> {
                 val args = resolveArgs(selection.args, variables)
                 val fieldKey = StorageKey.format(selection.name, args)
-                val filterArgs = selection.filters?.associateWith { args[it] }
-                val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
                 val value = reader.readAnyValue()
                 record.setScalar(fieldKey, value)
-                val mergedArgs = if (selection.handleArgs.isEmpty()) args else args + resolveArgs(selection.handleArgs, variables)
+                val filterArgs = selection.filters?.associateWith { args[it] }
+                val handleKey = StorageKey.formatHandle(
+                    selection.key.ifEmpty { selection.name },
+                    selection.handle,
+                    filterArgs,
+                )
                 handlePayloads.add(
                     HandleFieldPayload(
-                        dataID = parentID,
+                        dataID = record.id,
                         fieldKey = fieldKey,
                         handleKey = handleKey,
                         handle = selection.handle,
-                        args = mergedArgs,
+                        args = args + resolveArgs(selection.handleArgs, variables),
                         filters = selection.filters,
                         fieldValue = value,
                     ),
                 )
             }
             is NormalizationSelection.LinkedHandle -> {
+                // Derive the field value from the payload itself, never
+                // from a possibly stale record field: explicit null (or a
+                // non-object) yields null; an object yields its `id`, or
+                // the client ID the sibling LinkedField would generate.
                 val args = resolveArgs(selection.args, variables)
                 val fieldKey = StorageKey.format(selection.name, args)
-                val filterArgs = selection.filters?.associateWith { args[it] }
-                val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
-                reader.skipValue()
-                val linkedId = record.getLinkedRecordId(fieldKey)
-                val mergedArgs = if (selection.handleArgs.isEmpty()) args else args + resolveArgs(selection.handleArgs, variables)
-                handlePayloads.add(
-                    HandleFieldPayload(
-                        dataID = parentID,
-                        fieldKey = fieldKey,
-                        handleKey = handleKey,
-                        handle = selection.handle,
-                        args = mergedArgs,
-                        filters = selection.filters,
-                        fieldValue = linkedId,
-                    ),
-                )
+                val fieldValue: DataID? = when (reader.peek()) {
+                    '{' -> {
+                        val payloadID = peekObject(reader, emptySet()).id
+                        reader.skipValue()
+                        payloadID?.takeIf { it.isNotEmpty() }
+                            ?: generateClientID(record.id, fieldKey)
+                    }
+                    else -> {
+                        reader.skipValue()
+                        null
+                    }
+                }
+                emitLinkedHandle(record, selection, variables, fieldValue)
             }
             else -> reader.skipValue()
         }
     }
 
+    private fun emitLinkedHandle(
+        record: Record,
+        selection: NormalizationSelection.LinkedHandle,
+        variables: Map<String, Any?>,
+        fieldValue: Any?,
+    ) {
+        val args = resolveArgs(selection.args, variables)
+        val fieldKey = StorageKey.format(selection.name, args)
+        // A plural sibling field already wrote the ID list under its
+        // storage key; do not clobber it with a singular link.
+        if (fieldValue !is List<*>) {
+            record.setLinkedRecordId(fieldKey, fieldValue as? DataID)
+        }
+        val filterArgs = selection.filters?.associateWith { args[it] }
+        val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
+        handlePayloads.add(
+            HandleFieldPayload(
+                dataID = record.id,
+                fieldKey = fieldKey,
+                handleKey = handleKey,
+                handle = selection.handle,
+                args = args + resolveArgs(selection.handleArgs, variables),
+                filters = selection.filters,
+                fieldValue = fieldValue,
+            ),
+        )
+    }
+
+    private fun writeScalarField(
+        record: Record,
+        selection: NormalizationSelection.ScalarField,
+        rawValue: Any?,
+        variables: Map<String, Any?>,
+    ) {
+        val storageKey = resolveStorageKey(selection.name, selection.storageKey, selection.args, variables)
+        if (selection.name == "__typename" && rawValue == null) {
+            record.setScalar(storageKey, record.typename)
+        } else {
+            // Mirrors RelayResponseNormalizer, including decoding null and
+            // falling back to the raw value when a codec returns null.
+            val codec = scalarCodecs?.codecFor(selection.concreteType)
+            record.setScalar(storageKey, codec?.decode(rawValue) ?: rawValue)
+        }
+    }
+
+    /**
+     * Flattens wrapper selections exactly as [RelayResponseNormalizer]
+     * traverses them, performing type-discriminator record writes in
+     * traversal order. Returns the leaf selections to match against payload
+     * keys.
+     */
     private fun collectActiveSelections(
         selections: List<NormalizationSelection>,
         variables: Map<String, Any?>,
-        typename: String,
+        record: Record,
+        peek: PeekedObject,
     ): List<NormalizationSelection> {
         val result = ArrayList<NormalizationSelection>(selections.size)
-        for (sel in selections) {
-            when (sel) {
-                is NormalizationSelection.Condition -> {
-                    val condVal = variables[sel.condition] == true
-                    if (condVal == sel.passingValue) {
-                        result.addAll(collectActiveSelections(sel.selections, variables, typename))
+        fun collect(sels: List<NormalizationSelection>) {
+            for (sel in sels) {
+                when (sel) {
+                    is NormalizationSelection.Condition -> {
+                        val condVal = variables[sel.condition] as? Boolean ?: false
+                        if (condVal == sel.passingValue) collect(sel.selections)
                     }
-                }
-                is NormalizationSelection.InlineFragment -> {
-                    if (matchesInlineFragmentType(
-                            type = sel.type,
-                            typename = typename,
-                            abstractKey = sel.abstractKey,
-                            possibleTypes = sel.possibleTypes,
+                    is NormalizationSelection.InlineFragment -> {
+                        val typename = peek.typename ?: record.typename
+                        if (sel.abstractKey != null) {
+                            writeTypeRecord(
+                                typename,
+                                sel.abstractKey,
+                                peek.abstractValues.containsKey(sel.abstractKey),
+                            )
+                        }
+                        if (matchesInlineFragmentType(
+                                type = sel.type,
+                                typename = typename,
+                                abstractKey = sel.abstractKey,
+                                abstractKeyValue = sel.abstractKey?.let {
+                                    peek.abstractValues[it] ?: record.getScalar(it)
+                                },
+                                possibleTypes = sel.possibleTypes,
+                            )
+                        ) {
+                            collect(sel.selections)
+                        }
+                    }
+                    is NormalizationSelection.TypeDiscriminator -> {
+                        writeTypeRecord(
+                            record.typename,
+                            sel.abstractKey,
+                            peek.abstractValues.containsKey(sel.abstractKey),
                         )
-                    ) {
-                        result.addAll(collectActiveSelections(sel.selections, variables, typename))
                     }
+                    is NormalizationSelection.ClientExtension -> {
+                        // Client-only: never normalized from a server payload.
+                    }
+                    is NormalizationSelection.RelayResolver -> {
+                        // Normalize the root fragment's dependencies; the
+                        // resolver field itself is computed at read time.
+                        sel.fragment?.let { collect(it.selections) }
+                    }
+                    is NormalizationSelection.Defer -> collect(sel.selections)
+                    is NormalizationSelection.Stream -> collect(sel.selections)
+                    else -> result.add(sel)
                 }
-                is NormalizationSelection.ClientExtension -> {
-                    result.addAll(collectActiveSelections(sel.selections, variables, typename))
-                }
-                is NormalizationSelection.Defer -> {
-                    result.addAll(collectActiveSelections(sel.selections, variables, typename))
-                }
-                is NormalizationSelection.Stream -> {
-                    result.addAll(collectActiveSelections(sel.selections, variables, typename))
-                }
-                else -> result.add(sel)
             }
         }
+        collect(selections)
         return result
     }
 
-    private fun peekIdentity(
-        reader: FastJsonReader,
-        fallbackID: DataID,
-        concreteType: String?,
-    ): Pair<DataID, String> {
-        val savedPos = reader.pos
-        var foundId: String? = null
-        var foundType: String? = concreteType
-        reader.expect('{')
-        reader.skipWhitespace()
-        if (reader.peek() != '}') {
-            while (true) {
-                val isId = reader.matchKey("id")
-                val isType = !isId && foundType == null && reader.matchKey("__typename")
-                if (isId || isType) {
-                    reader.skipWhitespace()
-                    reader.expect(':')
-                    reader.skipWhitespace()
-                    if (reader.peek() == '"') {
-                        val v = reader.readString()
-                        if (isId) foundId = v else foundType = v
-                    } else {
-                        reader.skipValue()
+    /** Abstract keys whose payload presence/value selection matching needs. */
+    private fun collectAbstractKeys(
+        selections: List<NormalizationSelection>,
+        variables: Map<String, Any?>,
+    ): Set<String> {
+        val keys = LinkedHashSet<String>()
+        fun collect(sels: List<NormalizationSelection>) {
+            for (sel in sels) {
+                when (sel) {
+                    is NormalizationSelection.Condition -> {
+                        val condVal = variables[sel.condition] as? Boolean ?: false
+                        if (condVal == sel.passingValue) collect(sel.selections)
                     }
-                    if (foundId != null && foundType != null) break
-                } else {
-                    reader.skipString()
-                    reader.skipWhitespace()
-                    reader.expect(':')
-                    reader.skipWhitespace()
-                    reader.skipValue()
-                }
-                reader.skipWhitespace()
-                if (reader.peek() == ',') {
-                    reader.pos++
-                    reader.skipWhitespace()
-                } else {
-                    break
+                    is NormalizationSelection.InlineFragment -> {
+                        sel.abstractKey?.let { keys.add(it) }
+                        collect(sel.selections)
+                    }
+                    is NormalizationSelection.TypeDiscriminator -> keys.add(sel.abstractKey)
+                    is NormalizationSelection.ClientExtension -> Unit
+                    is NormalizationSelection.RelayResolver -> sel.fragment?.let { collect(it.selections) }
+                    is NormalizationSelection.Defer -> collect(sel.selections)
+                    is NormalizationSelection.Stream -> collect(sel.selections)
+                    else -> Unit
                 }
             }
         }
-        reader.pos = savedPos
-        return (foundId ?: fallbackID) to (foundType ?: "Unknown")
+        collect(selections)
+        return keys
+    }
+
+    private fun writeTypeRecord(typename: String, abstractKey: String, implementsInterface: Boolean) {
+        if (typename.isEmpty() || typename == "Unknown") return
+        val typeID = "client:__type:$typename"
+        val typeRecord = recordSource.getForWrite(typeID) ?: Record(
+            typeID,
+            "__TypeSchema",
+            mutableMapOf("__typename" to RecordValue.ScalarValue("__TypeSchema")),
+        ).also { recordSource.set(typeID, it) }
+        typeRecord.setScalar(abstractKey, implementsInterface)
+    }
+
+    /**
+     * Scans the top level of the object at the reader position for `id`,
+     * `__typename`, and [abstractKeys], restoring the reader position.
+     * Escaped keys (e.g. `"i\u0064"`) are recognized; duplicate keys are
+     * last-wins, matching JSON tree decoding.
+     */
+    private fun peekObject(reader: FastJsonReader, abstractKeys: Set<String>): PeekedObject {
+        val savedPos = reader.pos
+        var foundId: String? = null
+        var foundType: String? = null
+        val abstractValues = LinkedHashMap<String, Any?>()
+        try {
+            reader.readObjectEntries { key ->
+                when {
+                    key == "id" -> foundId = if (reader.peek() == '"') reader.readString() else {
+                        reader.skipValue()
+                        null
+                    }
+                    key == "__typename" -> foundType = if (reader.peek() == '"') reader.readString() else {
+                        reader.skipValue()
+                        null
+                    }
+                    key in abstractKeys -> abstractValues[key] = reader.readAnyValue()
+                    else -> reader.skipValue()
+                }
+            }
+        } finally {
+            reader.pos = savedPos
+        }
+        return PeekedObject(foundId, foundType, abstractValues)
+    }
+
+    private fun resolveVariables(
+        operation: NormalizationOperation,
+        provided: Map<String, Any?>,
+    ): Map<String, Any?> {
+        // Same argumentDefinitions-default filling as RelayResponseNormalizer.
+        val missingDefaults = operation.argumentDefinitions.filter {
+            it.defaultValue != null && !provided.containsKey(it.name)
+        }
+        if (missingDefaults.isEmpty()) return provided
+        val resolved = provided.toMutableMap()
+        for (def in missingDefaults) {
+            resolved[def.name] = def.defaultValue
+        }
+        return resolved
     }
 
     private fun resolveStorageKey(
@@ -377,11 +658,7 @@ class StreamingJsonNormalizer(
         precomputed: String?,
         args: List<NormalizationArgument>,
         variables: Map<String, Any?>,
-    ): String {
-        if (precomputed != null) return precomputed
-        if (args.isEmpty()) return name
-        return StorageKey.format(name, resolveArgs(args, variables))
-    }
+    ): String = precomputed ?: StorageKey.format(name, resolveArgs(args, variables))
 
     private fun resolveArgs(
         args: List<NormalizationArgument>,
@@ -400,13 +677,175 @@ class StreamingJsonNormalizer(
 }
 
 /**
- * Minimal, zero-tree-allocation pull-style JSON reader over a [String].
+ * Reads a GraphQL `errors` array (or null) at the reader position.
+ * Shared by [StreamingJsonNormalizer] and the raw-envelope scan in
+ * `GraphQLJsonCodec` (loop4 L4-2) so both paths surface identical errors.
+ */
+internal fun readGraphQLErrors(reader: FastJsonReader): List<GraphQLError>? {
+    if (reader.peek() == 'n') {
+        reader.readNull()
+        return null
+    }
+    if (reader.peek() != '[') {
+        throw IllegalArgumentException("GraphQL \"errors\" must be an array or null at ${reader.pos}")
+    }
+    val errors = mutableListOf<GraphQLError>()
+    reader.readArrayItems {
+        if (reader.peek() != '{') {
+            throw IllegalArgumentException("GraphQL error entry must be an object at ${reader.pos}")
+        }
+        var message = "Unknown GraphQL error"
+        var path: List<Any>? = null
+        var extensions: Map<String, Any?>? = null
+        reader.readObjectEntries { key ->
+            when (key) {
+                "message" -> {
+                    val value = reader.readAnyValue()
+                    message = when (value) {
+                        is String -> value
+                        is Number, is Boolean -> value.toString()
+                        else -> "Unknown GraphQL error"
+                    }
+                }
+                "path" -> path = if (reader.peek() == '[') {
+                    val segments = mutableListOf<Any>()
+                    reader.readArrayItems {
+                        reader.readAnyValue()?.let { segments.add(it) }
+                    }
+                    segments
+                } else {
+                    reader.skipValue()
+                    null
+                }
+                "extensions" -> extensions = if (reader.peek() == '{') {
+                    @Suppress("UNCHECKED_CAST")
+                    reader.readAnyValue() as Map<String, Any?>
+                } else {
+                    reader.skipValue()
+                    null
+                }
+                else -> reader.skipValue()
+            }
+        }
+        errors.add(GraphQLError(message = message, path = path, extensions = extensions))
+    }
+    return errors
+}
+
+/**
+ * Reads a GraphQL `incremental` array (or null) at the reader position,
+ * materializing each entry's `data`/`items` as plain maps/lists.
+ * Shared by [StreamingJsonNormalizer] and `GraphQLJsonCodec` (loop4 L4-2).
+ */
+internal fun readIncrementalPayloads(reader: FastJsonReader): List<IncrementalPayload>? {
+    if (reader.peek() == 'n') {
+        reader.readNull()
+        return null
+    }
+    if (reader.peek() != '[') {
+        throw IllegalArgumentException("GraphQL \"incremental\" must be an array or null at ${reader.pos}")
+    }
+    val payloads = mutableListOf<IncrementalPayload>()
+    reader.readArrayItems {
+        if (reader.peek() != '{') {
+            throw IllegalArgumentException("Incremental payload entry must be an object at ${reader.pos}")
+        }
+        var label: String? = null
+        var path: List<Any> = emptyList()
+        var data: Map<String, Any?>? = null
+        var items: List<Map<String, Any?>?>? = null
+        var errors: List<GraphQLError>? = null
+        reader.readObjectEntries { key ->
+            when (key) {
+                "label" -> {
+                    val value = reader.readAnyValue()
+                    label = when (value) {
+                        is String -> value
+                        is Number, is Boolean -> value.toString()
+                        else -> null
+                    }
+                }
+                "path" -> path = if (reader.peek() == '[') {
+                    val segments = mutableListOf<Any>()
+                    reader.readArrayItems {
+                        reader.readAnyValue()?.let { segments.add(it) }
+                    }
+                    segments
+                } else {
+                    reader.skipValue()
+                    emptyList()
+                }
+                "data" -> data = if (reader.peek() == '{') {
+                    @Suppress("UNCHECKED_CAST")
+                    reader.readAnyValue() as Map<String, Any?>
+                } else {
+                    reader.skipValue()
+                    null
+                }
+                "items" -> items = if (reader.peek() == '[') {
+                    val list = mutableListOf<Map<String, Any?>?>()
+                    reader.readArrayItems {
+                        if (reader.peek() == '{') {
+                            @Suppress("UNCHECKED_CAST")
+                            list.add(reader.readAnyValue() as Map<String, Any?>)
+                        } else {
+                            reader.skipValue()
+                            list.add(null)
+                        }
+                    }
+                    list
+                } else {
+                    reader.skipValue()
+                    null
+                }
+                "errors" -> errors = readGraphQLErrors(reader)
+                else -> reader.skipValue()
+            }
+        }
+        payloads.add(
+            IncrementalPayload(
+                label = label,
+                path = path,
+                data = data,
+                items = items,
+                errors = errors,
+            ),
+        )
+    }
+    return payloads
+}
+
+/**
+ * Minimal pull-style JSON reader over a [String] with strict grammar
+ * validation (loop4 L4-1): exact `true`/`false`/`null` literals, strict
+ * number grammar, no raw control characters or invalid escapes in strings,
+ * and a container nesting limit of [MAX_DEPTH]. All malformed input fails
+ * with [IllegalArgumentException] carrying the input position.
  */
 internal class FastJsonReader(
     val input: String,
     var pos: Int = 0,
     private val end: Int = input.length,
+    initialDepth: Int = 0,
 ) {
+    var depth: Int = initialDepth
+        private set
+
+    inline fun <T> nested(block: () -> T): T {
+        depth++
+        if (depth > MAX_DEPTH) {
+            depth--
+            throw IllegalArgumentException(
+                "JSON nesting exceeds maximum depth $MAX_DEPTH at $pos",
+            )
+        }
+        try {
+            return block()
+        } finally {
+            depth--
+        }
+    }
+
     fun skipWhitespace() {
         while (pos < end) {
             when (input[pos]) {
@@ -430,16 +869,78 @@ internal class FastJsonReader(
         pos++
     }
 
-    fun matchKey(target: String): Boolean {
-        if (pos >= end || input[pos] != '"') return false
-        val len = target.length
-        val start = pos + 1
-        if (start + len >= end || input[start + len] != '"') return false
-        for (i in 0 until len) {
-            if (input[start + i] != target[i]) return false
+    /** Rejects trailing non-whitespace after a complete top-level value. */
+    fun expectEnd() {
+        skipWhitespace()
+        if (pos < end) {
+            throw IllegalArgumentException("Trailing characters after JSON value at $pos")
         }
-        pos = start + len + 1
-        return true
+    }
+
+    /**
+     * Reads a JSON object, invoking [onEntry] with each decoded key and the
+     * reader positioned at the entry value (whitespace skipped). The
+     * callback must consume exactly the value.
+     */
+    inline fun readObjectEntries(onEntry: (String) -> Unit) {
+        nested {
+            expect('{')
+            skipWhitespace()
+            if (peek() == '}') {
+                pos++
+                return@nested
+            }
+            while (true) {
+                val key = readString()
+                skipWhitespace()
+                expect(':')
+                skipWhitespace()
+                onEntry(key)
+                skipWhitespace()
+                when (peek()) {
+                    ',' -> {
+                        pos++
+                        skipWhitespace()
+                    }
+                    '}' -> {
+                        pos++
+                        return@nested
+                    }
+                    else -> throw IllegalArgumentException(
+                        "Expected ',' or '}' at $pos, got '${input[pos]}'",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Reads a JSON array; [onItem] must consume exactly one item value. */
+    inline fun readArrayItems(onItem: () -> Unit) {
+        nested {
+            expect('[')
+            skipWhitespace()
+            if (peek() == ']') {
+                pos++
+                return@nested
+            }
+            while (true) {
+                onItem()
+                skipWhitespace()
+                when (peek()) {
+                    ',' -> {
+                        pos++
+                        skipWhitespace()
+                    }
+                    ']' -> {
+                        pos++
+                        return@nested
+                    }
+                    else -> throw IllegalArgumentException(
+                        "Expected ',' or ']' at $pos, got '${input[pos]}'",
+                    )
+                }
+            }
+        }
     }
 
     fun readString(): String {
@@ -447,15 +948,18 @@ internal class FastJsonReader(
         val start = pos
         while (pos < end) {
             val c = input[pos]
-            if (c == '"') {
-                val s = input.substring(start, pos)
-                pos++
-                return s
+            when {
+                c == '"' -> {
+                    val s = input.substring(start, pos)
+                    pos++
+                    return s
+                }
+                c == '\\' -> return readEscapedString(start)
+                c < ' ' -> throw IllegalArgumentException(
+                    "Raw control character in string at $pos",
+                )
+                else -> pos++
             }
-            if (c == '\\') {
-                return readEscapedString(start)
-            }
-            pos++
         }
         throw IllegalArgumentException("Unterminated string starting at $start")
     }
@@ -465,47 +969,86 @@ internal class FastJsonReader(
         sb.append(input, start, pos)
         while (pos < end) {
             val c = input[pos++]
-            when (c) {
-                '"' -> return sb.toString()
-                '\\' -> {
-                    if (pos >= end) throw IllegalArgumentException("Unterminated escape at $pos")
-                    when (val esc = input[pos++]) {
-                        '"', '\\', '/' -> sb.append(esc)
-                        'b' -> sb.append('\b')
-                        'f' -> sb.append('\u000C')
-                        'n' -> sb.append('\n')
-                        'r' -> sb.append('\r')
-                        't' -> sb.append('\t')
-                        'u' -> {
-                            val code = input.substring(pos, pos + 4).toInt(16)
-                            sb.append(code.toChar())
-                            pos += 4
-                        }
-                        else -> throw IllegalArgumentException("Invalid escape '\\$esc' at ${pos - 1}")
-                    }
-                }
+            when {
+                c == '"' -> return sb.toString()
+                c == '\\' -> sb.append(readEscape())
+                c < ' ' -> throw IllegalArgumentException(
+                    "Raw control character in string at ${pos - 1}",
+                )
                 else -> sb.append(c)
             }
         }
         throw IllegalArgumentException("Unterminated escaped string")
     }
 
+    /** Reads one escape sequence after the backslash and returns its char. */
+    private fun readEscape(): Char {
+        if (pos >= end) throw IllegalArgumentException("Unterminated escape at $pos")
+        return when (val esc = input[pos++]) {
+            '"', '\\', '/' -> esc
+            'b' -> '\b'
+            'f' -> '\u000C'
+            'n' -> '\n'
+            'r' -> '\r'
+            't' -> '\t'
+            'u' -> readUnicodeEscape()
+            else -> throw IllegalArgumentException("Invalid escape '\\$esc' at ${pos - 1}")
+        }
+    }
+
+    private fun readUnicodeEscape(): Char {
+        if (pos + 4 > end) {
+            throw IllegalArgumentException("Truncated \\u escape at ${pos - 2}")
+        }
+        var code = 0
+        for (i in 0 until 4) {
+            val digit = input[pos + i].digitToIntOrNull(16)
+                ?: throw IllegalArgumentException(
+                    "Invalid hex digit in \\u escape at ${pos + i}",
+                )
+            code = code * 16 + digit
+        }
+        pos += 4
+        return code.toChar()
+    }
+
     fun skipString() {
         expect('"')
         while (pos < end) {
             val c = input[pos++]
-            if (c == '"') return
-            if (c == '\\') pos++
+            when {
+                c == '"' -> return
+                c == '\\' -> readEscape()
+                c < ' ' -> throw IllegalArgumentException(
+                    "Raw control character in string at ${pos - 1}",
+                )
+            }
         }
         throw IllegalArgumentException("Unterminated string")
     }
 
-    fun readNull(): Any? {
-        if (pos + 4 <= end && input.startsWith("null", pos)) {
-            pos += 4
-            return null
+    fun readLiteral(literal: String) {
+        if (pos + literal.length > end || !input.startsWith(literal, pos)) {
+            throw IllegalArgumentException("Invalid literal at $pos, expected '$literal'")
         }
-        throw IllegalArgumentException("Expected null at $pos")
+        pos += literal.length
+    }
+
+    fun readNull(): Any? {
+        readLiteral("null")
+        return null
+    }
+
+    fun readBoolean(): Boolean = when (peek()) {
+        't' -> {
+            readLiteral("true")
+            true
+        }
+        'f' -> {
+            readLiteral("false")
+            false
+        }
+        else -> throw IllegalArgumentException("Expected boolean at $pos")
     }
 
     fun readAnyValue(): Any? {
@@ -514,140 +1057,97 @@ internal class FastJsonReader(
             '"' -> readString()
             '{' -> readMap()
             '[' -> readList()
-            't' -> {
-                pos += 4
-                true
-            }
-            'f' -> {
-                pos += 5
-                false
-            }
+            't', 'f' -> readBoolean()
             'n' -> readNull()
             else -> readNumber()
         }
     }
 
     private fun readMap(): Map<String, Any?> {
-        expect('{')
-        skipWhitespace()
         val map = LinkedHashMap<String, Any?>()
-        if (peek() != '}') {
-            while (true) {
-                val k = readString()
-                skipWhitespace()
-                expect(':')
-                skipWhitespace()
-                map[k] = readAnyValue()
-                skipWhitespace()
-                if (peek() == ',') {
-                    pos++
-                    skipWhitespace()
-                } else {
-                    break
-                }
-            }
-        }
-        expect('}')
+        readObjectEntries { key -> map[key] = readAnyValue() }
         return map
     }
 
     private fun readList(): List<Any?> {
-        expect('[')
-        skipWhitespace()
         val list = ArrayList<Any?>()
-        if (peek() != ']') {
-            while (true) {
-                list.add(readAnyValue())
-                skipWhitespace()
-                if (peek() == ',') {
-                    pos++
-                    skipWhitespace()
-                } else {
-                    break
-                }
-            }
-        }
-        expect(']')
+        readArrayItems { list.add(readAnyValue()) }
         return list
     }
 
-    private fun readNumber(): Number {
+    /**
+     * Strict JSON number grammar: `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`.
+     * Conversion matches the tree normalizer's JSON scalar conversion
+     * (`intOrNull ?: doubleOrNull`): integers and fraction-less exponent
+     * forms with an integral value normalize to [Int] when they fit
+     * (e.g. `1e2` -> 100), everything else to [Double] (e.g. `3.0`,
+     * `3000000000`).
+     */
+    fun readNumber(): Number {
         val start = pos
-        var isFloat = false
         if (pos < end && input[pos] == '-') pos++
-        while (pos < end) {
-            val c = input[pos]
-            if (c in '0'..'9') {
+        if (pos >= end) throw IllegalArgumentException("Invalid number at $start")
+        when (input[pos]) {
+            '0' -> pos++
+            in '1'..'9' -> {
                 pos++
-            } else if (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
-                isFloat = true
-                pos++
-            } else {
-                break
+                while (pos < end && input[pos] in '0'..'9') pos++
             }
+            else -> throw IllegalArgumentException("Invalid number at $start")
+        }
+        var hasFraction = false
+        var hasExponent = false
+        if (pos < end && input[pos] == '.') {
+            hasFraction = true
+            pos++
+            if (pos >= end || input[pos] !in '0'..'9') {
+                throw IllegalArgumentException("Invalid number fraction at $start")
+            }
+            while (pos < end && input[pos] in '0'..'9') pos++
+        }
+        if (pos < end && (input[pos] == 'e' || input[pos] == 'E')) {
+            hasExponent = true
+            pos++
+            if (pos < end && (input[pos] == '+' || input[pos] == '-')) pos++
+            if (pos >= end || input[pos] !in '0'..'9') {
+                throw IllegalArgumentException("Invalid number exponent at $start")
+            }
+            while (pos < end && input[pos] in '0'..'9') pos++
         }
         val numStr = input.substring(start, pos)
-        if (isFloat) {
-            return numStr.toDouble()
+        return when {
+            hasFraction -> numStr.toDouble()
+            hasExponent -> {
+                val doubleValue = numStr.toDouble()
+                if (doubleValue.isFinite() &&
+                    doubleValue % 1.0 == 0.0 &&
+                    doubleValue >= Int.MIN_VALUE.toDouble() &&
+                    doubleValue <= Int.MAX_VALUE.toDouble()
+                ) {
+                    doubleValue.toInt()
+                } else {
+                    doubleValue
+                }
+            }
+            else -> numStr.toIntOrNull() ?: numStr.toDouble()
         }
-        val longVal = numStr.toLong()
-        return if (longVal in Int.MIN_VALUE..Int.MAX_VALUE) longVal.toInt() else longVal
     }
 
     fun skipValue() {
         skipWhitespace()
         when (peek()) {
             '"' -> skipString()
-            '{' -> {
-                pos++
-                skipWhitespace()
-                if (peek() != '}') {
-                    while (true) {
-                        skipString()
-                        skipWhitespace()
-                        expect(':')
-                        skipValue()
-                        skipWhitespace()
-                        if (peek() == ',') {
-                            pos++
-                            skipWhitespace()
-                        } else {
-                            break
-                        }
-                    }
-                }
-                expect('}')
-            }
-            '[' -> {
-                pos++
-                skipWhitespace()
-                if (peek() != ']') {
-                    while (true) {
-                        skipValue()
-                        skipWhitespace()
-                        if (peek() == ',') {
-                            pos++
-                            skipWhitespace()
-                        } else {
-                            break
-                        }
-                    }
-                }
-                expect(']')
-            }
-            't' -> pos += 4
-            'f' -> pos += 5
-            'n' -> pos += 4
-            else -> {
-                while (pos < end) {
-                    val c = input[pos]
-                    if (c in '0'..'9' || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') {
-                        pos++
-                    } else {
-                        break
-                    }
-                }
-            }
+            '{' -> readObjectEntries { skipValue() }
+            '[' -> readArrayItems { skipValue() }
+            't' -> readLiteral("true")
+            'f' -> readLiteral("false")
+            'n' -> readLiteral("null")
+            else -> readNumber()
         }
+    }
+
+    companion object {
+        /** Maximum JSON container nesting depth accepted by the reader. */
+        const val MAX_DEPTH: Int = 512
     }
 }

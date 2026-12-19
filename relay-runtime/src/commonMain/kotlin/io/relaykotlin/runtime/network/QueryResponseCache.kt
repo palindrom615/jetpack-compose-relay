@@ -22,7 +22,7 @@ import io.relaykotlin.runtime.store.StoreLock
  *
  * Thread-safe: all operations are serialized on an internal lock.
  */
-class QueryResponseCache(
+public class QueryResponseCache(
     private val size: Int = 100,
     private val ttlMs: Long = 60_000L,
     private val clock: () -> Long = { currentTimeMillis() },
@@ -35,7 +35,7 @@ class QueryResponseCache(
     private val lock = StoreLock()
     private val entries = LinkedHashMap<String, CacheEntry>()
 
-    fun get(queryID: String, variables: Map<String, Any?> = emptyMap()): GraphQLResponse? =
+    public fun get(queryID: String, variables: Map<String, Any?> = emptyMap()): GraphQLResponse? =
         lock.withLock {
             val key = cacheKey(queryID, variables)
             val entry = entries.remove(key) ?: return@withLock null
@@ -47,7 +47,7 @@ class QueryResponseCache(
             entry.payload
         }
 
-    fun set(queryID: String, variables: Map<String, Any?> = emptyMap(), payload: GraphQLResponse) {
+    public fun set(queryID: String, variables: Map<String, Any?> = emptyMap(), payload: GraphQLResponse) {
         if (size <= 0) return
         lock.withLock {
             val key = cacheKey(queryID, variables)
@@ -60,7 +60,7 @@ class QueryResponseCache(
         }
     }
 
-    fun clear() {
+    public fun clear() {
         lock.withLock { entries.clear() }
     }
 

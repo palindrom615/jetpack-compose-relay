@@ -31,7 +31,9 @@ val pollDisposable = startDirectedQuery(
 )
 ```
 
-In Compose UI, `useLiveQuery` and `usePollingQuery` wrap `useLazyLoadQuery` with automatic dispose-on-unmount.
+Both `startDirectedQuery` branches perform an initial fetch honoring the `fetchPolicy` argument (default `STORE_OR_NETWORK`): the live branch then applies subscription-transport pushes, the polling branch then refetches every interval. A failed initial/poll fetch reports to `onError` and polling continues; disposing stops either branch. `startPollingQuery` exposes the same initial-fetch `fetchPolicy` directly — pass `STORE_ONLY` when the caller owns the initial load.
+
+In Compose UI, `useLiveQuery` and `usePollingQuery` wrap `useLazyLoadQuery` with automatic dispose-on-unmount; `useLazyLoadQuery` owns the initial fetch there, so both hooks start their live/polling handle with `STORE_ONLY` to avoid a double fetch.
 
 ## 2. `JSResource` and Code-Split Entrypoints
 
@@ -40,5 +42,6 @@ In React Relay (Web), `EntryPoint` pairs `getPreloadProps` with a `JSResource` p
 
 ### Workaround design
 - `RelayEntryPoint<TProps>` + `preloadEntryPoint(...)` own query preloading and store retention without requiring Compose.
-- `LazyEntryPointResource<T>` provides a minimal suspendable, cached resource handle (`load()` / `getIfLoaded()`) that apps can back with Play Feature Delivery, Dagger/Hilt `Lazy<T>`, or Koin lazy modules.
-- Compose's `useEntryPointLoader` + `EntryPointContainer` handle lifecycle and disposal.
+- `LazyEntryPointResource<T>` provides a suspendable, cached resource handle (`load()` / `getIfLoaded()`) that apps can back with Play Feature Delivery, Dagger/Hilt `Lazy<T>`, or Koin lazy modules. Concurrent `load()` calls coalesce onto a single in-flight load (loader invoked once, all callers await the same result); the shared load runs detached from any single caller, so cancelling one caller does not cancel it for the others — and even if every caller cancels, it completes and caches. A failed load is not cached: current awaiters receive the failure and the next `load()` retries.
+- `RelayEntryPoint` accepts an optional `rootResource: LazyEntryPointResource<*>` (the `JSResource` root counterpart): `preloadEntryPoint` starts loading it in parallel with the queries, and the caller awaits the same coalesced load via `preloaded.rootResource?.load()` or renders from `getIfLoaded()`. A kickoff failure is not thrown by `preloadEntryPoint`; it surfaces on the next `load()` await, which retries. Disposing the preloaded entrypoint does not cancel the root load — its cached result stays valid for the next preload.
+- Compose's `useEntryPointLoader` + `EntryPointContainer` handle lifecycle and disposal (the loader goes through `preloadEntryPoint`, so a declared `rootResource` starts loading there too; the container still receives the root composable from the app).

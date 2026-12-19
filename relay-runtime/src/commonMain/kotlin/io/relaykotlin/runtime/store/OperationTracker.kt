@@ -25,13 +25,13 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * Thread-safe: all operations are serialized on an internal lock.
  */
-class OperationTracker {
+public class OperationTracker {
     private val lock = StoreLock()
     private val pendingByOwner = mutableMapOf<OperationDescriptor, MutableStateFlow<Set<OperationDescriptor>>>()
     private val ownersByPending = mutableMapOf<OperationDescriptor, MutableSet<OperationDescriptor>>()
     private val pendingCounts = mutableMapOf<OperationDescriptor, Int>()
 
-    fun update(
+    public fun update(
         pendingOperation: OperationDescriptor,
         affectedOwners: Set<OperationDescriptor>,
     ) {
@@ -47,7 +47,7 @@ class OperationTracker {
         }
     }
 
-    fun complete(pendingOperation: OperationDescriptor) {
+    public fun complete(pendingOperation: OperationDescriptor) {
         lock.withLock {
             val remaining = (pendingCounts[pendingOperation] ?: 0) - 1
             if (remaining > 0) {
@@ -63,11 +63,11 @@ class OperationTracker {
         }
     }
 
-    fun getPendingOperationsAffectingOwner(owner: OperationDescriptor): StateFlow<Set<OperationDescriptor>> =
+    public fun getPendingOperationsAffectingOwner(owner: OperationDescriptor): StateFlow<Set<OperationDescriptor>> =
         lock.withLock {
             pendingByOwner.getOrPut(owner) { MutableStateFlow(emptySet()) }.asStateFlow()
         }
 
-    fun isPending(owner: OperationDescriptor): Boolean =
+    public fun isPending(owner: OperationDescriptor): Boolean =
         lock.withLock { pendingByOwner[owner]?.value?.isNotEmpty() == true }
 }

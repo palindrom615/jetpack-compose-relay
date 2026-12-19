@@ -29,20 +29,20 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-data class ParsedRefetchMetadata(
+public data class ParsedRefetchMetadata(
     val refetchQueryName: String,
     val pagination: PaginationMetadata? = null,
 )
 
-sealed interface ParsedRelayArtifact {
-    data class RequestArtifact(val request: ConcreteRequest) : ParsedRelayArtifact
-    data class FragmentArtifact(
+public sealed interface ParsedRelayArtifact {
+    public data class RequestArtifact(val request: ConcreteRequest) : ParsedRelayArtifact
+    public data class FragmentArtifact(
         val fragment: ReaderFragment,
         val refetchMetadata: ParsedRefetchMetadata? = null,
         val isPlural: Boolean = false,
         val isInline: Boolean = false,
     ) : ParsedRelayArtifact
-    data class SplitOperationArtifact(val operation: NormalizationOperation) : ParsedRelayArtifact
+    public data class SplitOperationArtifact(val operation: NormalizationOperation) : ParsedRelayArtifact
 
     /**
      * `@inline` fragment artifact: the compiler emits only
@@ -51,7 +51,7 @@ sealed interface ParsedRelayArtifact {
      * synthesizes the fragment definition from those spreads when generating
      * a whole artifact directory.
      */
-    data class InlineDataFragmentArtifact(val name: String) : ParsedRelayArtifact
+    public data class InlineDataFragmentArtifact(val name: String) : ParsedRelayArtifact
 }
 
 /**
@@ -65,10 +65,10 @@ sealed interface ParsedRelayArtifact {
  * instead of being silently dropped: a dropped selection would otherwise
  * surface much later as missing data or a handler that never fires.
  */
-object RelayArtifactParser {
+public object RelayArtifactParser {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun parse(content: String): ParsedRelayArtifact {
+    public fun parse(content: String): ParsedRelayArtifact {
         val root = extractRootObject(content)
         val kind = root.optString("kind")
             ?: error("Relay artifact missing 'kind' field")

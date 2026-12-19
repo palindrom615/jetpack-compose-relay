@@ -1,179 +1,180 @@
 == relay-runtime
-relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidHttpTransport.kt:15:class AndroidHttpTransport(
-relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpWebSocketConnector.kt:26:class AndroidOkHttpWebSocketConnector(
-relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:18:class FileRecordSourceStorage(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/RelayInternalApi.kt:19:annotation class RelayInternalApi
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:43:fun <TData> startPollingQuery(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:82:fun <TData> startLiveQuery(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:116:class EntryPointPreloadProps(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:128:class RelayEntryPoint<TProps>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:142:class PreloadedEntryPoint<TProps>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:163:fun <TProps> preloadEntryPoint(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:181:sealed interface QueryDirective {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:194:class DirectedRelayQuery<TData>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:200:fun <TData> RelayQuery<TData>.withLive(): DirectedRelayQuery<TData> =
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:204:fun <TData> RelayQuery<TData>.withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:208:fun <TData> startDirectedQuery(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:240:class LazyEntryPointResource<T>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:22:class PreloadedQuery<TData>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:53:fun <TData> loadQuery(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:32:data class RefetchOptions(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:38:data class LoadMoreOptions(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:43:class RefetchDisposable internal constructor(private val job: Job?) : Disposable {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:101:data class PaginationState(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:119:fun paginationState(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:212:class PaginationController<TKey : FragmentRef<TData>, TData>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:343:class RefetchController<TKey : FragmentRef<TData>, TData>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayEnvironment.kt:61:enum class FetchPolicy {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:67:fun <TData> fetchQueryFlow(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:119:fun commitLocalUpdate(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:161:fun <TData> requestSubscription(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:186:fun <TData> commitMutationDisposable(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:227:fun <TData> requestSubscriptionDisposable(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:268:fun <TData> readClientQuery(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:33:sealed interface RelayLogEvent {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:41:fun interface RelayLogger {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:45:class RelayEnvironmentBuilder {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:98:fun relayEnvironment(block: RelayEnvironmentBuilder.() -> Unit): RelayEnvironment =
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/ConnectionHandler.kt:30:object ConnectionHandler : Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:11:object DeleteRecordHandler : Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:42:object AppendEdgeHandler : Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:70:object PrependEdgeHandler : Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:99:object AppendNodeHandler : Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:120:object PrependNodeHandler : Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:140:object DeleteEdgeHandler : Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:29:interface WebSocketSession {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:35:fun interface WebSocketConnector {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:40:class GraphQLWsException(val payload: String?) :
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:44:class GraphQLWsConnectionException(message: String, cause: Throwable? = null) :
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:75:class GraphQLWsSubscriptionClient(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:38:enum class PersistedQueryMode {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:61:class GraphQLUpload(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:81:object GraphQLJsonCodec {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:262:data class HttpRequestData(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:289:data class HttpResponseData(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:304:class HttpStreamingResponse(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:318:fun interface HttpTransport {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:386:object HttpGraphQLNetwork {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:12:object MultipartIncrementalParser {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:62:class MultipartIncrementalStreamParser(boundary: String = "-") {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:12:data class GraphQLError(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:25:class IncrementalPayload(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:91:enum class GraphQLErrorPolicy { THROW, DELIVER }
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:106:class GraphQLResponseException(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:126:class GraphQLResponse(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:221:class GraphQLHttpException(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:227:fun interface StreamFetchFunction {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:234:fun interface FetchFunction {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:241:fun interface SubscribeFunction {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:248:class Network(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/QueryResponseCache.kt:25:class QueryResponseCache(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:5:enum class OperationKind {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:11:data class RequestParameters(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:20:data class ConcreteRequest(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:28:sealed interface ReaderArgument {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:35:sealed interface ReaderArgumentDefinition {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:42:enum class CatchTo {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:47:sealed interface RelayResult<out T> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:59:enum class RequiredAction {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:65:class RequiredFieldMissingException(val path: String) :
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:68:sealed interface ReaderSelection {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:187:data class ReaderFragment(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:196:sealed interface NormalizationArgument {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:203:data class NormalizationArgumentDefinition(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:208:sealed interface NormalizationSelection {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:317:data class NormalizationOperation(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:329:interface FragmentRef<out TData> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:334:data class DefaultFragmentRef<out TData>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:339:interface RelayQuery<TData> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:344:interface RelayMutation<TData> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:349:interface RelaySubscription<TData> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:354:interface RelayFragment<TKey : FragmentRef<TData>, TData> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:359:data class PaginationMetadata(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:376:interface RelayRefetchableFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:380:interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefetchableFragment<TKey, TData> {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:391:object PossibleTypesRegistry {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:434:fun matchesInlineFragmentType(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/MissingFieldHandler.kt:10:interface MissingFieldHandler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/MissingFieldHandler.kt:29:object NodeMissingFieldHandler : MissingFieldHandler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/MissingFieldHandler.kt:49:fun <TKey : FragmentRef<TData>, TData> readInlineData(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/OperationTracker.kt:28:class OperationTracker {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:3:typealias DataID = String
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:15:fun generateClientID(id: DataID, storageKey: String, index: Int? = null): DataID {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:31:fun generateUniqueClientID(): DataID = localIDLock.withLock {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:43:sealed interface RecordValue {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:58:data class Record(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:175:class OverlayRecordSource(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:217:object StorageKey {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RecycleNodesInto.kt:9:fun recycleNodesInto(prevData: Any?, nextData: Any?): Any? {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayPublishQueue.kt:29:class RelayPublishQueue(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:13:data class SingularReaderSelector(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:26:class MissingFragmentDataException(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:34:data class Snapshot(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:46:class RelayReader(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResolverRegistry.kt:9:fun interface RelayResolverFunction {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResolverRegistry.kt:14:class MissingRelayResolverException(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResolverRegistry.kt:42:class RelayResolverRegistry {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:19:class RecordProxy(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:126:class RecordSourceProxy(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:163:data class HandleFieldPayload(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:181:interface Handler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:185:fun interface HandlerProvider {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:193:class RelayResponseNormalizer(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:12:fun interface Disposable {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:26:fun interface GcScheduler {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:40:enum class Availability {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:46:data class OperationDescriptor(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:56:fun interface OptimisticUpdate {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:76:class RelayStore(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStorePersistence.kt:34:object RelayStorePersistence {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/ScalarCodecs.kt:15:class ScalarCodec<T : Any>(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/ScalarCodecs.kt:30:class ScalarCodecRegistry {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/StreamingJsonNormalizer.kt:22:class StreamingJsonNormalizer(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:18:data class PendingOperation(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:25:class PendingSubscription internal constructor(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:45:class MockFunctions {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:172:class RelayMockEnvironment internal constructor(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:179:fun createMockEnvironment(
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:203:object MockPayloadGenerator {
-relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkHttpTransport.kt:16:class JdkHttpTransport(
-relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkWebSocketConnector.kt:17:class JdkWebSocketConnector(
-relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:18:class FileRecordSourceStorage(
+relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidHttpTransport.kt:public class AndroidHttpTransport(
+relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpWebSocketConnector.kt:public class AndroidOkHttpWebSocketConnector(
+relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:public class FileRecordSourceStorage(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/RelayInternalApi.kt:public annotation class RelayInternalApi
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> startPollingQuery(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> startLiveQuery(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class EntryPointPreloadProps(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class RelayEntryPoint<TProps>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class PreloadedEntryPoint<TProps>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TProps> preloadEntryPoint(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public sealed interface QueryDirective {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public data class DirectedRelayQuery<TData>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> RelayQuery<TData>.withLive(): DirectedRelayQuery<TData> =
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> RelayQuery<TData>.withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> startDirectedQuery(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class LazyEntryPointResource<T>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:public class PreloadedQuery<TData>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:public fun <TData> loadQuery(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:public data class RefetchOptions(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:public data class LoadMoreOptions(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:public class RefetchDisposable internal constructor(private val job: Job?) : Disposable {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:public data class PaginationState(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:public fun paginationState(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:public class PaginationController<TKey : FragmentRef<TData>, TData>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:public class RefetchController<TKey : FragmentRef<TData>, TData>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayEnvironment.kt:public enum class FetchPolicy {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:public fun <TData> fetchQueryFlow(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:public fun commitLocalUpdate(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:public fun <TData> requestSubscription(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:public fun <TData> commitMutationDisposable(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:public fun <TData> requestSubscriptionDisposable(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayImperativeApi.kt:public fun <TData> readClientQuery(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:public sealed interface RelayLogEvent {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:public fun interface RelayLogger {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:public class RelayEnvironmentBuilder {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RelayLogger.kt:public fun relayEnvironment(block: RelayEnvironmentBuilder.() -> Unit): RelayEnvironment =
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/ConnectionHandler.kt:public object ConnectionHandler : Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:public object DeleteRecordHandler : Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:public object AppendEdgeHandler : Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:public object PrependEdgeHandler : Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:public object AppendNodeHandler : Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:public object PrependNodeHandler : Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeMutationHandlers.kt:public object DeleteEdgeHandler : Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public interface WebSocketSession {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public fun interface WebSocketConnector {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class GraphQLWsException(public val payload: String?) :
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class GraphQLWsConnectionException(message: String, cause: Throwable? = null) :
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class GraphQLWsSubscriptionClient(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public enum class PersistedQueryMode {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public class GraphQLUpload(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public object GraphQLJsonCodec {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public data class HttpRequestData(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public data class HttpResponseData(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public class HttpStreamingResponse(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public fun interface HttpTransport {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public object HttpGraphQLNetwork {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:public object MultipartIncrementalParser {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:public class MultipartIncrementalStreamParser(boundary: String = "-") {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public data class GraphQLError(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class IncrementalPayload(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public enum class GraphQLErrorPolicy { THROW, DELIVER }
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class GraphQLResponseException(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class GraphQLResponse(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class GraphQLHttpException(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public fun interface StreamFetchFunction {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public fun interface FetchFunction {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public fun interface SubscribeFunction {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class Network(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/QueryResponseCache.kt:public class QueryResponseCache(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public enum class OperationKind {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class RequestParameters(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class ConcreteRequest(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public sealed interface ReaderArgument {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public sealed interface ReaderArgumentDefinition {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public enum class CatchTo {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public sealed interface RelayResult<out T> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public enum class RequiredAction {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public class RequiredFieldMissingException(public val path: String) :
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public sealed interface ReaderSelection {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class ReaderFragment(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public sealed interface NormalizationArgument {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class NormalizationArgumentDefinition(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public sealed interface NormalizationSelection {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class NormalizationOperation(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public interface FragmentRef<out TData> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class DefaultFragmentRef<out TData>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public interface RelayQuery<TData> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public interface RelayMutation<TData> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public interface RelaySubscription<TData> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public interface RelayFragment<TKey : FragmentRef<TData>, TData> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class PaginationMetadata(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public interface RelayRefetchableFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefetchableFragment<TKey, TData> {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public object PossibleTypesRegistry {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public fun matchesInlineFragmentType(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/MissingFieldHandler.kt:public interface MissingFieldHandler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/MissingFieldHandler.kt:public object NodeMissingFieldHandler : MissingFieldHandler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/MissingFieldHandler.kt:public fun <TKey : FragmentRef<TData>, TData> readInlineData(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/OperationTracker.kt:public class OperationTracker {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:public typealias DataID = String
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:public fun generateClientID(id: DataID, storageKey: String, index: Int? = null): DataID {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:public fun generateUniqueClientID(): DataID = localIDLock.withLock {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:public sealed interface RecordValue {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:public data class Record(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:public class OverlayRecordSource(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/Record.kt:public object StorageKey {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RecycleNodesInto.kt:public fun recycleNodesInto(prevData: Any?, nextData: Any?): Any? {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayPublishQueue.kt:public class RelayPublishQueue(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:public data class SingularReaderSelector(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:public class MissingFragmentDataException(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:public data class Snapshot(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayReader.kt:public class RelayReader(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResolverRegistry.kt:public fun interface RelayResolverFunction {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResolverRegistry.kt:public class MissingRelayResolverException(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResolverRegistry.kt:public class RelayResolverRegistry {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:public class RecordProxy(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:public class RecordSourceProxy(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:public data class HandleFieldPayload(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:public interface Handler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:public fun interface HandlerProvider {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayResponseNormalizer.kt:public class RelayResponseNormalizer(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:public fun interface Disposable {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:public fun interface GcScheduler {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:public enum class Availability {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:public data class OperationDescriptor(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:public fun interface OptimisticUpdate {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStore.kt:public class RelayStore(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/RelayStorePersistence.kt:public object RelayStorePersistence {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/ScalarCodecs.kt:public class ScalarCodec<T : Any>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/ScalarCodecs.kt:public class ScalarCodecRegistry {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/StreamingJsonNormalizer.kt:public data class StreamingNormalizationResult(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/store/StreamingJsonNormalizer.kt:public class StreamingJsonNormalizer(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public data class PendingOperation(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public class PendingSubscription internal constructor(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public class MockFunctions {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public class RelayMockEnvironment internal constructor(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public fun createMockEnvironment(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public object MockPayloadGenerator {
+relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkHttpTransport.kt:public class JdkHttpTransport(
+relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkWebSocketConnector.kt:public class JdkWebSocketConnector(
+relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:public class FileRecordSourceStorage(
 == relay-compose
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:9:public val LocalRelayEnvironment: ProvidableCompositionLocal<RelayEnvironment> = staticCompositionLocalOf<RelayEnvironment> {
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:14:public fun RelayEnvironmentProvider(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:24:public fun useRelayEnvironment(): RelayEnvironment = LocalRelayEnvironment.current
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseClientQuery.kt:26:public fun <TData> useClientQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:28:public fun <TKey : FragmentRef<TData>, TData> useFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:41:public fun <TKey : FragmentRef<TData>, TData> useFragmentOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:19:public sealed interface QueryResult<out TData> {
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:42:public fun <TData> useLazyLoadQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:26:public fun <TData> usePollingQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:53:public fun <TData> useLiveQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:74:public class EntryPointLoader<TProps>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:87:public fun <TProps> useEntryPointLoader(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:125:public fun <TProps> EntryPointContainer(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:15:public data class MutationConfig<TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:24:public typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:27:public data class MutationResult<TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:48:public fun <TData> useMutation(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:57:public fun <TData> useMutationState(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:19:public data class PaginationResult<out TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:56:public fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:88:public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:24:public fun <TKey : FragmentRef<TData>, TData> usePluralFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:33:public fun <TKey : FragmentRef<TData>, TData> usePluralFragmentOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:21:public typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.PreloadedQuery<TData>
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:26:public fun <TData> loadQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:39:public fun <TData> usePreloadedQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:15:public data class QueryLoader<TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:46:public fun <TData> useQueryLoader(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:17:public typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:20:public data class RefetchableResult<out TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:45:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:68:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:106:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseSubscription.kt:26:public fun <TData> useSubscription(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:public val LocalRelayEnvironment: ProvidableCompositionLocal<RelayEnvironment> = staticCompositionLocalOf<RelayEnvironment> {
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:public fun RelayEnvironmentProvider(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:public fun useRelayEnvironment(): RelayEnvironment = LocalRelayEnvironment.current
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseClientQuery.kt:public fun <TData> useClientQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:public fun <TKey : FragmentRef<TData>, TData> useFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:public fun <TKey : FragmentRef<TData>, TData> useFragmentOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:public sealed interface QueryResult<out TData> {
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:public fun <TData> useLazyLoadQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:public fun <TData> usePollingQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:public fun <TData> useLiveQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:public class EntryPointLoader<TProps>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:public fun <TProps> useEntryPointLoader(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:public fun <TProps> EntryPointContainer(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:public data class MutationConfig<TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:public typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:public data class MutationResult<TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:public fun <TData> useMutation(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:public fun <TData> useMutationState(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:public data class PaginationResult<out TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:public fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:public fun <TKey : FragmentRef<TData>, TData> usePluralFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:public fun <TKey : FragmentRef<TData>, TData> usePluralFragmentOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:public typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.PreloadedQuery<TData>
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:public fun <TData> loadQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:public fun <TData> usePreloadedQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:public data class QueryLoader<TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:public fun <TData> useQueryLoader(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:public typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:public data class RefetchableResult<out TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseSubscription.kt:public fun <TData> useSubscription(
 == relay-compiler-adapter
 == relay-gradle-plugin
 == relay-network-okhttp

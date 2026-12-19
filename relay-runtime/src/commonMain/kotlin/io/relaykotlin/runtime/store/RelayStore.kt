@@ -9,8 +9,8 @@ import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationSelection
 import io.relaykotlin.runtime.query.matchesInlineFragmentType
 
-fun interface Disposable {
-    fun dispose()
+public fun interface Disposable {
+    public fun dispose()
 }
 
 /**
@@ -23,8 +23,8 @@ fun interface Disposable {
  * scheduler, this store defaults to manual GC (release buffer defaults
  * to 10 on both sides since loop2 L2-5).
  */
-fun interface GcScheduler {
-    fun schedule(task: () -> Unit)
+public fun interface GcScheduler {
+    public fun schedule(task: () -> Unit)
 }
 
 /**
@@ -37,13 +37,13 @@ fun interface GcScheduler {
  *   `STORE_OR_NETWORK` must refetch.
  * - [MISSING]: some required data is absent (takes precedence over [STALE]).
  */
-enum class Availability {
+public enum class Availability {
     AVAILABLE,
     STALE,
     MISSING,
 }
 
-data class OperationDescriptor(
+public data class OperationDescriptor(
     val request: ConcreteRequest,
     val variables: Map<String, Any?> = emptyMap(),
     val root: SingularReaderSelector = SingularReaderSelector(
@@ -53,11 +53,11 @@ data class OperationDescriptor(
     ),
 )
 
-fun interface OptimisticUpdate {
-    fun apply(store: RecordSourceProxy)
+public fun interface OptimisticUpdate {
+    public fun apply(store: RecordSourceProxy)
 }
 
-const val INVALIDATED_AT_KEY: String = "__invalidated_at"
+public const val INVALIDATED_AT_KEY: String = "__invalidated_at"
 
 /**
  * Relay Normalized Store with:
@@ -73,26 +73,26 @@ const val INVALIDATED_AT_KEY: String = "__invalidated_at"
  * copies, never live references. User updaters run under the lock (they may
  * re-enter reads on the same thread) and must be pure and non-blocking.
  */
-class RelayStore(
+public class RelayStore(
     initialSource: RecordSource = RecordSource(),
     private val missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler),
     /**
      * Release-buffer size; relay-runtime JS defaults to 10 recently
      * released queries retained against GC (loop2 L2-5; was 0).
      */
-    val gcReleaseBufferSize: Int = 10,
+    public val gcReleaseBufferSize: Int = 10,
     /**
      * relay-runtime `queryCacheExpirationTime` equivalent: retained
      * operations stop protecting records from GC this many milliseconds
      * after retain. Null (default) = never expire, as in JS when unset.
      */
-    val queryCacheExpirationTimeMillis: Long? = null,
+    public val queryCacheExpirationTimeMillis: Long? = null,
     /** Clock for [queryCacheExpirationTimeMillis]; injectable for tests. */
     private val clock: () -> Long = { currentTimeMillis() },
     /** Relay Resolver implementations read by [RelayReader]; see [RelayResolverRegistry]. */
-    val relayResolvers: RelayResolverRegistry = RelayResolverRegistry(),
+    public val relayResolvers: RelayResolverRegistry = RelayResolverRegistry(),
     /** Typed custom-scalar codecs; see [ScalarCodecRegistry]. */
-    val scalarCodecs: ScalarCodecRegistry = ScalarCodecRegistry(),
+    public val scalarCodecs: ScalarCodecRegistry = ScalarCodecRegistry(),
     /** When set, retain disposal schedules GC; see [GcScheduler]. */
     private val gcScheduler: GcScheduler? = null,
 ) {
@@ -156,11 +156,11 @@ class RelayStore(
     private var changeVersionCounter: Long = 0L
 
     @RelayInternalApi
-    val changeVersion: Long get() = lock.withLock { changeVersionCounter }
+    public val changeVersion: Long get() = lock.withLock { changeVersionCounter }
 
     /** [lookup] plus the [changeVersion] the snapshot was read at, atomically. */
     @RelayInternalApi
-    fun lookupWithVersion(selector: SingularReaderSelector): Pair<Snapshot, Long> =
+    public fun lookupWithVersion(selector: SingularReaderSelector): Pair<Snapshot, Long> =
         lock.withLock {
             RelayReader(currentSource(), missingFieldHandlers, relayResolvers)
                 .read(selector) to changeVersionCounter
@@ -174,7 +174,7 @@ class RelayStore(
      * works on it directly and call [RelayPublishQueue.run] to batch them
      * into one merge + one notification round.
      */
-    val publishQueue: RelayPublishQueue = RelayPublishQueue(this)
+    public val publishQueue: RelayPublishQueue = RelayPublishQueue(this)
 
     /**
      * Observability hooks wired by `RelayEnvironment` to its logger
@@ -246,7 +246,7 @@ class RelayStore(
      * refetch solely because of invalidation; the next fetch-policy
      * evaluation (mount, fetchKey/variables change, refetch) observes it.
      */
-    fun invalidateStore() {
+    public fun invalidateStore() {
         lock.withLock {
             globalEpoch++
             globalInvalidatedAt = globalEpoch
@@ -259,11 +259,11 @@ class RelayStore(
      * that includes it) clears the stale mark. Equivalent to
      * `commitUpdate { it.get(dataID)?.invalidateRecord() }`.
      */
-    fun invalidateRecord(dataID: DataID) {
+    public fun invalidateRecord(dataID: DataID) {
         commitUpdate { proxy -> proxy.get(dataID)?.invalidateRecord() }
     }
 
-    fun publish(source: RecordSource) {
+    public fun publish(source: RecordSource) {
         publishQueue.commitSource(source)
         publishQueue.run()
     }
@@ -304,7 +304,7 @@ class RelayStore(
     }
 
     /** Snapshot of currently retained operations (mounted/preloaded/in-flight). */
-    fun retainedOperationsSnapshot(): List<OperationDescriptor> =
+    public fun retainedOperationsSnapshot(): List<OperationDescriptor> =
         lock.withLock { retainedOperations.map { it.operation } }
 
     /**
@@ -314,7 +314,7 @@ class RelayStore(
      * replaces its optimistic update without subscribers ever observing an
      * intermediate revert to the pre-mutation value.
      */
-    fun publishReplacingOptimistic(update: OptimisticUpdate, source: RecordSource) {
+    public fun publishReplacingOptimistic(update: OptimisticUpdate, source: RecordSource) {
         publishQueue.run()
         var publishedCount = 0
         val callbacksToFire = lock.withLock {
@@ -340,7 +340,7 @@ class RelayStore(
      * Atomically removes [update] and applies a local [updater] to the base
      * source (mutation completed without data but with an updater).
      */
-    fun commitUpdateReplacingOptimistic(
+    public fun commitUpdateReplacingOptimistic(
         update: OptimisticUpdate,
         updater: (RecordSourceProxy) -> Unit,
     ) {
@@ -475,7 +475,7 @@ class RelayStore(
         return applied
     }
 
-    fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
+    public fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
         publishQueue.commitUpdate(updater)
         publishQueue.run()
     }
@@ -509,11 +509,11 @@ class RelayStore(
         return updatedIDs
     }
 
-    fun lookup(selector: SingularReaderSelector): Snapshot = lock.withLock {
+    public fun lookup(selector: SingularReaderSelector): Snapshot = lock.withLock {
         RelayReader(currentSource(), missingFieldHandlers, relayResolvers).read(selector)
     }
 
-    fun check(operation: OperationDescriptor): Availability =
+    public fun check(operation: OperationDescriptor): Availability =
         checkAndLookup(operation).first
 
     /**
@@ -522,7 +522,7 @@ class RelayStore(
      * paid check's internal lookup plus its own lookup per mount).
      */
     @RelayInternalApi
-    fun checkAndLookup(
+    public fun checkAndLookup(
         operation: OperationDescriptor,
     ): Pair<Availability, Snapshot> = lock.withLock {
         val source = currentSource()
@@ -562,7 +562,7 @@ class RelayStore(
         Availability.AVAILABLE to snapshot
     }
 
-    fun subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable {
+    public fun subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable {
         val sub = Subscription(snapshot, callback)
         lock.withLock {
             subscribers.add(sub)
@@ -611,7 +611,7 @@ class RelayStore(
         }
     }
 
-    fun retain(operation: OperationDescriptor): Disposable {
+    public fun retain(operation: OperationDescriptor): Disposable {
         lock.withLock {
             releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
             retainedOperations.add(RetainedOperation(operation, clock()))
@@ -657,7 +657,7 @@ class RelayStore(
      * Holds GC: scheduled runs are deferred until every hold is disposed
      * (relay-runtime `holdGC`). Manual [gc] still runs immediately.
      */
-    fun holdGC(): Disposable {
+    public fun holdGC(): Disposable {
         lock.withLock { gcHoldCounter++ }
         var disposed = false
         return Disposable {
@@ -681,7 +681,7 @@ class RelayStore(
      * without a scheduler (manual [gc] only), while held (deferred to
      * hold release), or while a run is already scheduled.
      */
-    fun scheduleGC() {
+    public fun scheduleGC() {
         val scheduler = gcScheduler ?: return
         val shouldSchedule = lock.withLock {
             when {
@@ -721,7 +721,7 @@ class RelayStore(
      * source) and runs when the last optimistic update ends, if a
      * scheduler is configured or [gc] is called again.
      */
-    fun gc() {
+    public fun gc() {
         val remaining = lock.withLock {
             if (optimisticUpdates.isNotEmpty()) {
                 gcPending = true
@@ -1100,7 +1100,7 @@ class RelayStore(
      * Updaters must still be pure: a base write invalidates the cache
      * and the next read re-applies each layer once.
      */
-    fun applyOptimisticUpdate(update: OptimisticUpdate): Disposable {
+    public fun applyOptimisticUpdate(update: OptimisticUpdate): Disposable {
         val callbacksToFire = lock.withLock {
             val previousSource = currentSource()
             val candidate = OverlayRecordSource(previousSource)
@@ -1148,7 +1148,7 @@ class RelayStore(
      * never mutate the snapshot (parity item 20; previously this returned
      * the live source when no optimistic update was active).
      */
-    fun getRecordSourceSnapshot(): RecordSource = lock.withLock {
+    public fun getRecordSourceSnapshot(): RecordSource = lock.withLock {
         RecordSource(currentSource().entries())
     }
 
@@ -1157,7 +1157,7 @@ class RelayStore(
      * payloads normalize against this so optimistic values never leak into
      * the base store or into server updaters' reads.
      */
-    fun getBaseRecordSourceSnapshot(): RecordSource = lock.withLock {
+    public fun getBaseRecordSourceSnapshot(): RecordSource = lock.withLock {
         RecordSource(baseSource.entries())
     }
 
@@ -1187,7 +1187,7 @@ class RelayStore(
      * exported. Restore with [importSnapshot] or [restoreSnapshot]; see
      * [RelayStorePersistence] for format/fidelity details.
      */
-    fun exportSnapshot(): String =
+    public fun exportSnapshot(): String =
         RelayStorePersistence.serialize(getBaseRecordSourceSnapshot(), scalarCodecs)
 
     /**
@@ -1198,7 +1198,7 @@ class RelayStore(
      * subscribers are notified with the hydrated state. Throws on
      * malformed or unsupported-version input without changing the store.
      */
-    fun importSnapshot(snapshotJson: String) {
+    public fun importSnapshot(snapshotJson: String) {
         val imported = RelayStorePersistence.deserialize(snapshotJson, scalarCodecs)
         val (callbacksToFire, importedCount) = lock.withLock {
             baseSource.replaceAll(imported)
@@ -1230,7 +1230,7 @@ class RelayStore(
     /**
      * Pretty-prints the current normalized store state for Logcat / debugging.
      */
-    fun dumpDebugString(): String = buildString {
+    public fun dumpDebugString(): String = buildString {
         val snap = getRecordSourceSnapshot()
         appendLine("=== RelayStore (${snap.size()} records) ===")
         for ((id, record) in snap.entries().entries.sortedBy { it.key }) {
@@ -1304,13 +1304,13 @@ class RelayStore(
         return pending
     }
 
-    companion object {
+    public companion object {
         /**
          * Creates a store hydrated from a snapshot produced by
          * [exportSnapshot] (or a legacy unversioned snapshot) — the
          * cold-start / SSR hydration entry point (parity item 22).
          */
-        fun restoreSnapshot(
+        public fun restoreSnapshot(
             snapshotJson: String,
             gcReleaseBufferSize: Int = 10,
             scalarCodecs: ScalarCodecRegistry = ScalarCodecRegistry(),

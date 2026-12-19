@@ -4,6 +4,9 @@ package io.relaykotlin.runtime.network
 
 import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.query.RequestParameters
+import io.relaykotlin.runtime.store.FastJsonReader
+import io.relaykotlin.runtime.store.readGraphQLErrors
+import io.relaykotlin.runtime.store.readIncrementalPayloads
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +38,7 @@ import kotlin.random.Random
  * server already has the document, so sending the text too defeats
  * persistence and some servers reject id/text mismatches.
  */
-enum class PersistedQueryMode {
+public enum class PersistedQueryMode {
     /** `{"doc_id": id, "operationName": ..., "variables": ...}`; query text only when there is no id. */
     DOC_ID_ONLY,
 
@@ -58,10 +61,10 @@ enum class PersistedQueryMode {
  * extracts uploads, nulls their variable slots, and sends
  * `operations`/`map`/file parts as `multipart/form-data`.
  */
-class GraphQLUpload(
-    val fileName: String,
-    val contentType: String = "application/octet-stream",
-    val bytes: ByteArray,
+public class GraphQLUpload(
+    public val fileName: String,
+    public val contentType: String = "application/octet-stream",
+    public val bytes: ByteArray,
 ) {
     override fun equals(other: Any?): Boolean =
         other is GraphQLUpload && fileName == other.fileName &&
@@ -77,11 +80,17 @@ class GraphQLUpload(
 /**
  * Encodes GraphQL HTTP requests and decodes standard GraphQL JSON
  * responses (`data`, `errors`, `incremental`, `hasNext`, `extensions`).
+ *
+ * Decoding raw response **text** (loop4 L4-2) does not build a JSON tree:
+ * [decodeResponse] wraps the text as [GraphQLResponse.rawJson] and the
+ * environment streams it into records; envelope fields and the [data]
+ * Map materialize lazily on first read. Decoding an already-parsed
+ * [JsonObject] keeps the item-25 tree representation.
  */
-object GraphQLJsonCodec {
+public object GraphQLJsonCodec {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun encodeRequest(
+    public fun encodeRequest(
         params: RequestParameters,
         variables: Map<String, Any?>,
         persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
@@ -93,7 +102,7 @@ object GraphQLJsonCodec {
         )
 
     /** Batch request body: a JSON array of operation objects. */
-    fun encodeBatchRequest(
+    public fun encodeBatchRequest(
         operations: List<Pair<RequestParameters, Map<String, Any?>>>,
         persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
     ): String = json.encodeToString(
@@ -103,15 +112,36 @@ object GraphQLJsonCodec {
         }),
     )
 
-    /** Batch response body: a JSON array of GraphQL responses, in request order. */
-    fun decodeBatchResponse(jsonText: String): List<GraphQLResponse> =
-        json.parseToJsonElement(jsonText).jsonArray.map { decodeResponse(it.jsonObject) }
+    /**
+     * Batch response body: a JSON array of GraphQL responses, in request
+     * order. Each element is carried as its raw JSON slice (loop4 L4-2);
+     * the array structure and every element's grammar are validated by
+     * the scan, but no element tree is built.
+     */
+    public fun decodeBatchResponse(jsonText: String): List<GraphQLResponse> {
+        val reader = FastJsonReader(jsonText)
+        reader.skipWhitespace()
+        val responses = mutableListOf<GraphQLResponse>()
+        reader.readArrayItems {
+            reader.skipWhitespace()
+            if (reader.peek() != '{') {
+                throw IllegalArgumentException(
+                    "Batched GraphQL response entry must be an object at ${reader.pos}",
+                )
+            }
+            val start = reader.pos
+            reader.skipValue()
+            responses.add(GraphQLResponse(rawJson = jsonText.substring(start, reader.pos)))
+        }
+        reader.expectEnd()
+        return responses
+    }
 
     /**
      * GET query string (`operationName`, `doc_id`/`query`, `variables`,
      * APQ `extensions`), percent-encoded. Variables/extensions are JSON.
      */
-    fun encodeGetQueryString(
+    public fun encodeGetQueryString(
         params: RequestParameters,
         variables: Map<String, Any?>,
         persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
@@ -172,8 +202,161 @@ object GraphQLJsonCodec {
         return JsonObject(map)
     }
 
-    fun decodeResponse(jsonText: String): GraphQLResponse =
+    /**
+     * Wraps raw response JSON text without decoding it (loop4 L4-2).
+     * Only the leading object brace is checked here; full grammar
+     * validation happens when the environment streams the text (or when
+     * envelope/[GraphQLResponse.data] are first read), failing with
+     * [IllegalArgumentException] carrying the input position. A duplicate
+     * top-level `"data"` key is rejected on that path, unlike tree
+     * decoding's last-wins.
+     */
+    public fun decodeResponse(jsonText: String): GraphQLResponse {
+        val first = jsonText.firstOrNull { it != ' ' && it != '\t' && it != '\r' && it != '\n' }
+        require(first == '{') {
+            "GraphQL response must be a JSON object, got: ${jsonText.take(80)}"
+        }
+        return GraphQLResponse(rawJson = jsonText)
+    }
+
+    /**
+     * Tree-decoding fallback for raw response text (environment flag
+     * `useStreamingJsonNormalization = false`): the pre-L4-2
+     * kotlinx.serialization path, including its exception type and
+     * duplicate-key last-wins behavior.
+     */
+    internal fun decodeResponseTree(jsonText: String): GraphQLResponse =
         decodeResponse(json.parseToJsonElement(jsonText).jsonObject)
+
+    /**
+     * One scan of a raw response envelope: materializes
+     * `errors`/`incremental`/`hasNext`/`extensions` and records whether a
+     * non-null `data` object is present, skipping the `data` subtree
+     * without allocating its tree. Semantics mirror
+     * `StreamingJsonNormalizer.normalizeResponseJson`'s envelope handling
+     * (shared readers; duplicate `"data"` rejected, other duplicate keys
+     * last-wins).
+     */
+    internal fun scanRawEnvelope(jsonText: String): RawResponseEnvelope {
+        val reader = FastJsonReader(jsonText)
+        reader.skipWhitespace()
+        var errors: List<GraphQLError>? = null
+        var incremental: List<IncrementalPayload>? = null
+        var hasNext = false
+        var extensions: Map<String, Any?>? = null
+        var hasData = false
+        var seenData = false
+        reader.readObjectEntries { key ->
+            when (key) {
+                "data" -> {
+                    if (seenData) {
+                        throw IllegalArgumentException(
+                            "Duplicate \"data\" key in GraphQL response envelope",
+                        )
+                    }
+                    seenData = true
+                    hasData = reader.peek() == '{'
+                    reader.skipValue()
+                }
+                "errors" -> errors = readGraphQLErrors(reader)
+                "incremental" -> incremental = readIncrementalPayloads(reader)
+                "hasNext" -> hasNext = when (reader.peek()) {
+                    't', 'f' -> reader.readBoolean()
+                    else -> {
+                        reader.skipValue()
+                        false
+                    }
+                }
+                "extensions" -> extensions = if (reader.peek() == '{') {
+                    @Suppress("UNCHECKED_CAST")
+                    reader.readAnyValue() as Map<String, Any?>
+                } else {
+                    reader.skipValue()
+                    null
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.expectEnd()
+        return RawResponseEnvelope(errors, incremental, hasNext, extensions, hasData)
+    }
+
+    /**
+     * Early-exit `data`-presence check for raw response text: scans
+     * top-level keys, skipping values, and stops at the `data` key
+     * (usually first) without decoding its subtree or validating the
+     * rest of the envelope — full validation happens in normalization /
+     * [scanRawEnvelope]. When no `data` key exists the whole envelope is
+     * scanned and trailing garbage is rejected.
+     */
+    internal fun rawHasData(jsonText: String): Boolean {
+        val reader = FastJsonReader(jsonText)
+        reader.skipWhitespace()
+        reader.expect('{')
+        reader.skipWhitespace()
+        if (reader.peek() == '}') {
+            reader.pos++
+            reader.expectEnd()
+            return false
+        }
+        while (true) {
+            val key = reader.readString()
+            reader.skipWhitespace()
+            reader.expect(':')
+            reader.skipWhitespace()
+            if (key == "data") return reader.peek() == '{'
+            reader.skipValue()
+            reader.skipWhitespace()
+            when (reader.peek()) {
+                ',' -> {
+                    reader.pos++
+                    reader.skipWhitespace()
+                }
+                '}' -> {
+                    reader.pos++
+                    reader.expectEnd()
+                    return false
+                }
+                else -> throw IllegalArgumentException(
+                    "Expected ',' or '}' at ${reader.pos}",
+                )
+            }
+        }
+    }
+
+    /**
+     * Materializes the `data` object of raw response text as a plain Map
+     * (only when a caller reads [GraphQLResponse.data] or a mutation
+     * updater receives it). The rest of the envelope is grammar-validated
+     * by skipping; duplicate `"data"` is rejected, matching streaming.
+     */
+    internal fun decodeRawDataMap(jsonText: String): Map<String, Any?>? {
+        val reader = FastJsonReader(jsonText)
+        reader.skipWhitespace()
+        var data: Map<String, Any?>? = null
+        var seenData = false
+        reader.readObjectEntries { key ->
+            if (key == "data") {
+                if (seenData) {
+                    throw IllegalArgumentException(
+                        "Duplicate \"data\" key in GraphQL response envelope",
+                    )
+                }
+                seenData = true
+                data = if (reader.peek() == '{') {
+                    @Suppress("UNCHECKED_CAST")
+                    reader.readAnyValue() as Map<String, Any?>
+                } else {
+                    reader.skipValue()
+                    null
+                }
+            } else {
+                reader.skipValue()
+            }
+        }
+        reader.expectEnd()
+        return data
+    }
 
     /**
      * Decodes an already-parsed response object (e.g. a graphql-ws frame
@@ -182,7 +365,7 @@ object GraphQLJsonCodec {
      * (parity item 25); their Map forms materialize lazily on access.
      */
     @OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
-    fun decodeResponse(root: JsonObject): GraphQLResponse {
+    public fun decodeResponse(root: JsonObject): GraphQLResponse {
         val dataJson = root["data"]?.takeUnless { it is JsonNull } as? JsonObject
 
         val errors = parseErrors(root["errors"])
@@ -259,7 +442,7 @@ object GraphQLJsonCodec {
 }
 
 /** Raw HTTP request handed to [HttpTransport.execute]. */
-data class HttpRequestData(
+public data class HttpRequestData(
     val method: String,
     val url: String,
     val headers: Map<String, String>,
@@ -286,7 +469,7 @@ data class HttpRequestData(
 }
 
 /** Raw HTTP response: status/headers are exposed on [GraphQLResponse]. */
-data class HttpResponseData(
+public data class HttpResponseData(
     val status: Int?,
     val headers: Map<String, List<String>>,
     val body: String,
@@ -301,11 +484,11 @@ data class HttpResponseData(
  * underlying response; call [close] instead when the body will not be
  * collected at all (e.g. a 401 retry discards the first response).
  */
-class HttpStreamingResponse(
-    val status: Int?,
-    val headers: Map<String, List<String>>,
-    val body: Flow<ByteArray>,
-    val close: () -> Unit = {},
+public class HttpStreamingResponse(
+    public val status: Int?,
+    public val headers: Map<String, List<String>>,
+    public val body: Flow<ByteArray>,
+    public val close: () -> Unit = {},
 )
 
 /**
@@ -315,21 +498,21 @@ class HttpStreamingResponse(
  * return non-2xx bodies instead of throwing (the network layer decides
  * between GraphQL-errors delivery and [GraphQLHttpException]).
  */
-fun interface HttpTransport {
-    suspend fun post(
+public fun interface HttpTransport {
+    public suspend fun post(
         url: String,
         headers: Map<String, String>,
         body: String,
     ): String
 
-    suspend fun get(
+    public suspend fun get(
         url: String,
         headers: Map<String, String>,
     ): String = throw UnsupportedOperationException(
         "This HttpTransport does not support GET; override get() or execute()",
     )
 
-    suspend fun postMultipart(
+    public suspend fun postMultipart(
         url: String,
         headers: Map<String, String>,
         contentType: String,
@@ -344,9 +527,9 @@ fun interface HttpTransport {
      * layer then falls back to [execute] and parses the whole body.
      * Built-in transports (OkHttp/JDK/Android) override this.
      */
-    suspend fun executeStreaming(request: HttpRequestData): HttpStreamingResponse? = null
+    public suspend fun executeStreaming(request: HttpRequestData): HttpStreamingResponse? = null
 
-    suspend fun execute(request: HttpRequestData): HttpResponseData {
+    public suspend fun execute(request: HttpRequestData): HttpResponseData {
         val body = when {
             request.method == "GET" -> get(request.url, request.headers)
             request.multipartBody != null -> postMultipart(
@@ -383,8 +566,8 @@ fun interface HttpTransport {
  * - Status/headers: exposed on [GraphQLResponse.httpStatus] /
  *   [GraphQLResponse.httpHeaders] when the transport reports them.
  */
-object HttpGraphQLNetwork {
-    fun create(
+public object HttpGraphQLNetwork {
+    public fun create(
         url: String,
         headers: Map<String, String> = emptyMap(),
         transport: HttpTransport,
@@ -597,7 +780,9 @@ private class HttpExecutor(
             }
             if (raw.status != null && raw.status !in 200..299) {
                 // GraphQL errors payloads still go through the error policy.
-                val decoded = runCatching { GraphQLJsonCodec.decodeResponse(raw.body) }.getOrNull()
+                val decoded = runCatching {
+                    GraphQLJsonCodec.decodeResponse(raw.body).also { it.errors }
+                }.getOrNull()
                 if (decoded?.errors.isNullOrEmpty()) {
                     throw GraphQLHttpException(raw.status, raw.headers, raw.body)
                 }
@@ -633,7 +818,9 @@ private class HttpExecutor(
             val bodyBytes = mutableListOf<ByteArray>()
             streaming.body.collect { bodyBytes.add(it) }
             val bodyText = bodyBytes.fold(ByteArray(0)) { acc, chunk -> acc + chunk }.decodeToString()
-            val decoded = runCatching { GraphQLJsonCodec.decodeResponse(bodyText) }.getOrNull()
+            val decoded = runCatching {
+                GraphQLJsonCodec.decodeResponse(bodyText).also { it.errors }
+            }.getOrNull()
             if (decoded?.errors.isNullOrEmpty()) {
                 throw GraphQLHttpException(status, headers, bodyText)
             }
@@ -671,7 +858,9 @@ private class HttpExecutor(
 
     private fun decodeWithHttpMetadata(raw: HttpResponseData): GraphQLResponse {
         if (raw.status != null && raw.status !in 200..299) {
-            val decoded = runCatching { GraphQLJsonCodec.decodeResponse(raw.body) }.getOrNull()
+            val decoded = runCatching {
+                GraphQLJsonCodec.decodeResponse(raw.body).also { it.errors }
+            }.getOrNull()
             if (decoded == null || decoded.errors.isNullOrEmpty()) {
                 throw GraphQLHttpException(raw.status, raw.headers, raw.body)
             }

@@ -12,7 +12,7 @@ import java.net.URL
  * Reports status/headers via [execute]; [post] keeps the legacy
  * throw-on-non-2xx behavior for direct callers.
  */
-class AndroidHttpTransport(
+public class AndroidHttpTransport(
     private val connectTimeoutMs: Int = 15_000,
     private val readTimeoutMs: Int = 30_000,
 ) : HttpTransport {

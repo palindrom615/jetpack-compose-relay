@@ -21,9 +21,9 @@ import kotlin.system.exitProcess
  * failure. [run] is separate from [main] so tests can drive it without
  * exiting the process.
  */
-object RelayCompilerCli {
+public object RelayCompilerCli {
 
-    const val USAGE: String = """Usage: relay-compiler-adapter --artifacts <dir> --output <dir> --package <name> [options]
+    public const val USAGE: String = """Usage: relay-compiler-adapter --artifacts <dir> --output <dir> --package <name> [options]
 
 Generates type-safe Kotlin from official relay-compiler artifacts
 (.graphql.js/.graphql.ts/.graphql.json). GraphQL validation/transforms are
@@ -55,7 +55,7 @@ Options:
   --help                   Print this usage and exit
 """
 
-    fun run(
+    public fun run(
         args: Array<String>,
         out: PrintStream = System.out,
         err: PrintStream = System.err,
@@ -194,6 +194,6 @@ Options:
     }
 }
 
-fun main(args: Array<String>) {
+public fun main(args: Array<String>) {
     exitProcess(RelayCompilerCli.run(args))
 }

@@ -63,8 +63,57 @@ it).
 
 `incrementalMultipart = true` (default in `OkHttpRelayNetwork`) sends
 `Accept: multipart/mixed; deferSpec=20220824, application/json` on the
-stream fetch and parses `@defer`/`@stream` chunks. The body is still
-buffered whole before parsing (true streaming is parity item 23).
+stream fetch and parses `@defer`/`@stream` chunks. With a streaming
+transport (built-ins), parts are emitted as their terminating boundary
+arrives (parity item 23); other transports fall back to whole-body
+parsing. Each chunk is carried as raw JSON text (see below).
+
+## Response decoding: streaming normalization (loop4 L4-2)
+
+Built-in paths that receive response **text** — HTTP fetch (including
+GET, uploads, and APQ retries), batched responses (each element carried
+as its raw slice), `multipart/mixed` incremental chunks, and
+graphql-ws `next` payloads (raw slice of the frame) — do not decode a
+JSON tree. `GraphQLJsonCodec.decodeResponse(jsonText)` wraps the text
+as `GraphQLResponse.rawJson`; `RelayEnvironment` streams it into
+records with `StreamingJsonNormalizer` by default, so query, mutation
+(optimistic replace/rollback, updaters, handlers), subscription,
+live-query, and incremental execution all share the streaming path.
+The envelope is parsed once during normalization and primed back onto
+the response, so the error policy (`THROW`/`DELIVER`) and incremental
+merge never rescan the text; `errors`/`incremental`/`hasNext`/
+`extensions` and the `data` Map also materialize lazily on first read
+when a response is inspected outside the environment (e.g. APQ
+`PersistedQueryNotFound` detection, non-2xx GraphQL-errors delivery).
+
+Fallbacks, all deliberate:
+
+- `RelayEnvironment(useStreamingJsonNormalization = false)` (or the
+  `relayEnvironment { }` builder property) routes raw-text responses
+  through the pre-L4-2 kotlinx tree decoder, including its exception
+  type and duplicate-key last-wins behavior.
+- Already-decoded payloads from custom networks/mocks — a `data` Map,
+  or a JsonElement via `GraphQLJsonCodec.decodeResponse(JsonObject)` —
+  always use the Map/tree normalizer; there is no text to stream.
+- Mutation `optimisticResponse` is a Map by API shape and normalizes
+  through the tree/Map normalizer; the server payload still streams.
+
+Strictness differences on the streaming path: malformed JSON fails
+with `IllegalArgumentException` carrying the input position (tree:
+`SerializationException`), a duplicate top-level `"data"` key is
+rejected (tree: last-wins), and container nesting deeper than 512 is
+rejected. Validation is deferred until normalization or first
+envelope/`data` read; only the leading object brace is checked at
+decode time (non-2xx handling forces the envelope scan so malformed
+error bodies still become `GraphQLHttpException`).
+
+Cost note: streaming normalization peeks each object's top level
+(`id`/`__typename`/abstract keys) before normalizing it, so object
+subtrees are scanned roughly twice (peek + normalize) in exchange for
+never allocating the intermediate tree; the recorded allocation win
+(3.19 MiB vs 5.02 MiB at 1,000 records) is from
+`benchmarks/results.md`, measured on the normalizer before this wiring
+— re-measure before quoting end-to-end numbers.
 
 ## GraphQL-WS subscriptions
 

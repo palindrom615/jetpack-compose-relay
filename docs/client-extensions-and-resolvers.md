@@ -80,9 +80,28 @@ Differences from JS, by design:
 - Resolver values are computed at read time; there is no live-resolver
   memo record (`__RELAY_RESOLVER__`) in the store. Subscribers are
   notified through the root fragment's seen records.
-- Object (output-type) resolver return types are parsed but typed `Any?`
-  in generated code and returned as-is at read time; linked resolver
-  results (client edges / weak models) are not modeled.
+- Object (output-type) resolver return types generate a typed
+  `<Artifact>_<Type>_ResolverData` data class (with `fromMap`) per
+  artifact — namespaced by artifact so two artifacts in one package
+  returning the same GraphQL type do not redeclare it, at the cost of
+  the types not being identical across artifacts (same as fragment
+  `Data` classes). The `register<Field>Resolver` helper return type and
+  the generated `Data` property/`parseData` resolve to that same class;
+  typed instances pass through, maps convert via `fromMap`, and lists
+  nest recursively (`[[Badge]]` included) with per-level nullability.
+  Nested object fields are typed recursively, including recursive types
+  (`Node { child: Node }` references its own ResolverData class).
+  Limits: the artifact carries no sub-selection for a resolver return
+  value, so ResolverData exposes all schema fields of the type (merged
+  over inherited interface fields), not only selected ones; fields
+  declaring a required argument are excluded (a static data class
+  cannot satisfy them; fields whose arguments are all optional/defaulted
+  are kept); interface return types expose `__typename` plus common
+  interface fields only — concrete-only fields are not modeled and extra
+  map keys are dropped by `fromMap`; union return types (and types
+  whose fields all require arguments) expose `__typename` (abstract
+  types only) plus the retained raw map. Linked resolver results
+  (client edges / weak models) are not modeled.
 - Generated reader ASTs reference the root fragment's generated object
   (`UserGreeting_user.fragment`), so artifacts must be generated as a set
   into one package (the runner/Gradle path does this).

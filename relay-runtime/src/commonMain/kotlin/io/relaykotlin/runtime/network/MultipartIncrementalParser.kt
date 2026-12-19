@@ -9,9 +9,9 @@ package io.relaykotlin.runtime.network
  * as soon as the following boundary delimiter has arrived and buffers only
  * the current (incomplete) part, never the whole body.
  */
-object MultipartIncrementalParser {
+public object MultipartIncrementalParser {
 
-    fun parse(body: String, boundary: String = "-"): List<GraphQLResponse> {
+    public fun parse(body: String, boundary: String = "-"): List<GraphQLResponse> {
         val parser = MultipartIncrementalStreamParser(boundary)
         return parser.feed(body.encodeToByteArray()) + parser.finish()
     }
@@ -37,7 +37,7 @@ object MultipartIncrementalParser {
      * Extracts the `boundary` parameter from a `Content-Type` header value
      * (e.g. `multipart/mixed; boundary="graphql"`), or null when absent.
      */
-    fun boundaryFromContentType(contentType: String?): String? {
+    public fun boundaryFromContentType(contentType: String?): String? {
         if (contentType == null) return null
         for (part in contentType.split(';')) {
             val trimmed = part.trim()
@@ -59,15 +59,15 @@ object MultipartIncrementalParser {
  * Byte-level buffering also means multi-byte UTF-8 sequences split across
  * chunks decode correctly, since parts are decoded only once complete.
  */
-class MultipartIncrementalStreamParser(boundary: String = "-") {
+public class MultipartIncrementalStreamParser(boundary: String = "-") {
     private val delimiter: ByteArray = "--$boundary".encodeToByteArray()
     private var buffer: ByteArray = ByteArray(0)
     private var finished = false
 
     /** Bytes currently buffered (the incomplete current part). */
-    val bufferedBytes: Int get() = buffer.size
+    public val bufferedBytes: Int get() = buffer.size
 
-    fun feed(chunk: ByteArray): List<GraphQLResponse> {
+    public fun feed(chunk: ByteArray): List<GraphQLResponse> {
         check(!finished) { "MultipartIncrementalStreamParser.feed after finish()" }
         if (chunk.isEmpty()) return emptyList()
         buffer = buffer + chunk
@@ -105,7 +105,7 @@ class MultipartIncrementalStreamParser(boundary: String = "-") {
         return responses
     }
 
-    fun finish(): List<GraphQLResponse> {
+    public fun finish(): List<GraphQLResponse> {
         if (finished) return emptyList()
         finished = true
         val rest = buffer

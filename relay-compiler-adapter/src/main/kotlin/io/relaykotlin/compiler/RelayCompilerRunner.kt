@@ -4,10 +4,10 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** The official relay-compiler failed, timed out, or could not be started. */
-class RelayCompilerException(message: String, cause: Throwable? = null) :
+public class RelayCompilerException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
 
-data class RelayCompilerResult(
+public data class RelayCompilerResult(
     val command: List<String>,
     val workingDir: File,
     val exitCode: Int,
@@ -44,7 +44,7 @@ data class RelayCompilerResult(
  * instead (e.g. `listOf("./node_modules/.bin/relay-compiler")`), which is
  * what `tools/relay-compiler-fixtures` does.
  */
-class RelayCompilerRunner(
+public class RelayCompilerRunner(
     private val compilerCommand: List<String> = DEFAULT_COMMAND,
     private val timeoutSeconds: Long = DEFAULT_TIMEOUT_SECONDS,
 ) {
@@ -59,7 +59,7 @@ class RelayCompilerRunner(
      *   [timeoutSeconds], or it exits non-zero. The exception message carries
      *   the command, exit code, and captured compiler output.
      */
-    fun runCompiler(workingDir: File, configFile: File? = null): RelayCompilerResult {
+    public fun runCompiler(workingDir: File, configFile: File? = null): RelayCompilerResult {
         require(compilerCommand.isNotEmpty()) { "compilerCommand must not be empty" }
         if (!workingDir.isDirectory) {
             throw RelayCompilerException(
@@ -125,7 +125,7 @@ class RelayCompilerRunner(
      * Full primary path: run the official compiler, then generate Kotlin
      * from the artifacts it wrote to [artifactDir].
      */
-    fun compileAndGenerate(
+    public fun compileAndGenerate(
         workingDir: File,
         artifactDir: File,
         outputDir: File,
@@ -148,7 +148,7 @@ class RelayCompilerRunner(
      * Use when artifacts are committed or produced by an external step;
      * otherwise prefer [compileAndGenerate].
      */
-    fun generateKotlinFromArtifacts(
+    public fun generateKotlinFromArtifacts(
         artifactDir: File,
         outputDir: File,
         packageName: String,
@@ -280,15 +280,15 @@ class RelayCompilerRunner(
         return result
     }
 
-    companion object {
+    public companion object {
         /** Official relay-compiler version matching the React Relay v21.0.1 baseline. */
-        const val RELAY_COMPILER_VERSION: String = "21.0.1"
+        public const val RELAY_COMPILER_VERSION: String = "21.0.1"
 
         /** Version-pinned default invocation via npx. */
-        val DEFAULT_COMMAND: List<String> =
+        public val DEFAULT_COMMAND: List<String> =
             listOf("npx", "--yes", "relay-compiler@$RELAY_COMPILER_VERSION")
 
-        const val DEFAULT_TIMEOUT_SECONDS: Long = 300
+        public const val DEFAULT_TIMEOUT_SECONDS: Long = 300
 
         private val ARTIFACT_SUFFIXES = listOf(".graphql.js", ".graphql.ts", ".graphql.json")
     }

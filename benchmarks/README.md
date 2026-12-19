@@ -13,7 +13,7 @@ Without Gradle (kotlinc + JDK 17+):
 
 ```bash
 JAVA_HOME=<jdk21> KOTLINC=<kotlinc> RELAY_BENCH_JARS=<dir-with-kotlinx-jars> \
-  ./benchmarks/run-jvm.sh --json=benchmarks/results-jvm.json
+  ./benchmarks/run-jvm.sh --json=benchmarks/jvm-results.json
 ```
 
 With Gradle:

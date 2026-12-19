@@ -23,7 +23,7 @@ import okhttp3.WebSocketListener
  * Compile-checked against okhttp 4.12.0 in this environment; no Android SDK /
  * device run was available (see docs/parity-fix-loop.md item 15).
  */
-class AndroidOkHttpWebSocketConnector(
+public class AndroidOkHttpWebSocketConnector(
     private val client: OkHttpClient = OkHttpClient(),
 ) : WebSocketConnector {
 

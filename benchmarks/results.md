@@ -45,6 +45,16 @@ Recorded on **2026-12-19** on dedicated Apple Silicon hardware (replacing prior 
 
 ## Kotlin/JVM-Only Benchmarks (including L3-3 Streaming JSON)
 
+Since loop4 L4-2 the `json-stream-normalize-publish-1000` path
+(`StreamingJsonNormalizer` over raw response text) is the production
+default in `RelayEnvironment` for HTTP/multipart/batch/graphql-ws
+responses, and `json-decode-normalize-publish-1000` (kotlinx tree) is
+the opt-out fallback (`useStreamingJsonNormalization = false`) and the
+already-decoded-payload path. The numbers below were recorded before
+that wiring and measure the normalizers directly, not end-to-end
+environment execution; `environment-execute-flat-1000` still uses a
+Map-payload fake network.
+
 | Benchmark | Records | Fields | Median/op | p95/op | Min/op | Alloc/op | GC (count/ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `json-decode-normalize-publish-1000` (kotlinx tree) | 1001 | 8002 | 2.687 ms | 3.890 ms | 2.201 ms | 5.02 MiB | 4/9 |
@@ -53,4 +63,41 @@ Recorded on **2026-12-19** on dedicated Apple Silicon hardware (replacing prior 
 | `incremental-chunk-on-10000-store` | 10002 | 2 | 12.75 us | 28.09 us | 5.82 us | 4.2 KiB | 0/0 |
 
 Raw JSON outputs are committed in `benchmarks/jvm-results.json` and `benchmarks/node-results.json`.
-Cross-platform caveats (JVM vs V8 JIT/GC, allocation metric asymmetry, API differences) remain as documented in `docs/benchmarks.md`.
+
+## Caveats
+
+Read the table as recorded data about two different runtimes, not as a
+parity claim (full discussion in `docs/benchmarks.md`):
+
+- **Warmup/samples**: 10 warmup + 25 measured samples per benchmark
+  (8 + 21 for connection-merge/GC), inner repetitions batching
+  sub-microsecond operations; medians are the primary figure.
+- **Single run, no fork isolation**: one recorded run per side;
+  benchmarks execute sequentially in a single JVM/Node process, so
+  earlier benchmarks warm shared code paths and heap state carries
+  over. Small ratios (roughly within ~1.2x) are within run-to-run
+  noise until re-measured.
+- **API-shape asymmetry**: Node `commitPayload` is full environment
+  operation execution (OperationExecutor, publish queue, snapshot
+  machinery); the Kotlin normalize+publish benchmarks call the
+  normalizer + `store.publish` directly. `environment-execute-flat-1000`
+  bounds the environment layer on the Kotlin side, but the two are not
+  literally the same call stack. Node also runs `NODE_ENV=production`
+  (dev invariants compiled out); the Kotlin runtime's checks always run.
+- **Allocation is not comparable across sides**: JVM figures are exact
+  benchmark-thread allocated bytes; Node figures are heap-used delta
+  estimates (retained + uncollected garbage, can go negative). Compare
+  allocation within a side only -- e.g. streaming vs tree decode above
+  (3.19 MiB vs 5.02 MiB, -36.5%).
+- **JDK 27 is non-LTS**: the JVM side ran on OpenJDK 27, not an LTS
+  release (21/25) and not the JDK 21 used in CI, so absolute numbers
+  may shift on supported JDKs; neither side predicts Android (ART)
+  performance.
+
+Kotlin/JVM is not faster everywhere: two recorded items are slower
+than Node -- `connection-merge-existing0-page20` at 1.87x
+(46.63 us vs 24.96 us; the initial client-connection creation path,
+while larger existing-connection merges are 0.14x-0.79x) and
+`notify-1-of-1000-subscribers` at 1.23x (1.19 us vs 970 ns; near the
+noise floor per the single-run caveat above, and notifying 100 of 1000
+is 0.51x).

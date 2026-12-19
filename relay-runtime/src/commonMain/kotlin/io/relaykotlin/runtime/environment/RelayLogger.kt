@@ -30,44 +30,49 @@ import io.relaykotlin.runtime.store.RelayStore
  *
  * A throwing logger never breaks execution: log calls are guarded.
  */
-sealed interface RelayLogEvent {
-    data class QueryFetch(val operationName: String, val variables: Map<String, Any?>) : RelayLogEvent
-    data class StorePublish(val recordCount: Int) : RelayLogEvent
-    data class OptimisticApply(val operationName: String) : RelayLogEvent
-    data class OptimisticRevert(val operationName: String) : RelayLogEvent
-    data class GcCompleted(val remainingRecords: Int) : RelayLogEvent
+public sealed interface RelayLogEvent {
+    public data class QueryFetch(val operationName: String, val variables: Map<String, Any?>) : RelayLogEvent
+    public data class StorePublish(val recordCount: Int) : RelayLogEvent
+    public data class OptimisticApply(val operationName: String) : RelayLogEvent
+    public data class OptimisticRevert(val operationName: String) : RelayLogEvent
+    public data class GcCompleted(val remainingRecords: Int) : RelayLogEvent
 }
 
-fun interface RelayLogger {
-    fun log(event: RelayLogEvent)
+public fun interface RelayLogger {
+    public fun log(event: RelayLogEvent)
 }
 
-class RelayEnvironmentBuilder {
+public class RelayEnvironmentBuilder {
     private var network: Network? = null
     private var subscribeFn: SubscribeFunction? = null
-    var initialSource: RecordSource = RecordSource()
-    var gcReleaseBufferSize: Int = 10
-    var missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler)
-    var handlerProvider: HandlerProvider = RelayEnvironment.defaultHandlerProvider()
-    var logger: RelayLogger? = null
+    public var initialSource: RecordSource = RecordSource()
+    public var gcReleaseBufferSize: Int = 10
+    public var missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler)
+    public var handlerProvider: HandlerProvider = RelayEnvironment.defaultHandlerProvider()
+    public var logger: RelayLogger? = null
     /** Opt-in query response cache; see [RelayEnvironment.queryResponseCache]. */
-    var queryResponseCache: QueryResponseCache? = null
+    public var queryResponseCache: QueryResponseCache? = null
+    /**
+     * Streaming JSON normalization for raw-text responses (default true);
+     * see [RelayEnvironment.useStreamingJsonNormalization].
+     */
+    public var useStreamingJsonNormalization: Boolean = true
 
     /** Enables the query response cache with the given LRU [size] and [ttlMs]. */
-    fun queryResponseCache(size: Int = 100, ttlMs: Long = 60_000L) {
+    public fun queryResponseCache(size: Int = 100, ttlMs: Long = 60_000L) {
         queryResponseCache = QueryResponseCache(size = size, ttlMs = ttlMs)
     }
 
-    fun network(network: Network) {
+    public fun network(network: Network) {
         this.network = network
     }
 
-    fun http(url: String, headers: Map<String, String> = emptyMap(), transport: HttpTransport) {
+    public fun http(url: String, headers: Map<String, String> = emptyMap(), transport: HttpTransport) {
         val httpNet = HttpGraphQLNetwork.create(url, headers, transport)
         this.network = Network.create(fetchFn = httpNet::execute, subscribeFn = subscribeFn)
     }
 
-    fun subscriptions(subscribeFn: SubscribeFunction) {
+    public fun subscriptions(subscribeFn: SubscribeFunction) {
         this.subscribeFn = subscribeFn
         val existing = this.network
         if (existing != null) {
@@ -75,7 +80,7 @@ class RelayEnvironmentBuilder {
         }
     }
 
-    fun build(): RelayEnvironment {
+    public fun build(): RelayEnvironment {
         val net = network ?: error("RelayEnvironment requires a network(...) or http(...) configuration.")
         val store = RelayStore(
             initialSource = initialSource,
@@ -88,6 +93,7 @@ class RelayEnvironmentBuilder {
             handlerProvider = handlerProvider,
             logger = logger,
             queryResponseCache = queryResponseCache,
+            useStreamingJsonNormalization = useStreamingJsonNormalization,
         )
     }
 }
@@ -95,5 +101,5 @@ class RelayEnvironmentBuilder {
 /**
  * Idiomatic Kotlin DSL builder for constructing a [RelayEnvironment].
  */
-fun relayEnvironment(block: RelayEnvironmentBuilder.() -> Unit): RelayEnvironment =
+public fun relayEnvironment(block: RelayEnvironmentBuilder.() -> Unit): RelayEnvironment =
     RelayEnvironmentBuilder().apply(block).build()

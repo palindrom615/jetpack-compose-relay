@@ -8,8 +8,8 @@ import io.relaykotlin.runtime.store.RecordSourceProxy
 /**
  * Relay `@deleteRecord` declarative mutation handler.
  */
-object DeleteRecordHandler : Handler {
-    const val HANDLE_NAME = "deleteRecord"
+public object DeleteRecordHandler : Handler {
+    public const val HANDLE_NAME: String = "deleteRecord"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
         for (idToDelete in handleFieldIds(store, payload)) {
@@ -39,8 +39,8 @@ internal fun handleFieldIds(store: RecordSourceProxy, payload: HandleFieldPayloa
 /**
  * Relay `@appendEdge` declarative mutation handler.
  */
-object AppendEdgeHandler : Handler {
-    const val HANDLE_NAME = "appendEdge"
+public object AppendEdgeHandler : Handler {
+    public const val HANDLE_NAME: String = "appendEdge"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
         val record = store.get(payload.dataID) ?: return
@@ -67,8 +67,8 @@ object AppendEdgeHandler : Handler {
 /**
  * Relay `@prependEdge` declarative mutation handler.
  */
-object PrependEdgeHandler : Handler {
-    const val HANDLE_NAME = "prependEdge"
+public object PrependEdgeHandler : Handler {
+    public const val HANDLE_NAME: String = "prependEdge"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
         val record = store.get(payload.dataID) ?: return
@@ -96,8 +96,8 @@ object PrependEdgeHandler : Handler {
  * Relay `@appendNode` declarative mutation handler: creates an edge from the returned node
  * and appends it to each target connection.
  */
-object AppendNodeHandler : Handler {
-    const val HANDLE_NAME = "appendNode"
+public object AppendNodeHandler : Handler {
+    public const val HANDLE_NAME: String = "appendNode"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
         val record = store.get(payload.dataID) ?: return
@@ -117,8 +117,8 @@ object AppendNodeHandler : Handler {
  * Relay `@prependNode` declarative mutation handler: creates an edge from the returned node
  * and prepends it to each target connection.
  */
-object PrependNodeHandler : Handler {
-    const val HANDLE_NAME = "prependNode"
+public object PrependNodeHandler : Handler {
+    public const val HANDLE_NAME: String = "prependNode"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
         val record = store.get(payload.dataID) ?: return
@@ -137,8 +137,8 @@ object PrependNodeHandler : Handler {
 /**
  * Relay `@deleteEdge` declarative mutation handler: deletes a node ID from each target connection.
  */
-object DeleteEdgeHandler : Handler {
-    const val HANDLE_NAME = "deleteEdge"
+public object DeleteEdgeHandler : Handler {
+    public const val HANDLE_NAME: String = "deleteEdge"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
         val nodeIds = handleFieldIds(store, payload)

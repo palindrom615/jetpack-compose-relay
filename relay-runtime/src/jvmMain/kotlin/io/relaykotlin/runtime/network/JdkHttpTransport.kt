@@ -13,7 +13,7 @@ import java.net.http.HttpResponse
  * Reports status/headers via [execute]; [post] keeps the legacy
  * throw-on-non-2xx behavior for direct callers.
  */
-class JdkHttpTransport(
+public class JdkHttpTransport(
     private val client: HttpClient = HttpClient.newHttpClient(),
 ) : HttpTransport {
     override suspend fun post(

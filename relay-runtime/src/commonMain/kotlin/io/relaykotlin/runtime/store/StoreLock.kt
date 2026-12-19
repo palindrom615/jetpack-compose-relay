@@ -1,7 +1,7 @@
 package io.relaykotlin.runtime.store
 
-expect class StoreLock() {
-    fun <T> withLock(block: () -> T): T
+public expect class StoreLock() {
+    public fun <T> withLock(block: () -> T): T
 }
 
 /**
@@ -9,4 +9,4 @@ expect class StoreLock() {
  * (e.g. [RelayPublishQueue.run] from inside a subscriber callback) without
  * blocking unrelated threads. Compared by reference/equality only.
  */
-expect fun currentThreadToken(): Any
+public expect fun currentThreadToken(): Any

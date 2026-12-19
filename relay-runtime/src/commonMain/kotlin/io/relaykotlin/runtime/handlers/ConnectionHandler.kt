@@ -27,8 +27,8 @@ import io.relaykotlin.runtime.store.generateClientID
  *   Merging deduplicates by node ID. A refetch (no after/before) replaces
  *   the edges and copies server pageInfo wholesale.
  */
-object ConnectionHandler : Handler {
-    const val HANDLE_NAME = "connection"
+public object ConnectionHandler : Handler {
+    public const val HANDLE_NAME: String = "connection"
 
     private const val EDGES = "edges"
     private const val NODE = "node"
@@ -177,7 +177,7 @@ object ConnectionHandler : Handler {
         }
     }
 
-    fun buildConnectionEdge(
+    public fun buildConnectionEdge(
         store: RecordSourceProxy,
         connection: RecordProxy,
         edge: RecordProxy,
@@ -223,7 +223,7 @@ object ConnectionHandler : Handler {
         }
     }
 
-    fun getConnection(
+    public fun getConnection(
         record: RecordProxy,
         key: String,
         filters: Map<String, Any?>? = null,
@@ -233,7 +233,7 @@ object ConnectionHandler : Handler {
     }
 
     /** Mirrors relay-runtime `ConnectionHandler.getConnectionID`. */
-    fun getConnectionID(
+    public fun getConnectionID(
         recordID: DataID,
         key: String,
         filters: Map<String, Any?>? = null,
@@ -242,7 +242,7 @@ object ConnectionHandler : Handler {
         return generateClientID(recordID, handleKey)
     }
 
-    fun createEdge(
+    public fun createEdge(
         store: RecordSourceProxy,
         connection: RecordProxy,
         node: RecordProxy,
@@ -257,7 +257,7 @@ object ConnectionHandler : Handler {
         return edge
     }
 
-    fun insertEdgeAfter(
+    public fun insertEdgeAfter(
         connection: RecordProxy,
         newEdge: RecordProxy,
         cursor: String? = null,
@@ -286,7 +286,7 @@ object ConnectionHandler : Handler {
         connection.setLinkedRecordIds(nextEdgeIDs, EDGES)
     }
 
-    fun insertEdgeBefore(
+    public fun insertEdgeBefore(
         connection: RecordProxy,
         newEdge: RecordProxy,
         cursor: String? = null,
@@ -315,7 +315,7 @@ object ConnectionHandler : Handler {
         connection.setLinkedRecordIds(nextEdgeIDs, EDGES)
     }
 
-    fun deleteNode(connection: RecordProxy, nodeID: DataID) {
+    public fun deleteNode(connection: RecordProxy, nodeID: DataID) {
         val edgeIDs = connection.getLinkedRecordIds(EDGES) ?: return
         // Compare raw linked IDs, not resolved records: @deleteRecord may
         // already have deleted the node record before @deleteEdge runs.

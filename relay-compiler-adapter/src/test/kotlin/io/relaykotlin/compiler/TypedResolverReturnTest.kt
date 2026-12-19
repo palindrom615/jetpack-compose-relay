@@ -6,11 +6,81 @@ import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
 import io.relaykotlin.runtime.query.RequestParameters
+import org.jetbrains.kotlin.cli.common.ExitCode
+import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
+import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
+import org.jetbrains.kotlin.config.Services
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.lang.reflect.InvocationTargetException
+import java.net.URLClassLoader
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+/**
+ * Typed Relay Resolver object returns (loop3 L3-4, loop4 L4-3):
+ * per-artifact namespaced ResolverData classes, recursive nested
+ * object/list typing and `parseData` conversion, interface/union and
+ * required-argument field handling. Generated code is compiled with
+ * kotlinc ([K2JVMCompiler], same harness as [CodegenHardeningTest]) and
+ * exercised reflectively.
+ */
 class TypedResolverReturnTest {
+
+    private fun compileGenerated(tempDir: File, sources: Map<String, String>): URLClassLoader {
+        val srcDir = File(tempDir, "src").apply { mkdirs() }
+        val files = sources.map { (name, code) -> File(srcDir, name).apply { writeText(code) } }
+        val classesDir = File(tempDir, "classes").apply { mkdirs() }
+        val messages = mutableListOf<String>()
+        val collector = object : MessageCollector {
+            override fun clear() = messages.clear()
+            override fun hasErrors(): Boolean = messages.isNotEmpty()
+            override fun report(
+                severity: CompilerMessageSeverity,
+                message: String,
+                location: org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation?,
+            ) {
+                if (severity.isError) messages.add("${location?.path}:${location?.line} $message")
+            }
+        }
+        val args = K2JVMCompiler().createArguments().apply {
+            destination = classesDir.absolutePath
+            classpath = System.getProperty("java.class.path")
+            freeArgs = files.map { it.absolutePath }
+            noStdlib = true
+            jvmTarget = "21"
+        }
+        assertEquals(
+            ExitCode.OK,
+            K2JVMCompiler().exec(collector, Services.EMPTY, args),
+            "Generated ResolverData Kotlin must compile:\n" + messages.joinToString("\n"),
+        )
+        return URLClassLoader(arrayOf(classesDir.toURI().toURL()), javaClass.classLoader)
+    }
+
+    private fun prop(obj: Any, name: String): Any? =
+        obj.javaClass.getMethod("get" + name.replaceFirstChar { it.uppercase() }).invoke(obj)
+
+    private fun parseData(loader: ClassLoader, objectClass: String, raw: Map<String, Any?>): Any {
+        val obj = loader.loadClass(objectClass).getField("INSTANCE").get(null)
+        return obj.javaClass.getMethod("parseData", Map::class.java).invoke(obj, raw)
+    }
+
+    private fun fragmentArtifact(
+        name: String,
+        type: String,
+        selections: List<ReaderSelection>,
+    ): ParsedRelayArtifact = ParsedRelayArtifact.FragmentArtifact(
+        ReaderFragment(name = name, type = type, selections = selections),
+    )
+
+    private fun resolver(name: String): ReaderSelection =
+        ReaderSelection.RelayResolver(name = name, resolverModule = "Resolvers.$name")
 
     @Test
     fun generatesTypedResolverObjectReturnClassAndRegistrationHelper() {
@@ -65,20 +135,312 @@ class TypedResolverReturnTest {
 
         val code = KotlinCodeGenerator.generate(ParsedRelayArtifact.RequestArtifact(request), "com.example.generated", schema)
 
-        // Generated typed data class instead of Any?
-        assertTrue(code.contains("data class Badge_ResolverData("), code)
+        // Generated typed data class instead of Any?, namespaced per
+        // artifact (loop4 L4-3) so same-package artifacts cannot clash.
+        assertTrue(code.contains("data class UserBadgeQuery_Badge_ResolverData("), code)
+        assertFalse(code.contains("data class Badge_ResolverData("), code)
         assertTrue(code.contains("val label: String,"), code)
         assertTrue(code.contains("val level: Int,"), code)
         assertTrue(code.contains("val note: String? = null,"), code)
-        assertTrue(code.contains("fun fromMap(raw: Map<String, Any?>): Badge_ResolverData"), code)
+        assertTrue(code.contains("fun fromMap(raw: Map<String, Any?>): UserBadgeQuery_Badge_ResolverData"), code)
 
         // Data properties use generated type, not Any?
-        assertTrue(code.contains("val badge: Badge_ResolverData?"), code)
-        assertTrue(code.contains("val badges: List<Badge_ResolverData>"), code)
+        assertTrue(code.contains("val badge: UserBadgeQuery_Badge_ResolverData?"), code)
+        assertTrue(code.contains("val badges: List<UserBadgeQuery_Badge_ResolverData>"), code)
         assertFalse(code.contains("val badge: Any?"), code)
 
-        // Registration helpers use generated return types
-        assertTrue(code.contains("resolver: (dep: Map<String, Any?>?, args: Map<String, Any?>) -> Badge_ResolverData?"), code)
-        assertTrue(code.contains("resolver: (dep: Map<String, Any?>?, args: Map<String, Any?>) -> List<Badge_ResolverData>"), code)
+        // Registration helpers resolve to the same namespaced class.
+        assertTrue(code.contains("resolver: (dep: Map<String, Any?>?, args: Map<String, Any?>) -> UserBadgeQuery_Badge_ResolverData?"), code)
+        assertTrue(code.contains("resolver: (dep: Map<String, Any?>?, args: Map<String, Any?>) -> List<UserBadgeQuery_Badge_ResolverData>"), code)
+    }
+
+    @Test
+    fun twoFragmentsSamePackageSameResolverTypeCompileTogether(@TempDir tempDir: File) {
+        val schema = GraphQLSchemaParser.parse(
+            """
+            type Query { user: User }
+            type Owner { name: String! }
+            type Badge { label: String! owner: Owner }
+            type User { id: ID! badge: Badge }
+            """.trimIndent(),
+        )
+        fun fragment(name: String) = KotlinCodeGenerator.generate(
+            fragmentArtifact(
+                name,
+                "User",
+                listOf(ReaderSelection.ScalarField(name = "id"), resolver("badge")),
+            ),
+            "com.example.generated",
+            schema,
+        )
+        val alpha = fragment("Alpha_user")
+        val beta = fragment("Beta_user")
+
+        // Distinct namespaced classes (incl. transitive nested Owner);
+        // no shared top-level Badge_ResolverData to redeclare.
+        assertTrue(alpha.contains("data class Alpha_user_Badge_ResolverData("), alpha)
+        assertTrue(alpha.contains("data class Alpha_user_Owner_ResolverData("), alpha)
+        assertTrue(alpha.contains("val owner: Alpha_user_Owner_ResolverData? = null"), alpha)
+        assertTrue(alpha.contains("-> Alpha_user_Badge_ResolverData?"), alpha)
+        assertTrue(beta.contains("data class Beta_user_Badge_ResolverData("), beta)
+        assertFalse(alpha.contains("Beta_user_Badge_ResolverData"), alpha)
+        assertFalse(alpha.contains("data class Badge_ResolverData("), alpha)
+        assertFalse(beta.contains("data class Badge_ResolverData("), beta)
+
+        val loader = compileGenerated(
+            tempDir,
+            mapOf("Alpha_user.kt" to alpha, "Beta_user.kt" to beta),
+        )
+        val raw = mapOf(
+            "id" to "u1",
+            "badge" to mapOf("label" to "gold", "owner" to mapOf("name" to "Ada")),
+        )
+        for (fragmentName in listOf("Alpha_user", "Beta_user")) {
+            val parsed = parseData(loader, "com.example.generated.$fragmentName", raw)
+            val badge = prop(parsed, "badge")!!
+            assertEquals(
+                "com.example.generated.${fragmentName}_Badge_ResolverData",
+                badge.javaClass.name,
+            )
+            assertEquals("gold", prop(badge, "label"))
+            assertEquals("Ada", prop(prop(badge, "owner")!!, "name"))
+        }
+    }
+
+    @Test
+    fun nestedListResolverParseDataSingleListNestedAndNulls(@TempDir tempDir: File) {
+        val schema = GraphQLSchemaParser.parse(
+            """
+            type Query { user: User }
+            type Badge { label: String! level: Int }
+            type User {
+                id: ID!
+                badge: Badge
+                badges: [Badge!]!
+                maybeBadges: [Badge]
+                badgeGrid: [[Badge]]
+                badgeGridNN: [[Badge!]!]!
+            }
+            """.trimIndent(),
+        )
+        val code = KotlinCodeGenerator.generate(
+            fragmentArtifact(
+                "Grid_user",
+                "User",
+                listOf(
+                    ReaderSelection.ScalarField(name = "id"),
+                    resolver("badge"),
+                    resolver("badges"),
+                    resolver("maybeBadges"),
+                    resolver("badgeGrid"),
+                    resolver("badgeGridNN"),
+                ),
+            ),
+            "com.example.generated",
+            schema,
+        )
+        assertTrue(code.contains("val badge: Grid_user_Badge_ResolverData?"), code)
+        assertTrue(code.contains("val badges: List<Grid_user_Badge_ResolverData>"), code)
+        assertTrue(code.contains("val maybeBadges: List<Grid_user_Badge_ResolverData?>?"), code)
+        assertTrue(code.contains("val badgeGrid: List<List<Grid_user_Badge_ResolverData?>?>?"), code)
+        assertTrue(code.contains("val badgeGridNN: List<List<Grid_user_Badge_ResolverData>>"), code)
+        assertTrue(code.contains("-> List<List<Grid_user_Badge_ResolverData>>"), code)
+
+        val loader = compileGenerated(tempDir, mapOf("Grid_user.kt" to code))
+        fun badgeMap(label: String) = mapOf("label" to label, "level" to 3)
+
+        // Map conversion at every nesting level, null elements preserved.
+        val parsed = parseData(
+            loader,
+            "com.example.generated.Grid_user",
+            mapOf(
+                "id" to "u1",
+                "badge" to badgeMap("single"),
+                "badges" to listOf(badgeMap("a"), badgeMap("b")),
+                "maybeBadges" to listOf(badgeMap("c"), null),
+                "badgeGrid" to listOf(listOf(badgeMap("d"), null), null, emptyList<Any>()),
+                "badgeGridNN" to listOf(listOf(badgeMap("e"))),
+            ),
+        )
+        assertEquals("single", prop(prop(parsed, "badge")!!, "label"))
+        assertEquals(
+            listOf("a", "b"),
+            (prop(parsed, "badges") as List<*>).map { prop(it!!, "label") },
+        )
+        assertEquals(
+            listOf("c", null),
+            (prop(parsed, "maybeBadges") as List<*>).map { it?.let { b -> prop(b, "label") } },
+        )
+        val grid = prop(parsed, "badgeGrid") as List<*>
+        assertEquals(
+            listOf("d", null),
+            (grid[0] as List<*>).map { it?.let { b -> prop(b, "label") } },
+        )
+        assertEquals(null, grid[1])
+        assertEquals(emptyList<Any>(), grid[2])
+        val gridNN = prop(parsed, "badgeGridNN") as List<*>
+        assertEquals("e", prop((gridNN[0] as List<*>)[0]!!, "label"))
+
+        // Typed instances pass through unchanged, even nested.
+        val badgeClass = loader.loadClass("com.example.generated.Grid_user_Badge_ResolverData")
+        val instance = badgeClass.constructors.first { it.parameterCount == 2 }
+            .newInstance("typed", 7)
+        val typed = parseData(
+            loader,
+            "com.example.generated.Grid_user",
+            mapOf(
+                "id" to "u1",
+                "badge" to instance,
+                "badges" to listOf(instance),
+                "maybeBadges" to null,
+                "badgeGrid" to listOf(listOf(instance)),
+                "badgeGridNN" to listOf(listOf(instance)),
+            ),
+        )
+        assertSame(instance, prop(typed, "badge"))
+        assertSame(instance, (prop(typed, "badges") as List<*>)[0])
+        assertSame(instance, ((prop(typed, "badgeGrid") as List<*>)[0] as List<*>)[0])
+        assertEquals(null, prop(typed, "maybeBadges"))
+
+        // Null/missing outer values: nullable stays null, non-null list
+        // defaults to empty.
+        val nulls = parseData(
+            loader,
+            "com.example.generated.Grid_user",
+            mapOf("id" to "u1", "badge" to null, "maybeBadges" to null, "badgeGrid" to null),
+        )
+        assertEquals(null, prop(nulls, "badge"))
+        assertEquals(null, prop(nulls, "maybeBadges"))
+        assertEquals(null, prop(nulls, "badgeGrid"))
+        assertEquals(emptyList<Any>(), prop(nulls, "badges"))
+        assertEquals(emptyList<Any>(), prop(nulls, "badgeGridNN"))
+
+        // Null in a non-null element position is an error, at any depth.
+        assertFailsWith<InvocationTargetException> {
+            parseData(
+                loader,
+                "com.example.generated.Grid_user",
+                mapOf(
+                    "id" to "u1",
+                    "badges" to listOf(null),
+                    "badgeGridNN" to emptyList<Any>(),
+                ),
+            )
+        }
+        assertFailsWith<InvocationTargetException> {
+            parseData(
+                loader,
+                "com.example.generated.Grid_user",
+                mapOf(
+                    "id" to "u1",
+                    "badges" to emptyList<Any>(),
+                    "badgeGridNN" to listOf(listOf(null)),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun nestedRecursiveInterfaceUnionAndRequiredArgumentFields(@TempDir tempDir: File) {
+        val schema = GraphQLSchemaParser.parse(
+            """
+            type Query { user: User }
+            interface Node { id: ID! }
+            type Owner { name: String! }
+            type Badge {
+                label(locale: String!): String!
+                title: String!
+                owner: Owner
+                history: [Badge!]!
+                parent: Badge
+            }
+            type User implements Node {
+                id: ID!
+                name: String!
+                badge: Badge
+                node: Node
+                search: SearchResult
+            }
+            union SearchResult = User | Owner
+            """.trimIndent(),
+        )
+        // Required-argument field is recorded by the schema parser.
+        assertEquals(setOf("label"), schema.fieldsWithRequiredArguments["Badge"])
+
+        val code = KotlinCodeGenerator.generate(
+            fragmentArtifact(
+                "Node_user",
+                "User",
+                listOf(
+                    ReaderSelection.ScalarField(name = "id"),
+                    resolver("badge"),
+                    resolver("node"),
+                    resolver("search"),
+                ),
+            ),
+            "com.example.generated",
+            schema,
+        )
+
+        // Nested objects typed recursively; recursive type references
+        // itself; required-argument field excluded.
+        assertTrue(code.contains("data class Node_user_Badge_ResolverData("), code)
+        assertTrue(code.contains("val owner: Node_user_Owner_ResolverData? = null"), code)
+        assertTrue(code.contains("val history: List<Node_user_Badge_ResolverData> = emptyList()"), code)
+        assertTrue(code.contains("val parent: Node_user_Badge_ResolverData? = null"), code)
+        assertFalse(code.contains("val label"), code)
+
+        // Interface: __typename + common fields only (no concrete `name`).
+        val nodeClass = code.substringAfter("data class Node_user_Node_ResolverData(")
+            .substringBefore("data class")
+        assertTrue(nodeClass.contains("val __typename: String? = null"), nodeClass)
+        assertTrue(nodeClass.contains("val id: String"), nodeClass)
+        assertFalse(nodeClass.contains("val name"), nodeClass)
+
+        // Union: __typename + raw map retained.
+        val unionClass = code.substringAfter("data class Node_user_SearchResult_ResolverData(")
+            .substringBefore("data class")
+        assertTrue(unionClass.contains("val __typename: String? = null"), unionClass)
+        assertTrue(unionClass.contains("val raw: Map<String, Any?> = emptyMap()"), unionClass)
+
+        val loader = compileGenerated(tempDir, mapOf("Node_user.kt" to code))
+        val parsed = parseData(
+            loader,
+            "com.example.generated.Node_user",
+            mapOf(
+                "id" to "u1",
+                "badge" to mapOf(
+                    "title" to "gold",
+                    "owner" to mapOf("name" to "Ada"),
+                    "history" to listOf(
+                        mapOf("title" to "silver", "owner" to null, "history" to emptyList<Any>(), "parent" to null),
+                    ),
+                    "parent" to mapOf(
+                        "title" to "root",
+                        "owner" to null,
+                        "history" to emptyList<Any>(),
+                        "parent" to null,
+                    ),
+                ),
+                "node" to mapOf("__typename" to "User", "id" to "u1", "name" to "ignored-extra"),
+                "search" to mapOf("__typename" to "Owner", "name" to "Ada"),
+            ),
+        )
+        val badge = prop(parsed, "badge")!!
+        assertEquals("gold", prop(badge, "title"))
+        assertEquals("Ada", prop(prop(badge, "owner")!!, "name"))
+        val history = prop(badge, "history") as List<*>
+        assertEquals("silver", prop(history[0]!!, "title"))
+        assertEquals(null, prop(history[0]!!, "owner"))
+        assertEquals("root", prop(prop(badge, "parent")!!, "title"))
+
+        val node = prop(parsed, "node")!!
+        assertEquals("User", prop(node, "__typename"))
+        assertEquals("u1", prop(node, "id"))
+
+        val search = prop(parsed, "search")!!
+        assertEquals("Owner", prop(search, "__typename"))
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("Ada", (prop(search, "raw") as Map<String, Any?>)["name"])
     }
 }

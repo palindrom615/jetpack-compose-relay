@@ -34,8 +34,10 @@ public fun <TData> usePollingQuery(
     val scope = rememberCoroutineScope()
     val currentOnPollError by rememberUpdatedState(onPollError)
     DisposableEffect(environment, query, variables, intervalMs) {
+        // STORE_ONLY here: useLazyLoadQuery owns the initial fetch; the
+        // polling handle only refetches on the interval (and retains).
         val disposable = startPollingQuery(
-            environment, scope, query, variables, intervalMs,
+            environment, scope, query, variables, intervalMs, FetchPolicy.STORE_ONLY,
         ) { currentOnPollError?.invoke(it) }
         onDispose { disposable.dispose() }
     }
@@ -116,10 +118,13 @@ public fun <TProps> useEntryPointLoader(
 
 /**
  * `EntryPointContainer` equivalent: renders [content] with the preloaded
- * entrypoint's queries/props. The root composable is supplied by the app
- * (no JSResource module loading). Disposal is owned by whoever preloaded
- * ([useEntryPointLoader] disposes on unmount / reload), not by the
- * container, so conditional rendering does not kill the preload.
+ * entrypoint's queries/props. The root composable is supplied by the app;
+ * if the entrypoint declared a `rootResource` (`JSResource` counterpart),
+ * [useEntryPointLoader]/`preloadEntryPoint` already started its coalesced
+ * load in parallel with the queries, and [content] can read it via
+ * `preloadedEntryPoint.rootResource?.getIfLoaded()`. Disposal is owned by
+ * whoever preloaded ([useEntryPointLoader] disposes on unmount / reload),
+ * not by the container, so conditional rendering does not kill the preload.
  */
 @Composable
 public fun <TProps> EntryPointContainer(

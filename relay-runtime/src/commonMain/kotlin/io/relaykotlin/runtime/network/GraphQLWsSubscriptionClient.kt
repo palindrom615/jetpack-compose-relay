@@ -1,6 +1,7 @@
 package io.relaykotlin.runtime.network
 
 import io.relaykotlin.runtime.query.RequestParameters
+import io.relaykotlin.runtime.store.FastJsonReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -21,27 +22,25 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.min
 import kotlin.math.pow
 
-interface WebSocketSession {
-    val incoming: Flow<String>
-    suspend fun send(text: String)
-    suspend fun close()
+public interface WebSocketSession {
+    public val incoming: Flow<String>
+    public suspend fun send(text: String)
+    public suspend fun close()
 }
 
-fun interface WebSocketConnector {
-    suspend fun connect(url: String, headers: Map<String, String>): WebSocketSession
+public fun interface WebSocketConnector {
+    public suspend fun connect(url: String, headers: Map<String, String>): WebSocketSession
 }
 
 /** Operation-level `error` frame from a graphql-ws server. [payload] is the raw JSON payload. */
-class GraphQLWsException(val payload: String?) :
+public class GraphQLWsException(public val payload: String?) :
     RuntimeException("GraphQL-WS subscription error: $payload")
 
 /** The socket dropped (or never acked) and reconnect attempts were exhausted / disabled. */
-class GraphQLWsConnectionException(message: String, cause: Throwable? = null) :
+public class GraphQLWsConnectionException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
 
 /**
@@ -72,7 +71,7 @@ class GraphQLWsConnectionException(message: String, cause: Throwable? = null) :
  * The connection loop runs in [scope] if given, else an internal supervisor
  * scope; call [close] to tear the client down permanently.
  */
-class GraphQLWsSubscriptionClient(
+public class GraphQLWsSubscriptionClient(
     private val url: String,
     private val connector: WebSocketConnector,
     private val headers: Map<String, String> = emptyMap(),
@@ -111,11 +110,11 @@ class GraphQLWsSubscriptionClient(
     private var acked = false
     private var closed = false
 
-    fun asSubscribeFunction(): SubscribeFunction = SubscribeFunction { params, variables ->
+    public fun asSubscribeFunction(): SubscribeFunction = SubscribeFunction { params, variables ->
         subscribe(params, variables)
     }
 
-    fun subscribe(
+    public fun subscribe(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): Flow<GraphQLResponse> = flow {
@@ -137,7 +136,7 @@ class GraphQLWsSubscriptionClient(
     }
 
     /** Permanently closes the socket and ends every active subscription. */
-    suspend fun close() {
+    public suspend fun close() {
         val (job, sess, active) = mutex.withLock {
             closed = true
             val snapshot = Triple(connectionJob, session, ops.values.toList())
@@ -270,9 +269,14 @@ class GraphQLWsSubscriptionClient(
                 val collectJob = launch {
                     try {
                         sess.incoming.collect { frame ->
-                            val obj = runCatching { json.parseToJsonElement(frame).jsonObject }
+                            // Loop4 L4-2: scan the frame envelope and carry
+                            // the `payload` as its raw JSON slice, so
+                            // subscription payloads stream into records
+                            // without a frame tree decode. Malformed
+                            // frames are ignored, as before.
+                            val parsed = runCatching { parseFrame(frame) }
                                 .getOrNull() ?: return@collect
-                            when (obj["type"]?.jsonPrimitive?.content) {
+                            when (parsed.type) {
                                 "connection_ack" -> {
                                     if (!ackSeen) {
                                         ackSeen = true
@@ -287,7 +291,7 @@ class GraphQLWsSubscriptionClient(
                                     }
                                 }
                                 "ping" -> {
-                                    val payload = obj["payload"]
+                                    val payload = parsed.payloadJson
                                     sess.send(
                                         if (payload != null) {
                                             """{"type":"pong","payload":$payload}"""
@@ -297,27 +301,27 @@ class GraphQLWsSubscriptionClient(
                                     )
                                 }
                                 "next" -> {
-                                    val op = lookup(obj)
-                                    val payloadObj = obj["payload"]?.let {
-                                        runCatching { it.jsonObject }.getOrNull()
-                                    }
-                                    if (op != null && payloadObj != null) {
+                                    val op = lookup(parsed.id)
+                                    val payloadJson = parsed.payloadJson
+                                    if (op != null && payloadJson != null &&
+                                        payloadJson.startsWith("{")
+                                    ) {
                                         op.channel.trySend(
-                                            GraphQLJsonCodec.decodeResponse(payloadObj),
+                                            GraphQLResponse(rawJson = payloadJson),
                                         )
                                     }
                                 }
                                 "error" -> {
-                                    val op = lookup(obj)
+                                    val op = lookup(parsed.id)
                                     if (op != null) {
                                         mutex.withLock { ops.remove(op.id) }
                                         op.channel.close(
-                                            GraphQLWsException(obj["payload"]?.toString()),
+                                            GraphQLWsException(parsed.payloadJson),
                                         )
                                     }
                                 }
                                 "complete" -> {
-                                    val op = lookup(obj)
+                                    val op = lookup(parsed.id)
                                     if (op != null) {
                                         mutex.withLock { ops.remove(op.id) }
                                         op.channel.close()
@@ -353,8 +357,53 @@ class GraphQLWsSubscriptionClient(
         }
     }
 
-    private suspend fun lookup(obj: JsonObject): Op? {
-        val id = obj["id"]?.jsonPrimitive?.content ?: return null
+    private suspend fun lookup(id: String?): Op? {
+        if (id == null) return null
         return mutex.withLock { ops[id] }
     }
+
+    /** Frame envelope fields; [payloadJson] is the raw payload slice. */
+    private class ParsedFrame(
+        val type: String?,
+        val id: String?,
+        val payloadJson: String?,
+    )
+
+    /**
+     * Scans one graphql-ws frame: `type`/`id` as scalars (numbers and
+     * booleans stringify, matching the previous JsonPrimitive.content
+     * read), `payload` captured as its exact raw slice (grammar-validated
+     * by the skip, tree never built). Duplicate keys are last-wins.
+     * Throws [IllegalArgumentException] on malformed frames; the caller
+     * ignores those.
+     */
+    private fun parseFrame(frame: String): ParsedFrame {
+        val reader = FastJsonReader(frame)
+        reader.skipWhitespace()
+        var type: String? = null
+        var id: String? = null
+        var payloadJson: String? = null
+        reader.readObjectEntries { key ->
+            when (key) {
+                "type" -> type = scalarString(reader)
+                "id" -> id = scalarString(reader)
+                "payload" -> {
+                    reader.skipWhitespace()
+                    val start = reader.pos
+                    reader.skipValue()
+                    payloadJson = frame.substring(start, reader.pos)
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.expectEnd()
+        return ParsedFrame(type, id, payloadJson)
+    }
+
+    private fun scalarString(reader: FastJsonReader): String? =
+        when (val value = reader.readAnyValue()) {
+            is String -> value
+            is Number, is Boolean -> value.toString()
+            else -> null
+        }
 }

@@ -1,12 +1,12 @@
 package io.relaykotlin.compiler
 
-sealed interface GraphQLTypeRef {
-    val nonNull: Boolean
+public sealed interface GraphQLTypeRef {
+    public val nonNull: Boolean
 
-    data class Named(val name: String, override val nonNull: Boolean) : GraphQLTypeRef
-    data class ListType(val element: GraphQLTypeRef, override val nonNull: Boolean) : GraphQLTypeRef
+    public data class Named(val name: String, override val nonNull: Boolean) : GraphQLTypeRef
+    public data class ListType(val element: GraphQLTypeRef, override val nonNull: Boolean) : GraphQLTypeRef
 
-    fun toKotlinType(schema: GraphQLSchema): String {
+    public fun toKotlinType(schema: GraphQLSchema): String {
         val base = when (this) {
             is Named -> when (name) {
                 "ID", "String" -> "String"
@@ -28,7 +28,7 @@ sealed interface GraphQLTypeRef {
     }
 }
 
-data class GraphQLSchema(
+public data class GraphQLSchema(
     /** Object/interface/union type name -> field name -> field type. */
     val types: Map<String, Map<String, GraphQLTypeRef>> = emptyMap(),
     val enums: Map<String, List<String>> = emptyMap(),
@@ -45,8 +45,15 @@ data class GraphQLSchema(
     val directiveDefinitions: Map<String, List<String>> = emptyMap(),
     /** Root operation kind ("query"/"mutation"/"subscription") -> root type name. */
     val rootTypes: Map<String, String> = emptyMap(),
+    /**
+     * Type name -> fields declaring at least one required argument
+     * (non-null argument without a default). Such fields cannot be
+     * represented as static properties of a generated ResolverData class,
+     * so codegen excludes them there (loop4 L4-3).
+     */
+    val fieldsWithRequiredArguments: Map<String, Set<String>> = emptyMap(),
 ) {
-    fun resolveFieldType(parentType: String, fieldName: String): GraphQLTypeRef? {
+    public fun resolveFieldType(parentType: String, fieldName: String): GraphQLTypeRef? {
         types[parentType]?.get(fieldName)?.let { return it }
         // Fall back through implemented interfaces (transitively): SDL
         // requires concrete types to repeat interface fields, but
@@ -62,7 +69,7 @@ data class GraphQLSchema(
         return null
     }
 
-    fun isAbstract(typeName: String): Boolean = possibleTypes.containsKey(typeName)
+    public fun isAbstract(typeName: String): Boolean = possibleTypes.containsKey(typeName)
 }
 
 /**
@@ -83,17 +90,18 @@ data class GraphQLSchema(
  * enum value/input field (with nested object/list/string arguments),
  * field argument definitions with defaults, `extend` definitions (merged
  * into the base definition), and `schema`/`extend schema` blocks.
- * Field argument types are not retained: typed operation variables come
- * from the compiler-printed operation text, not the schema.
+ * Field argument types are not retained (only which fields declare a
+ * required argument, for ResolverData codegen): typed operation
+ * variables come from the compiler-printed operation text, not the schema.
  *
  * Malformed SDL fails fast with a line/column error instead of silently
  * producing wrong types.
  */
-object GraphQLSchemaParser {
+public object GraphQLSchemaParser {
 
-    fun parse(sdl: String): GraphQLSchema = SdlParser(sdl).parseSchema()
+    public fun parse(sdl: String): GraphQLSchema = SdlParser(sdl).parseSchema()
 
-    fun parseTypeRef(raw: String): GraphQLTypeRef {
+    public fun parseTypeRef(raw: String): GraphQLTypeRef {
         val trimmed = raw.trim()
         val nonNull = trimmed.endsWith("!")
         val inner = if (nonNull) trimmed.dropLast(1) else trimmed
@@ -300,6 +308,7 @@ private class SdlParser(sdl: String) {
     private val unionMembers = mutableMapOf<String, MutableSet<String>>()
     private val directiveDefinitions = mutableMapOf<String, List<String>>()
     private val rootTypes = mutableMapOf<String, String>()
+    private val fieldsWithRequiredArguments = mutableMapOf<String, MutableSet<String>>()
 
     private fun peek(): SdlToken = tokens[pos]
     private fun next(): SdlToken = tokens[pos++]
@@ -400,7 +409,14 @@ private class SdlParser(sdl: String) {
             skipDescription()
             if (peekPunct('}')) break
             val fieldName = expectName("a field name in '$name'")
-            if (peekPunct('(')) parseArgumentDefinitions()
+            if (peekPunct('(')) {
+                val args = parseArgumentDefinitions()
+                if (args.any { it.second }) {
+                    fieldsWithRequiredArguments.getOrPut(name) { mutableSetOf() }.add(fieldName)
+                } else {
+                    fieldsWithRequiredArguments[name]?.remove(fieldName)
+                }
+            }
             expectPunct(':')
             fields[fieldName] = parseTypeRef()
             skipDirectives()
@@ -491,23 +507,33 @@ private class SdlParser(sdl: String) {
         next() // }
     }
 
-    /** `(name: Type = default @directive, ...)` — parsed, not retained. */
-    private fun parseArgumentDefinitions() {
+    /**
+     * `(name: Type = default @directive, ...)` — argument types/defaults
+     * are not retained beyond whether each argument is required
+     * (non-null without a default), which ResolverData codegen needs.
+     * Returns argument name -> required.
+     */
+    private fun parseArgumentDefinitions(): List<Pair<String, Boolean>> {
+        val args = mutableListOf<Pair<String, Boolean>>()
         expectPunct('(')
         while (!peekPunct(')')) {
             if (peek() is SdlToken.End) fail("Unterminated argument definitions")
             skipDescription()
             if (peekPunct(')')) break
-            expectName("an argument name")
+            val argName = expectName("an argument name")
             expectPunct(':')
-            parseTypeRef()
+            val argType = parseTypeRef()
+            var hasDefault = false
             if (peekPunct('=')) {
                 next()
                 parseValue()
+                hasDefault = true
             }
             skipDirectives()
+            args.add(argName to (argType.nonNull && !hasDefault))
         }
         next() // )
+        return args
     }
 
     private fun skipDirectives() {
@@ -627,6 +653,9 @@ private class SdlParser(sdl: String) {
             possibleTypes = possibleTypes.mapValues { it.value.toSet() },
             directiveDefinitions = directiveDefinitions.toMap(),
             rootTypes = rootTypes.toMap(),
+            fieldsWithRequiredArguments = fieldsWithRequiredArguments
+                .filterValues { it.isNotEmpty() }
+                .mapValues { it.value.toSet() },
         )
     }
 }

@@ -10,7 +10,7 @@ import io.relaykotlin.runtime.query.matchesInlineFragmentType
 import io.relaykotlin.runtime.query.RequiredAction
 import io.relaykotlin.runtime.query.RequiredFieldMissingException
 
-data class SingularReaderSelector(
+public data class SingularReaderSelector(
     val dataID: DataID,
     val node: ReaderFragment,
     val variables: Map<String, Any?> = emptyMap(),
@@ -23,15 +23,15 @@ data class SingularReaderSelector(
  * library's non-null fragment hooks throw, and the `*OrNull` variants
  * return `null` only for a null fragment ref or a deleted record.
  */
-class MissingFragmentDataException(
-    val fragmentName: String,
-    val dataID: DataID,
+public class MissingFragmentDataException(
+    public val fragmentName: String,
+    public val dataID: DataID,
 ) : RuntimeException(
     "Missing data for fragment '$fragmentName' on record '$dataID': " +
         "the fragment was not fetched, or its record was deleted.",
 )
 
-data class Snapshot(
+public data class Snapshot(
     val data: Map<String, Any?>?,
     val isMissingData: Boolean,
     val seenRecords: Set<DataID>,
@@ -43,12 +43,12 @@ data class Snapshot(
  * only fields explicitly selected in the fragment are returned, and child fragment
  * spreads emit opaque `__id` / `__fragments` pointers instead of leaking child fields.
  */
-class RelayReader(
+public class RelayReader(
     private val recordSource: RecordSource,
     private val missingFieldHandlers: List<MissingFieldHandler> = emptyList(),
     private val relayResolvers: RelayResolverRegistry? = null,
 ) {
-    fun read(selector: SingularReaderSelector): Snapshot {
+    public fun read(selector: SingularReaderSelector): Snapshot {
         val state = ReadState(
             resolvedVariables = resolveFragmentVariables(selector.node, selector.variables),
         )

@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
-data class GraphQLError(
+public data class GraphQLError(
     val message: String,
     val path: List<Any>? = null,
     val extensions: Map<String, Any?>? = null,
@@ -22,30 +22,30 @@ data class GraphQLError(
  * the environment consumes the JSON form directly without building the
  * intermediate tree.
  */
-class IncrementalPayload(
-    val label: String? = null,
-    val path: List<Any> = emptyList(),
+public class IncrementalPayload(
+    public val label: String? = null,
+    public val path: List<Any> = emptyList(),
     data: Map<String, Any?>? = null,
     items: List<Map<String, Any?>?>? = null,
-    val errors: List<GraphQLError>? = null,
-    @RelayInternalApi val dataJson: JsonObject? = null,
-    @RelayInternalApi val itemsJson: JsonArray? = null,
+    public val errors: List<GraphQLError>? = null,
+    @RelayInternalApi public val dataJson: JsonObject? = null,
+    @RelayInternalApi public val itemsJson: JsonArray? = null,
 ) {
-    val data: Map<String, Any?>? by lazy {
+    public val data: Map<String, Any?>? by lazy {
         data ?: dataJson?.let {
             @Suppress("UNCHECKED_CAST")
             GraphQLJsonCodec.fromJsonElement(it) as Map<String, Any?>
         }
     }
 
-    val items: List<Map<String, Any?>?>? by lazy {
+    public val items: List<Map<String, Any?>?>? by lazy {
         items ?: itemsJson?.let {
             @Suppress("UNCHECKED_CAST")
             GraphQLJsonCodec.fromJsonElement(it) as List<Map<String, Any?>?>
         }
     }
 
-    fun copy(
+    public fun copy(
         label: String? = this.label,
         path: List<Any> = this.path,
         data: Map<String, Any?>? = this.data,
@@ -53,11 +53,11 @@ class IncrementalPayload(
         errors: List<GraphQLError>? = this.errors,
     ): IncrementalPayload = IncrementalPayload(label, path, data, items, errors)
 
-    operator fun component1(): String? = label
-    operator fun component2(): List<Any> = path
-    operator fun component3(): Map<String, Any?>? = data
-    operator fun component4(): List<Map<String, Any?>?>? = items
-    operator fun component5(): List<GraphQLError>? = errors
+    public operator fun component1(): String? = label
+    public operator fun component2(): List<Any> = path
+    public operator fun component3(): Map<String, Any?>? = data
+    public operator fun component4(): List<Map<String, Any?>?>? = items
+    public operator fun component5(): List<GraphQLError>? = errors
 
     override fun equals(other: Any?): Boolean =
         other is IncrementalPayload && label == other.label && path == other.path &&
@@ -88,7 +88,7 @@ class IncrementalPayload(
  *   [GraphQLResponse.errors]. Errors with no data at all still throw,
  *   matching JS request-error delivery.
  */
-enum class GraphQLErrorPolicy { THROW, DELIVER }
+public enum class GraphQLErrorPolicy { THROW, DELIVER }
 
 /**
  * Thrown when a GraphQL response carries a non-empty `errors` array.
@@ -103,9 +103,9 @@ enum class GraphQLErrorPolicy { THROW, DELIVER }
  * Errors are therefore never silently swallowed, and callers that can use
  * partial data can read it from the store or from [data].
  */
-class GraphQLResponseException(
-    val errors: List<GraphQLError>,
-    val data: Map<String, Any?>? = null,
+public class GraphQLResponseException(
+    public val errors: List<GraphQLError>,
+    public val data: Map<String, Any?>? = null,
 ) : RuntimeException(
     "GraphQL response contained ${errors.size} error(s): " +
         errors.joinToString("; ") { error ->
@@ -115,21 +115,47 @@ class GraphQLResponseException(
 )
 
 /**
- * A GraphQL response. When decoded from JSON, `data` is carried as the
- * raw [dataJson] element (parity item 25): normalization consumes the
- * JsonElement directly, and the [data] Map form materializes lazily
- * (once, cached) only if a caller actually reads it — the previous
- * `JsonElement -> Map -> normalize` intermediate tree is gone from the
- * hot path. Responses constructed with a [data] Map (fakes, mocks,
- * custom networks) behave exactly as before.
+ * Envelope fields of a raw-JSON [GraphQLResponse], materialized by one
+ * scan that skips the `data` subtree (loop4 L4-2). Internal: the public
+ * surface is the [GraphQLResponse] properties themselves.
  */
-class GraphQLResponse(
+internal data class RawResponseEnvelope(
+    val errors: List<GraphQLError>?,
+    val incremental: List<IncrementalPayload>?,
+    val hasNext: Boolean,
+    val extensions: Map<String, Any?>?,
+    val hasData: Boolean,
+)
+
+/**
+ * A GraphQL response, in one of three representations:
+ *
+ * - **Raw JSON text** ([rawJson], loop4 L4-2): what the built-in HTTP,
+ *   multipart, batch, and graphql-ws paths produce. Nothing is decoded up
+ *   front; `RelayEnvironment` streams the text directly into records via
+ *   `StreamingJsonNormalizer` (no intermediate JSON tree), and the
+ *   envelope properties ([errors]/[incremental]/[hasNext]/[extensions])
+ *   materialize lazily from one scan that skips the `data` subtree —
+ *   or are primed from the streaming normalization result, so the
+ *   production path never scans the envelope twice. [data] materializes
+ *   lazily (once, cached) only if a caller actually reads it.
+ * - **Decoded JsonElement** ([dataJson], parity item 25): produced by
+ *   [GraphQLJsonCodec.decodeResponse] from an already-parsed
+ *   [JsonObject]; normalization consumes the element directly.
+ * - **Plain Map** ([data]): fakes, mocks, and custom networks that
+ *   already hold decoded payloads; behavior is exactly as before.
+ *
+ * When [rawJson] is present it takes precedence over the constructor's
+ * envelope arguments (they are ignored); [data]/[dataJson] arguments are
+ * likewise only consulted when [rawJson] is null.
+ */
+public class GraphQLResponse(
     data: Map<String, Any?>? = null,
-    val errors: List<GraphQLError>? = null,
-    val incremental: List<IncrementalPayload>? = null,
-    val hasNext: Boolean = false,
+    errors: List<GraphQLError>? = null,
+    incremental: List<IncrementalPayload>? = null,
+    hasNext: Boolean = false,
     /** Top-level GraphQL `extensions` object, when the server sent one. */
-    val extensions: Map<String, Any?>? = null,
+    extensions: Map<String, Any?>? = null,
     /**
      * HTTP status code when the response came over HTTP and the transport
      * reported it (built-in transports do; custom [HttpTransport.post]-only
@@ -138,43 +164,110 @@ class GraphQLResponse(
      * set, so the item-01 error policy still applies; other non-2xx
      * responses throw [GraphQLHttpException].
      */
-    val httpStatus: Int? = null,
+    public val httpStatus: Int? = null,
     /** HTTP response headers (name -> values) when reported by the transport. */
-    val httpHeaders: Map<String, List<String>> = emptyMap(),
-    @RelayInternalApi val dataJson: JsonObject? = null,
+    public val httpHeaders: Map<String, List<String>> = emptyMap(),
+    @RelayInternalApi public val dataJson: JsonObject? = null,
+    /**
+     * The undecoded response JSON text, when the transport delivered raw
+     * text (HTTP/multipart/batch/graphql-ws). Internal: application code
+     * reads [data]/[errors]/etc.; the environment consumes this directly.
+     */
+    @RelayInternalApi public val rawJson: String? = null,
 ) {
-    /** Response `data` as a Map; materialized lazily from [dataJson]. */
-    val data: Map<String, Any?>? by lazy {
-        data ?: dataJson?.let {
-            @Suppress("UNCHECKED_CAST")
-            GraphQLJsonCodec.fromJsonElement(it) as Map<String, Any?>
-        }
-    }
-
-    /** True when the response carries data in either representation. */
-    @RelayInternalApi
-    val hasData: Boolean get() = dataJson != null || data != null
+    private val providedData: Map<String, Any?>? = data
+    private val providedErrors: List<GraphQLError>? = errors
+    private val providedIncremental: List<IncrementalPayload>? = incremental
+    private val providedHasNext: Boolean = hasNext
+    private val providedExtensions: Map<String, Any?>? = extensions
 
     /**
-     * Copy with HTTP metadata attached, preserving the raw [dataJson]
-     * without materializing [data] (used by the HTTP network layer).
+     * Lazily scanned (or primed) raw envelope. Volatile-published; a race
+     * may scan twice and keep either identical result, never a torn one.
+     */
+    @kotlin.concurrent.Volatile
+    private var rawEnvelope: RawResponseEnvelope? = null
+
+    private fun envelope(): RawResponseEnvelope =
+        rawEnvelope ?: GraphQLJsonCodec.scanRawEnvelope(rawJson!!).also { rawEnvelope = it }
+
+    /**
+     * Primes the raw envelope from a normalization result that already
+     * parsed it (streaming or tree fallback), so later [errors] /
+     * [incremental] / [hasNext] / [extensions] reads do not rescan the
+     * response text. No-op for non-raw responses.
+     */
+    internal fun primeRawEnvelope(envelope: RawResponseEnvelope) {
+        if (rawJson != null && rawEnvelope == null) rawEnvelope = envelope
+    }
+
+    /** GraphQL `errors`, or null when absent. Lazily scanned for raw responses. */
+    public val errors: List<GraphQLError>?
+        get() = if (rawJson == null) providedErrors else envelope().errors
+
+    /** `@defer`/`@stream` incremental payloads, or null when absent. */
+    public val incremental: List<IncrementalPayload>?
+        get() = if (rawJson == null) providedIncremental else envelope().incremental
+
+    /** True when more incremental chunks follow (`@defer`/`@stream`). */
+    public val hasNext: Boolean
+        get() = if (rawJson == null) providedHasNext else envelope().hasNext
+
+    /** Top-level GraphQL `extensions` object, when the server sent one. */
+    public val extensions: Map<String, Any?>?
+        get() = if (rawJson == null) providedExtensions else envelope().extensions
+
+    /** Response `data` as a Map; materialized lazily, once, on first read. */
+    public val data: Map<String, Any?>? by lazy {
+        providedData ?: dataJson?.let {
+            @Suppress("UNCHECKED_CAST")
+            GraphQLJsonCodec.fromJsonElement(it) as Map<String, Any?>
+        } ?: rawJson?.let { GraphQLJsonCodec.decodeRawDataMap(it) }
+    }
+
+    /**
+     * True when the response carries a non-null `data` object in any
+     * representation. For raw responses this is an early-exit scan that
+     * stops at the `data` key (usually the first key) without decoding
+     * the subtree; malformed JSON before/at that key throws
+     * [IllegalArgumentException].
      */
     @RelayInternalApi
-    fun withHttpMetadata(
+    public val hasData: Boolean
+        get() = providedData != null || dataJson != null ||
+            (rawEnvelope?.hasData ?: false) ||
+            (rawJson?.let { GraphQLJsonCodec.rawHasData(it) } ?: false)
+
+    /**
+     * Copy with HTTP metadata attached, preserving the raw representation
+     * ([rawJson]/[dataJson] and any primed envelope) without materializing
+     * [data] or scanning the envelope (used by the HTTP network layer).
+     */
+    @RelayInternalApi
+    public fun withHttpMetadata(
         status: Int?,
         headers: Map<String, List<String>>,
-    ): GraphQLResponse = GraphQLResponse(
-        data = if (dataJson == null) data else null,
-        errors = errors,
-        incremental = incremental,
-        hasNext = hasNext,
-        extensions = extensions,
-        httpStatus = status,
-        httpHeaders = headers,
-        dataJson = dataJson,
-    )
+    ): GraphQLResponse {
+        if (rawJson != null) {
+            return GraphQLResponse(
+                httpStatus = status,
+                httpHeaders = headers,
+                rawJson = rawJson,
+            ).also { copy -> rawEnvelope?.let { copy.primeRawEnvelope(it) } }
+        }
+        return GraphQLResponse(
+            data = if (dataJson == null) providedData else null,
+            errors = providedErrors,
+            incremental = providedIncremental,
+            hasNext = providedHasNext,
+            extensions = providedExtensions,
+            httpStatus = status,
+            httpHeaders = headers,
+            dataJson = dataJson,
+        )
+    }
 
-    fun copy(
+    public fun copy(
         data: Map<String, Any?>? = this.data,
         errors: List<GraphQLError>? = this.errors,
         incremental: List<IncrementalPayload>? = this.incremental,
@@ -186,13 +279,13 @@ class GraphQLResponse(
         data, errors, incremental, hasNext, extensions, httpStatus, httpHeaders,
     )
 
-    operator fun component1(): Map<String, Any?>? = data
-    operator fun component2(): List<GraphQLError>? = errors
-    operator fun component3(): List<IncrementalPayload>? = incremental
-    operator fun component4(): Boolean = hasNext
-    operator fun component5(): Map<String, Any?>? = extensions
-    operator fun component6(): Int? = httpStatus
-    operator fun component7(): Map<String, List<String>> = httpHeaders
+    public operator fun component1(): Map<String, Any?>? = data
+    public operator fun component2(): List<GraphQLError>? = errors
+    public operator fun component3(): List<IncrementalPayload>? = incremental
+    public operator fun component4(): Boolean = hasNext
+    public operator fun component5(): Map<String, Any?>? = extensions
+    public operator fun component6(): Int? = httpStatus
+    public operator fun component7(): Map<String, List<String>> = httpHeaders
 
     override fun equals(other: Any?): Boolean =
         other is GraphQLResponse && data == other.data && errors == other.errors &&
@@ -218,44 +311,44 @@ class GraphQLResponse(
 }
 
 /** Non-2xx HTTP response whose body is not a GraphQL errors payload. */
-class GraphQLHttpException(
-    val status: Int,
-    val headers: Map<String, List<String>>,
-    val body: String,
+public class GraphQLHttpException(
+    public val status: Int,
+    public val headers: Map<String, List<String>>,
+    public val body: String,
 ) : RuntimeException("GraphQL HTTP $status: $body")
 
-fun interface StreamFetchFunction {
-    fun fetchStream(
+public fun interface StreamFetchFunction {
+    public fun fetchStream(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): Flow<GraphQLResponse>
 }
 
-fun interface FetchFunction {
-    suspend fun fetch(
+public fun interface FetchFunction {
+    public suspend fun fetch(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): GraphQLResponse
 }
 
-fun interface SubscribeFunction {
-    fun subscribe(
+public fun interface SubscribeFunction {
+    public fun subscribe(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): Flow<GraphQLResponse>
 }
 
-class Network(
+public class Network(
     private val fetchFn: FetchFunction,
     private val subscribeFn: SubscribeFunction? = null,
     private val streamFetchFn: StreamFetchFunction? = null,
 ) {
-    suspend fun execute(
+    public suspend fun execute(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): GraphQLResponse = fetchFn.fetch(params, variables)
 
-    fun executeStream(
+    public fun executeStream(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): Flow<GraphQLResponse> {
@@ -265,7 +358,7 @@ class Network(
         }
     }
 
-    fun subscribe(
+    public fun subscribe(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): Flow<GraphQLResponse> {
@@ -274,8 +367,8 @@ class Network(
         return sub.subscribe(params, variables)
     }
 
-    companion object {
-        fun create(
+    public companion object {
+        public fun create(
             fetchFn: FetchFunction,
             subscribeFn: SubscribeFunction? = null,
             streamFetchFn: StreamFetchFunction? = null,

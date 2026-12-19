@@ -29,19 +29,19 @@ import kotlinx.coroutines.launch
  * success (`null`) or failure (the throwable); it is NOT invoked if the
  * returned [Disposable] is disposed (cancellation) before completion.
  */
-data class RefetchOptions(
+public data class RefetchOptions(
     val fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
     val onComplete: ((Throwable?) -> Unit)? = null,
 )
 
 /** Options for `loadNext`/`loadPrevious`; see [RefetchOptions.onComplete]. */
-data class LoadMoreOptions(
+public data class LoadMoreOptions(
     val onComplete: ((Throwable?) -> Unit)? = null,
 )
 
 /** Handle for an in-flight refetch/load; [dispose] cancels it silently. */
-class RefetchDisposable internal constructor(private val job: Job?) : Disposable {
-    val isDisposed: Boolean get() = job?.isCancelled == true || job == null
+public class RefetchDisposable internal constructor(private val job: Job?) : Disposable {
+    public val isDisposed: Boolean get() = job?.isCancelled == true || job == null
     override fun dispose() {
         job?.cancel()
     }
@@ -98,7 +98,7 @@ internal fun buildRefetchVariables(
 }
 
 /** Connection pagination state read directly from the store. */
-data class PaginationState(
+public data class PaginationState(
     val hasNext: Boolean,
     val hasPrevious: Boolean,
     val endCursor: String?,
@@ -116,7 +116,7 @@ data class PaginationState(
  * [PaginationState.hasPrevious] is additionally `false` when no backward
  * pagination variables are configured, since `loadPrevious` cannot run.
  */
-fun paginationState(
+public fun paginationState(
     environment: RelayEnvironment,
     fragment: RelayPaginationFragment<*, *>,
     fragmentRef: FragmentRef<*>,
@@ -209,7 +209,7 @@ private fun findConnectionRecord(
  * - Disposing a returned handle cancels that operation; `onComplete` is not
  *   invoked. [dispose] cancels everything owned by this controller.
  */
-class PaginationController<TKey : FragmentRef<TData>, TData>(
+public class PaginationController<TKey : FragmentRef<TData>, TData>(
     private val environment: RelayEnvironment,
     private val scope: CoroutineScope,
     private val fragment: RelayPaginationFragment<TKey, TData>,
@@ -219,23 +219,23 @@ class PaginationController<TKey : FragmentRef<TData>, TData>(
         fragmentRef.__fragments[fragment.fragment.name] ?: emptyMap()
 
     private val _isLoadingNext = MutableStateFlow(false)
-    val isLoadingNext: StateFlow<Boolean> = _isLoadingNext
+    public val isLoadingNext: StateFlow<Boolean> = _isLoadingNext
     private val _isLoadingPrevious = MutableStateFlow(false)
-    val isLoadingPrevious: StateFlow<Boolean> = _isLoadingPrevious
+    public val isLoadingPrevious: StateFlow<Boolean> = _isLoadingPrevious
     private val _isRefetching = MutableStateFlow(false)
-    val isRefetching: StateFlow<Boolean> = _isRefetching
+    public val isRefetching: StateFlow<Boolean> = _isRefetching
 
     /** Bumped after every completed operation so observers can re-read [state]. */
     private val _stateVersion = MutableStateFlow(0)
-    val stateVersion: StateFlow<Int> = _stateVersion
+    public val stateVersion: StateFlow<Int> = _stateVersion
 
     private var loadNextJob: Job? = null
     private var loadPreviousJob: Job? = null
     private var refetchJob: Job? = null
 
-    fun state(): PaginationState = paginationState(environment, fragment, fragmentRef)
+    public fun state(): PaginationState = paginationState(environment, fragment, fragmentRef)
 
-    fun loadNext(count: Int, options: LoadMoreOptions = LoadMoreOptions()): Disposable {
+    public fun loadNext(count: Int, options: LoadMoreOptions = LoadMoreOptions()): Disposable {
         val state = state()
         if (_isLoadingNext.value || _isRefetching.value || !state.hasNext) {
             options.onComplete?.invoke(null)
@@ -262,7 +262,7 @@ class PaginationController<TKey : FragmentRef<TData>, TData>(
         return RefetchDisposable(job)
     }
 
-    fun loadPrevious(count: Int, options: LoadMoreOptions = LoadMoreOptions()): Disposable {
+    public fun loadPrevious(count: Int, options: LoadMoreOptions = LoadMoreOptions()): Disposable {
         val meta = fragment.paginationMetadata
         val backwardCount = meta.backwardCountVariable
         val backwardCursor = meta.backwardCursorVariable
@@ -292,7 +292,7 @@ class PaginationController<TKey : FragmentRef<TData>, TData>(
         return RefetchDisposable(job)
     }
 
-    fun refetch(
+    public fun refetch(
         variables: Map<String, Any?> = emptyMap(),
         options: RefetchOptions = RefetchOptions(),
     ): Disposable {
@@ -340,7 +340,7 @@ class PaginationController<TKey : FragmentRef<TData>, TData>(
 }
 
 /** Refetch-only controller backing `useRefetchableFragment`. */
-class RefetchController<TKey : FragmentRef<TData>, TData>(
+public class RefetchController<TKey : FragmentRef<TData>, TData>(
     private val environment: RelayEnvironment,
     private val scope: CoroutineScope,
     private val fragment: RelayRefetchableFragment<TKey, TData>,
@@ -350,11 +350,11 @@ class RefetchController<TKey : FragmentRef<TData>, TData>(
         fragmentRef.__fragments[fragment.fragment.name] ?: emptyMap()
 
     private val _isRefetching = MutableStateFlow(false)
-    val isRefetching: StateFlow<Boolean> = _isRefetching
+    public val isRefetching: StateFlow<Boolean> = _isRefetching
 
     private var refetchJob: Job? = null
 
-    fun refetch(
+    public fun refetch(
         variables: Map<String, Any?> = emptyMap(),
         options: RefetchOptions = RefetchOptions(),
     ): Disposable {

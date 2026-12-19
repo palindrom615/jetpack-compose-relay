@@ -4,9 +4,14 @@ import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.store.Disposable
 import io.relaykotlin.runtime.store.OperationDescriptor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * `@live` / `@client_polling` equivalents and entrypoint preloading
@@ -18,8 +23,8 @@ import kotlinx.coroutines.launch
  * these are runtime APIs with the same semantics rather than document
  * directives:
  *
- * - [startPollingQuery]: `@client_polling(interval)` — refetch on an
- *   interval while active.
+ * - [startPollingQuery]: `@client_polling(interval)` — initial fetch
+ *   honoring the fetch policy, then refetch on an interval while active.
  * - [startLiveQuery]: `@live` — initial fetch, then server-pushed updates
  *   over the subscription transport, published under the query root.
  * - [RelayEntryPoint] / [preloadEntryPoint]: JS entrypoints bundle a root
@@ -30,30 +35,45 @@ import kotlinx.coroutines.launch
  *   with the app's DI/navigation layer.
  */
 
+/** Whether an initial fetch should hit the network under [fetchPolicy]. */
+private fun shouldFetchInitially(
+    environment: RelayEnvironment,
+    operation: OperationDescriptor,
+    fetchPolicy: FetchPolicy,
+): Boolean = when (fetchPolicy) {
+    FetchPolicy.STORE_OR_NETWORK ->
+        environment.store.check(operation) !=
+            io.relaykotlin.runtime.store.Availability.AVAILABLE
+    FetchPolicy.STORE_AND_NETWORK, FetchPolicy.NETWORK_ONLY -> true
+    FetchPolicy.STORE_ONLY -> false
+}
+
 /**
- * Polls [query] every [intervalMs] (first poll after one interval; the
- * initial load is the caller's, e.g. `useLazyLoadQuery`/`loadQuery`).
- * Each poll is a network fetch publishing into the store, so subscribers
- * update reactively. A failed poll reports to [onError] and polling
- * continues. Disposing stops polling; a poll already in flight is
- * cancelled and its result is not published by this handle (the shared
- * in-flight dedup in [RelayEnvironment.execute] may still complete it for
- * other awaiters).
+ * Polls [query] every [intervalMs]: an initial fetch honoring
+ * [fetchPolicy] (same semantics as [startLiveQuery] — e.g.
+ * [FetchPolicy.STORE_ONLY] skips it when the caller owns the initial load,
+ * as `usePollingQuery` does via `useLazyLoadQuery`), then a network
+ * refetch one interval after the previous fetch completes, publishing
+ * into the store so subscribers update reactively. A failed fetch
+ * (initial or poll) reports to [onError] and polling continues.
+ * Disposing stops polling; a fetch already in flight is cancelled and
+ * its result is not published by this handle (the shared in-flight dedup
+ * in [RelayEnvironment.execute] may still complete it for other awaiters).
  */
-fun <TData> startPollingQuery(
+public fun <TData> startPollingQuery(
     environment: RelayEnvironment,
     scope: CoroutineScope,
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
     intervalMs: Long,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
     onError: ((Throwable) -> Unit)? = null,
 ): Disposable {
     require(intervalMs > 0) { "Polling interval must be positive, was $intervalMs" }
     val operation = OperationDescriptor(query.request, variables)
     val retain = environment.store.retain(operation)
     val job = scope.launch {
-        while (true) {
-            delay(intervalMs)
+        suspend fun fetch() {
             try {
                 environment.execute(query.request, variables)
             } catch (t: CancellationException) {
@@ -61,6 +81,11 @@ fun <TData> startPollingQuery(
             } catch (t: Throwable) {
                 onError?.invoke(t)
             }
+        }
+        if (shouldFetchInitially(environment, operation, fetchPolicy)) fetch()
+        while (true) {
+            delay(intervalMs)
+            fetch()
         }
     }
     return Disposable {
@@ -79,7 +104,7 @@ fun <TData> startPollingQuery(
  * [onError] and terminate the live query. Disposing cancels the stream
  * and releases the retain.
  */
-fun <TData> startLiveQuery(
+public fun <TData> startLiveQuery(
     environment: RelayEnvironment,
     scope: CoroutineScope,
     query: RelayQuery<TData>,
@@ -91,14 +116,9 @@ fun <TData> startLiveQuery(
     val retain = environment.store.retain(operation)
     val job = scope.launch {
         try {
-            val shouldFetch = when (fetchPolicy) {
-                FetchPolicy.STORE_OR_NETWORK ->
-                    environment.store.check(operation) !=
-                        io.relaykotlin.runtime.store.Availability.AVAILABLE
-                FetchPolicy.STORE_AND_NETWORK, FetchPolicy.NETWORK_ONLY -> true
-                FetchPolicy.STORE_ONLY -> false
+            if (shouldFetchInitially(environment, operation, fetchPolicy)) {
+                environment.execute(query.request, variables)
             }
-            if (shouldFetch) environment.execute(query.request, variables)
             environment.executeLiveQuery(query.request, variables).collect { }
         } catch (t: CancellationException) {
             throw t
@@ -113,9 +133,9 @@ fun <TData> startLiveQuery(
 }
 
 /** Props returned by [RelayEntryPoint.getPreloadProps]: preloaded queries + extra props. */
-class EntryPointPreloadProps(
-    val queries: Map<String, PreloadedQuery<*>>,
-    val props: Map<String, Any?> = emptyMap(),
+public class EntryPointPreloadProps(
+    public val queries: Map<String, PreloadedQuery<*>>,
+    public val props: Map<String, Any?> = emptyMap(),
 )
 
 /**
@@ -124,9 +144,18 @@ class EntryPointPreloadProps(
  * This is the module-ish bundle equivalent of a JS entrypoint's
  * `{root, getPreloadProps}`; the root composable itself is supplied by the
  * app at the call site (`EntryPointContainer` in relay-compose).
+ *
+ * [rootResource] is the `JSResource` counterpart for the root: when set,
+ * [preloadEntryPoint] starts loading it in parallel with the queries, and
+ * the caller awaits the same coalesced load via
+ * `PreloadedEntryPoint.rootResource?.load()` (or renders from
+ * [LazyEntryPointResource.getIfLoaded]). It is declared before
+ * [getPreloadProps] so the trailing-lambda form
+ * `RelayEntryPoint<Props> { env, scope, props -> ... }` keeps working.
  */
-class RelayEntryPoint<TProps>(
-    val getPreloadProps: (
+public class RelayEntryPoint<TProps>(
+    public val rootResource: LazyEntryPointResource<*>? = null,
+    public val getPreloadProps: (
         environment: RelayEnvironment,
         scope: CoroutineScope,
         props: TProps,
@@ -137,18 +166,21 @@ class RelayEntryPoint<TProps>(
  * A preloaded entrypoint: owns every query started by
  * [RelayEntryPoint.getPreloadProps]. Each query retains its operation;
  * [dispose] disposes all of them (cancelling in-flight fetches, releasing
- * retains) and is idempotent.
+ * retains) and is idempotent. [dispose] does not cancel [rootResource]'s
+ * load: it is a shared, coalesced load whose cached result stays valid
+ * for the next preload of the same entrypoint.
  */
-class PreloadedEntryPoint<TProps>(
-    val props: TProps,
-    val queries: Map<String, PreloadedQuery<*>>,
-    val extraProps: Map<String, Any?> = emptyMap(),
+public class PreloadedEntryPoint<TProps>(
+    public val props: TProps,
+    public val queries: Map<String, PreloadedQuery<*>>,
+    public val extraProps: Map<String, Any?> = emptyMap(),
+    public val rootResource: LazyEntryPointResource<*>? = null,
 ) : Disposable {
-    var isDisposed: Boolean = false
+    public var isDisposed: Boolean = false
         private set
 
     @Suppress("UNCHECKED_CAST")
-    fun <TData> query(name: String): PreloadedQuery<TData> =
+    public fun <TData> query(name: String): PreloadedQuery<TData> =
         queries[name] as? PreloadedQuery<TData>
             ?: error("Entrypoint has no preloaded query named '$name' (have: ${queries.keys})")
 
@@ -159,15 +191,34 @@ class PreloadedEntryPoint<TProps>(
     }
 }
 
-/** Starts preloading [entryPoint] for [props]; see [RelayEntryPoint]. */
-fun <TProps> preloadEntryPoint(
+/**
+ * Starts preloading [entryPoint] for [props]; see [RelayEntryPoint]. If
+ * the entrypoint has a [RelayEntryPoint.rootResource], its load starts
+ * first, in parallel with the queries. A root-load failure during this
+ * kickoff is not thrown here: the resource stays retryable and the error
+ * surfaces to whoever next awaits `rootResource.load()`.
+ */
+public fun <TProps> preloadEntryPoint(
     environment: RelayEnvironment,
     scope: CoroutineScope,
     entryPoint: RelayEntryPoint<TProps>,
     props: TProps,
 ): PreloadedEntryPoint<TProps> {
+    entryPoint.rootResource?.let { resource ->
+        scope.launch {
+            try {
+                resource.load()
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                // Surfaced (and retryable) via the next load() await.
+            }
+        }
+    }
     val preloadProps = entryPoint.getPreloadProps(environment, scope, props)
-    return PreloadedEntryPoint(props, preloadProps.queries, preloadProps.props)
+    return PreloadedEntryPoint(
+        props, preloadProps.queries, preloadProps.props, entryPoint.rootResource,
+    )
 }
 
 /**
@@ -178,34 +229,52 @@ fun <TProps> preloadEntryPoint(
  * descriptors let callers attach equivalent semantics directly to a
  * [RelayQuery] and execute it uniformly via [startDirectedQuery].
  */
-sealed interface QueryDirective {
+public sealed interface QueryDirective {
     /** Equivalent of `@live`: initial fetch followed by subscription-transport pushes. */
-    data object Live : QueryDirective
+    public data object Live : QueryDirective
 
     /** Equivalent of `@client_polling(interval)`: periodic refetch every [intervalMs] ms. */
-    data class ClientPolling(val intervalMs: Long) : QueryDirective {
+    public data class ClientPolling(val intervalMs: Long) : QueryDirective {
         init {
             require(intervalMs > 0) { "Polling interval must be positive, was $intervalMs" }
         }
     }
 }
 
-/** A [RelayQuery] paired with a client-side [QueryDirective]. */
-class DirectedRelayQuery<TData>(
+/**
+ * A [RelayQuery] paired with a client-side [QueryDirective]. Equality is
+ * by [query] identity (generated queries are objects) plus [directive]
+ * value, so equal directed queries can key caches/`remember` calls.
+ * Re-directing with [withLive]/[withClientPolling] replaces the directive
+ * (only one applies; the last one wins) rather than stacking them.
+ */
+public data class DirectedRelayQuery<TData>(
     val query: RelayQuery<TData>,
     val directive: QueryDirective,
-)
+) {
+    /** Copy with `@live` semantics, replacing any current directive. */
+    public fun withLive(): DirectedRelayQuery<TData> = copy(directive = QueryDirective.Live)
+
+    /** Copy with `@client_polling(intervalMs)` semantics, replacing any current directive. */
+    public fun withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
+        copy(directive = QueryDirective.ClientPolling(intervalMs))
+}
 
 /** Attaches `@live` semantics to this query. */
-fun <TData> RelayQuery<TData>.withLive(): DirectedRelayQuery<TData> =
+public fun <TData> RelayQuery<TData>.withLive(): DirectedRelayQuery<TData> =
     DirectedRelayQuery(this, QueryDirective.Live)
 
 /** Attaches `@client_polling(interval)` semantics to this query. */
-fun <TData> RelayQuery<TData>.withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
+public fun <TData> RelayQuery<TData>.withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
     DirectedRelayQuery(this, QueryDirective.ClientPolling(intervalMs))
 
-/** Executes a [DirectedRelayQuery] according to its [QueryDirective]. */
-fun <TData> startDirectedQuery(
+/**
+ * Executes a [DirectedRelayQuery] according to its [QueryDirective].
+ * Both branches perform an initial fetch honoring [fetchPolicy]
+ * ([startLiveQuery] / [startPollingQuery]); polling then refetches every
+ * interval, live then applies subscription-transport pushes.
+ */
+public fun <TData> startDirectedQuery(
     environment: RelayEnvironment,
     scope: CoroutineScope,
     directedQuery: DirectedRelayQuery<TData>,
@@ -227,6 +296,7 @@ fun <TData> startDirectedQuery(
         query = directedQuery.query,
         variables = variables,
         intervalMs = dir.intervalMs,
+        fetchPolicy = fetchPolicy,
         onError = onError,
     )
 }
@@ -234,27 +304,78 @@ fun <TData> startDirectedQuery(
 /**
  * Lightweight KMP/JVM/Android counterpart to Relay JS's `JSResource` for
  * lazy entrypoint/screen resolution (loop3 L3-5). Caches the loaded value
- * after first [load] call; actual code-splitting (e.g. Play Feature
- * Delivery or DI-managed lazy modules) remains app-level.
+ * after the first successful [load]; actual code-splitting (e.g. Play
+ * Feature Delivery or DI-managed lazy modules) remains app-level.
+ *
+ * Concurrent [load] calls coalesce onto one in-flight load: the loader is
+ * invoked once and every caller awaits the same result. The shared load
+ * runs in a detached supervisor scope inheriting the first caller's
+ * dispatcher (same pattern as [RelayEnvironment.execute]'s in-flight
+ * dedup), so cancelling one caller only cancels its own await — the load
+ * continues for the other awaiters, and even if every caller cancels it
+ * still completes and caches its result. A failed load is not cached:
+ * all current awaiters receive the failure and the next [load] retries
+ * the loader.
  */
-class LazyEntryPointResource<T>(
+public class LazyEntryPointResource<T>(
     private val loader: suspend () -> T,
 ) {
+    private val mutex = Mutex()
+
     @kotlin.concurrent.Volatile
     private var cached: T? = null
     @kotlin.concurrent.Volatile
     private var loaded: Boolean = false
 
-    fun getIfLoaded(): T? = if (loaded) cached else null
+    /** Guarded by [mutex]. */
+    private var inFlight: CompletableDeferred<T>? = null
 
-    suspend fun load(): T {
+    public fun getIfLoaded(): T? = if (loaded) cached else null
+
+    public suspend fun load(): T {
         if (loaded) {
             @Suppress("UNCHECKED_CAST")
             return cached as T
         }
-        val value = loader()
-        cached = value
-        loaded = true
-        return value
+        val (deferred, isLeader) = mutex.withLock {
+            if (loaded) {
+                @Suppress("UNCHECKED_CAST")
+                return cached as T
+            }
+            val existing = inFlight
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<T>()
+                inFlight = created
+                created to true
+            }
+        }
+        if (isLeader) {
+            // Detached from the leader's job (but inheriting its
+            // dispatcher/context): no single caller's cancellation can
+            // kill the shared load for the other awaiters.
+            val sharedScope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
+            sharedScope.launch {
+                try {
+                    val value = loader()
+                    mutex.withLock {
+                        cached = value
+                        loaded = true
+                        if (inFlight === deferred) inFlight = null
+                    }
+                    deferred.complete(value)
+                } catch (t: Throwable) {
+                    // Clear before completing so a retry from an awaiter's
+                    // catch block starts a fresh load instead of joining
+                    // this failed one.
+                    mutex.withLock {
+                        if (inFlight === deferred) inFlight = null
+                    }
+                    deferred.completeExceptionally(t)
+                }
+            }
+        }
+        return deferred.await()
     }
 }

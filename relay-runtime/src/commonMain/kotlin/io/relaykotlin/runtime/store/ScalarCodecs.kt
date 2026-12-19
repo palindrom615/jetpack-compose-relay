@@ -12,30 +12,30 @@ package io.relaykotlin.runtime.store
  * to JSON-safe scalars and restores them through the same codec, instead
  * of the previous lossy `toString()` round-trip.
  */
-class ScalarCodec<T : Any>(
-    val typeName: String,
+public class ScalarCodec<T : Any>(
+    public val typeName: String,
     private val decodeFn: (Any?) -> T?,
     private val encodeFn: (T) -> Any?,
     private val matchesFn: (Any?) -> Boolean,
 ) {
-    fun decode(value: Any?): Any? = if (value == null) null else decodeFn(value)
-    fun encode(value: Any?): Any? {
+    public fun decode(value: Any?): Any? = if (value == null) null else decodeFn(value)
+    public fun encode(value: Any?): Any? {
         @Suppress("UNCHECKED_CAST")
         return if (value == null) null else encodeFn(value as T)
     }
-    fun matches(value: Any?): Boolean = value != null && matchesFn(value)
+    public fun matches(value: Any?): Boolean = value != null && matchesFn(value)
 }
 
 /** Registry of [ScalarCodec]s keyed by GraphQL scalar type name. */
-class ScalarCodecRegistry {
+public class ScalarCodecRegistry {
     private val byType = mutableMapOf<String, ScalarCodec<*>>()
 
-    fun register(codec: ScalarCodec<*>): ScalarCodecRegistry {
+    public fun register(codec: ScalarCodec<*>): ScalarCodecRegistry {
         byType[codec.typeName] = codec
         return this
     }
 
-    inline fun <reified T : Any> register(
+    public inline fun <reified T : Any> register(
         typeName: String,
         noinline decode: (Any?) -> T?,
         noinline encode: (T) -> Any?,
@@ -43,17 +43,17 @@ class ScalarCodecRegistry {
         ScalarCodec(typeName, decode, encode) { it is T },
     )
 
-    fun registerAll(other: ScalarCodecRegistry): ScalarCodecRegistry {
+    public fun registerAll(other: ScalarCodecRegistry): ScalarCodecRegistry {
         byType.putAll(other.byType)
         return this
     }
 
-    fun codecFor(typeName: String?): ScalarCodec<*>? =
+    public fun codecFor(typeName: String?): ScalarCodec<*>? =
         typeName?.let { byType[it] }
 
     /** Codec whose typed value [value] is an instance of, if any. */
-    fun codecForValue(value: Any?): ScalarCodec<*>? =
+    public fun codecForValue(value: Any?): ScalarCodec<*>? =
         byType.values.firstOrNull { it.matches(value) }
 
-    fun isEmpty(): Boolean = byType.isEmpty()
+    public fun isEmpty(): Boolean = byType.isEmpty()
 }

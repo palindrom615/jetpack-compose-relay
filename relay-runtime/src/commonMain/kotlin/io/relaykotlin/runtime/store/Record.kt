@@ -1,10 +1,10 @@
 package io.relaykotlin.runtime.store
 
-typealias DataID = String
+public typealias DataID = String
 
-const val ROOT_ID: DataID = "client:root"
-const val ROOT_TYPE: String = "__Root"
-const val CLIENT_ID_PREFIX: String = "client:"
+public const val ROOT_ID: DataID = "client:root"
+public const val ROOT_TYPE: String = "__Root"
+public const val CLIENT_ID_PREFIX: String = "client:"
 
 /**
  * Client record ID generation, mirroring relay-runtime's `generateClientID`:
@@ -12,7 +12,7 @@ const val CLIENT_ID_PREFIX: String = "client:"
  * already starts with it (so children of `client:root` are
  * `client:root:feed(first:2)`, not `client:client:root:...`).
  */
-fun generateClientID(id: DataID, storageKey: String, index: Int? = null): DataID {
+public fun generateClientID(id: DataID, storageKey: String, index: Int? = null): DataID {
     var key = "$id:$storageKey"
     if (index != null) key += ":$index"
     if (!key.startsWith(CLIENT_ID_PREFIX)) key = CLIENT_ID_PREFIX + key
@@ -28,7 +28,7 @@ private var localIDCounter = 0
  * normalized under a fresh local root, not the query root `client:root`.
  * Atomic across threads (parity item 20).
  */
-fun generateUniqueClientID(): DataID = localIDLock.withLock {
+public fun generateUniqueClientID(): DataID = localIDLock.withLock {
     "${CLIENT_ID_PREFIX}local:${localIDCounter++}"
 }
 
@@ -40,10 +40,10 @@ internal fun deepCopyScalarValue(value: Any?): Any? = when (value) {
     else -> value
 }
 
-sealed interface RecordValue {
-    data class ScalarValue(val value: Any?) : RecordValue
-    data class LinkedRecordRef(val dataId: DataID?) : RecordValue
-    data class LinkedRecordListRef(val dataIds: List<DataID?>) : RecordValue
+public sealed interface RecordValue {
+    public data class ScalarValue(val value: Any?) : RecordValue
+    public data class LinkedRecordRef(val dataId: DataID?) : RecordValue
+    public data class LinkedRecordListRef(val dataIds: List<DataID?>) : RecordValue
 
     /**
      * Weak linked record (loop2 L2-5), mirroring relay-runtime weak
@@ -52,15 +52,15 @@ sealed interface RecordValue {
      * so the target is collectable once nothing strong retains it.
      * Readers resolve a collected target as null.
      */
-    data class WeakLinkedRecordRef(val dataId: DataID?) : RecordValue
+    public data class WeakLinkedRecordRef(val dataId: DataID?) : RecordValue
 }
 
-data class Record(
+public data class Record(
     val id: DataID,
     val typename: String,
     val fields: MutableMap<String, RecordValue> = mutableMapOf(),
 ) {
-    fun copyDeep(): Record = Record(
+    public fun copyDeep(): Record = Record(
         id = id,
         typename = typename,
         fields = fields.mapValuesTo(LinkedHashMap()) { (_, value) ->
@@ -74,35 +74,35 @@ data class Record(
         },
     )
 
-    fun getScalar(storageKey: String): Any? =
+    public fun getScalar(storageKey: String): Any? =
         (fields[storageKey] as? RecordValue.ScalarValue)?.value
 
-    fun getLinkedRecordId(storageKey: String): DataID? =
+    public fun getLinkedRecordId(storageKey: String): DataID? =
         when (val v = fields[storageKey]) {
             is RecordValue.LinkedRecordRef -> v.dataId
             is RecordValue.WeakLinkedRecordRef -> v.dataId
             else -> null
         }
 
-    fun getWeakLinkedRecordId(storageKey: String): DataID? =
+    public fun getWeakLinkedRecordId(storageKey: String): DataID? =
         (fields[storageKey] as? RecordValue.WeakLinkedRecordRef)?.dataId
 
-    fun setWeakLinkedRecordId(storageKey: String, dataId: DataID?) {
+    public fun setWeakLinkedRecordId(storageKey: String, dataId: DataID?) {
         fields[storageKey] = RecordValue.WeakLinkedRecordRef(dataId)
     }
 
-    fun getLinkedRecordIds(storageKey: String): List<DataID?>? =
+    public fun getLinkedRecordIds(storageKey: String): List<DataID?>? =
         (fields[storageKey] as? RecordValue.LinkedRecordListRef)?.dataIds
 
-    fun setScalar(storageKey: String, value: Any?) {
+    public fun setScalar(storageKey: String, value: Any?) {
         fields[storageKey] = RecordValue.ScalarValue(value)
     }
 
-    fun setLinkedRecordId(storageKey: String, dataId: DataID?) {
+    public fun setLinkedRecordId(storageKey: String, dataId: DataID?) {
         fields[storageKey] = RecordValue.LinkedRecordRef(dataId)
     }
 
-    fun setLinkedRecordIds(storageKey: String, dataIds: List<DataID?>) {
+    public fun setLinkedRecordIds(storageKey: String, dataIds: List<DataID?>) {
         fields[storageKey] = RecordValue.LinkedRecordListRef(dataIds)
     }
 }
@@ -110,7 +110,7 @@ data class Record(
 /**
  * In-memory map of DataID -> Record? (null indicates explicit deletion).
  */
-open class RecordSource(
+public open class RecordSource(
     initialRecords: Map<DataID, Record?> = emptyMap(),
     copyInitialRecords: Boolean = true,
 ) {
@@ -123,41 +123,41 @@ open class RecordSource(
         initialRecords.toMutableMap()
     }
 
-    companion object {
+    public companion object {
         /** Takes ownership of [records] without copying them; see above. */
         internal fun adopting(records: Map<DataID, Record?>): RecordSource =
             RecordSource(records, copyInitialRecords = false)
     }
 
-    open fun get(dataID: DataID): Record? = records[dataID]
+    public open fun get(dataID: DataID): Record? = records[dataID]
 
     /**
      * Returns a mutable [Record] for writing. For [OverlayRecordSource], performs
      * copy-on-write for only this single [dataID] without copying the rest of the store.
      */
-    open fun getForWrite(dataID: DataID): Record? = records[dataID]
+    public open fun getForWrite(dataID: DataID): Record? = records[dataID]
 
-    open fun has(dataID: DataID): Boolean = records.containsKey(dataID)
+    public open fun has(dataID: DataID): Boolean = records.containsKey(dataID)
 
-    open fun isDeleted(dataID: DataID): Boolean = records.containsKey(dataID) && records[dataID] == null
+    public open fun isDeleted(dataID: DataID): Boolean = records.containsKey(dataID) && records[dataID] == null
 
-    open fun set(dataID: DataID, record: Record) {
+    public open fun set(dataID: DataID, record: Record) {
         records[dataID] = record
     }
 
-    open fun delete(dataID: DataID) {
+    public open fun delete(dataID: DataID) {
         records[dataID] = null
     }
 
-    open fun remove(dataID: DataID) {
+    public open fun remove(dataID: DataID) {
         records.remove(dataID)
     }
 
-    open fun getRecordIDs(): Set<DataID> = records.keys.toSet()
+    public open fun getRecordIDs(): Set<DataID> = records.keys.toSet()
 
-    open fun entries(): Map<DataID, Record?> = records.toMap()
+    public open fun entries(): Map<DataID, Record?> = records.toMap()
 
-    open fun size(): Int = records.size
+    public open fun size(): Int = records.size
 
     /** Replaces all contents with deep copies of [other]'s (hydration import). */
     internal fun replaceAll(other: RecordSource) {
@@ -172,7 +172,7 @@ open class RecordSource(
  * Zero-copy layered [RecordSource] that records only mutated/deleted [DataID]s in a sparse
  * delta map and falls through to [base] in O(1) for all untouched records.
  */
-class OverlayRecordSource(
+public class OverlayRecordSource(
     private val base: RecordSource,
 ) : RecordSource() {
 
@@ -206,16 +206,16 @@ class OverlayRecordSource(
     /**
      * Returns ONLY the records created, mutated, or deleted in this overlay.
      */
-    fun deltaEntries(): Map<DataID, Record?> = records.toMap()
+    public fun deltaEntries(): Map<DataID, Record?> = records.toMap()
 
-    fun toDeltaRecordSource(): RecordSource = RecordSource.adopting(records)
+    public fun toDeltaRecordSource(): RecordSource = RecordSource.adopting(records)
 }
 
 /**
  * Deterministic storage key formatting per Relay specification.
  */
-object StorageKey {
-    fun format(fieldName: String, arguments: Map<String, Any?>? = null): String {
+public object StorageKey {
+    public fun format(fieldName: String, arguments: Map<String, Any?>? = null): String {
         if (arguments.isNullOrEmpty()) return fieldName
         val sorted = arguments.entries
             .filter { it.value != null }
@@ -232,7 +232,7 @@ object StorageKey {
      * exactly the reader LinkedField name relay-compiler emits), plus any
      * filter arguments.
      */
-    fun formatHandle(
+    public fun formatHandle(
         key: String,
         handle: String,
         filters: Map<String, Any?>? = null,

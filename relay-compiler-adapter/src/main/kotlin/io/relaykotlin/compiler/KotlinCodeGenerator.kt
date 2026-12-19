@@ -15,9 +15,9 @@ import io.relaykotlin.runtime.query.ReaderSelection
  * artifacts, including nested [ReaderSelection.LinkedField] data classes, full
  * [NormalizationSelection] trees, and compile-time Relay Data Masking via `FragmentRef`.
  */
-object KotlinCodeGenerator {
+public object KotlinCodeGenerator {
 
-    fun generate(
+    public fun generate(
         artifact: ParsedRelayArtifact,
         packageName: String,
         schema: GraphQLSchema? = null,
@@ -66,7 +66,7 @@ object KotlinCodeGenerator {
             appendLine("}")
         }
 
-    fun generateSchemaTypes(schema: GraphQLSchema, packageName: String): String = buildString {
+    public fun generateSchemaTypes(schema: GraphQLSchema, packageName: String): String = buildString {
         appendLine(packageLine(packageName))
         appendLine()
         if (schema.possibleTypes.isNotEmpty()) {
@@ -139,7 +139,11 @@ object KotlinCodeGenerator {
         val dataClassName = "${name}_Data"
         val keyInterfaceName = "${name}_Key"
         val nestedClasses = mutableListOf<String>()
-        val rootClass = emitDataClass(dataClassName, fragment.type, fragment.selections, nestedClasses, schema)
+        // ResolverData classes are namespaced per artifact (loop4 L4-3):
+        // two artifacts in one package returning the same GraphQL type
+        // must not redeclare a shared top-level `<Type>_ResolverData`.
+        nestedClasses.addAll(collectResolverDataClasses(fragment.selections, fragment.type, name, schema))
+        val rootClass = emitDataClass(dataClassName, fragment.type, fragment.selections, nestedClasses, schema, name)
 
         val superInterface = when {
             refetchMetadata?.pagination != null -> "RelayPaginationFragment<$keyInterfaceName, $dataClassName>"
@@ -181,8 +185,8 @@ object KotlinCodeGenerator {
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
             appendLine("    override fun parseData(raw: Map<String, Any?>): $dataClassName =")
-            appendLine("        ${emitParseExpression(dataClassName, fragment.type, fragment.selections, "raw", schema)}")
-            emitResolverRegistrationHelpers(fragment.selections, fragment.type, schema)
+            appendLine("        ${emitParseExpression(dataClassName, fragment.type, fragment.selections, "raw", schema, name)}")
+            emitResolverRegistrationHelpers(fragment.selections, fragment.type, schema, name)
                 .forEach { appendLine(it) }
             appendLine("}")
         }
@@ -200,7 +204,10 @@ object KotlinCodeGenerator {
             OperationKind.SUBSCRIPTION -> "RelaySubscription"
         }
         val nestedClasses = mutableListOf<String>()
-        val rootClass = emitDataClass("Data", request.fragment.type, request.fragment.selections, nestedClasses, schema)
+        nestedClasses.addAll(
+            collectResolverDataClasses(request.fragment.selections, request.fragment.type, name, schema),
+        )
+        val rootClass = emitDataClass("Data", request.fragment.type, request.fragment.selections, nestedClasses, schema, name)
 
         return buildString {
             appendLine(packageLine(packageName))
@@ -241,37 +248,36 @@ object KotlinCodeGenerator {
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
             appendLine("    override fun parseData(raw: Map<String, Any?>): Data =")
-            appendLine("        ${emitParseExpression("Data", request.fragment.type, request.fragment.selections, "raw", schema)}")
-            emitResolverRegistrationHelpers(request.fragment.selections, request.fragment.type, schema)
+            appendLine("        ${emitParseExpression("Data", request.fragment.type, request.fragment.selections, "raw", schema, name)}")
+            emitResolverRegistrationHelpers(request.fragment.selections, request.fragment.type, schema, name)
                 .forEach { appendLine(it) }
             appendLine("}")
         }
     }
 
+    /** A Relay Resolver selection plus the GraphQL type it is selected on. */
+    private data class FoundResolver(val parent: String, val sel: ReaderSelection.RelayResolver)
+
     /**
-     * Typed `register<Field>Resolver` helpers for every Relay Resolver
-     * selection reachable from [selections] (parity item 16). The dep
-     * parameter is the root fragment's typed Data (parsed via the generated
-     * fragment object in the same package) and the return type comes from
-     * the `@relayField` docblock type merged into [schema]; both degrade to
-     * untyped maps/`Any?` when unknown.
+     * Every Relay Resolver selection reachable from [selections], tracking
+     * the parent GraphQL type through linked fields (unwrapping nested
+     * lists), inline fragments, and the directive wrappers. Fragment
+     * spreads are not walked: the spread fragment's own artifact carries
+     * its fields, helpers, and ResolverData classes.
      */
-    private fun emitResolverRegistrationHelpers(
+    private fun findRelayResolvers(
         selections: List<ReaderSelection>,
         parentType: String,
         schema: GraphQLSchema?,
-    ): List<String> {
-        data class Found(val parent: String, val sel: ReaderSelection.RelayResolver)
-        val found = mutableListOf<Found>()
+    ): List<FoundResolver> {
+        val found = mutableListOf<FoundResolver>()
         fun walk(sels: List<ReaderSelection>, parent: String) {
             for (sel in sels) {
                 when (sel) {
-                    is ReaderSelection.RelayResolver -> found.add(Found(parent, sel))
+                    is ReaderSelection.RelayResolver -> found.add(FoundResolver(parent, sel))
                     is ReaderSelection.LinkedField -> {
                         val child = sel.concreteType
-                            ?: (schema?.resolveFieldType(parent, sel.name) as? GraphQLTypeRef.Named)?.name
-                            ?: ((schema?.resolveFieldType(parent, sel.name) as? GraphQLTypeRef.ListType)
-                                ?.element as? GraphQLTypeRef.Named)?.name
+                            ?: baseTypeName(schema?.resolveFieldType(parent, sel.name))
                             ?: parent
                         walk(sel.selections, child)
                     }
@@ -286,6 +292,26 @@ object KotlinCodeGenerator {
             }
         }
         walk(selections, parentType)
+        return found
+    }
+
+    /**
+     * Typed `register<Field>Resolver` helpers for every Relay Resolver
+     * selection reachable from [selections] (parity item 16). The dep
+     * parameter is the root fragment's typed Data (parsed via the generated
+     * fragment object in the same package) and the return type comes from
+     * the `@relayField` docblock type merged into [schema]; both degrade to
+     * untyped maps/`Any?` when unknown. Object return types resolve to the
+     * same per-artifact namespaced ResolverData class that
+     * [collectResolverDataClasses] emits and `parseData` parses into.
+     */
+    private fun emitResolverRegistrationHelpers(
+        selections: List<ReaderSelection>,
+        parentType: String,
+        schema: GraphQLSchema?,
+        resolverNamespace: String,
+    ): List<String> {
+        val found = findRelayResolvers(selections, parentType, schema)
         if (found.isEmpty()) return emptyList()
         val distinct = found.distinctBy { it.parent to it.sel.name }
         val nameCounts = distinct.groupingBy { it.sel.name }.eachCount()
@@ -298,7 +324,7 @@ object KotlinCodeGenerator {
             val fnName = "register${sel.name.replaceFirstChar { it.uppercase() }}${suffix}Resolver"
             val resolved = schema?.resolveFieldType(parent, sel.name)
             val returnType = if (resolved != null && schema != null) {
-                resolverReturnKotlinType(resolved, schema)
+                resolverReturnKotlinType(resolved, schema, resolverNamespace)
             } else {
                 "Any?"
             }
@@ -321,51 +347,226 @@ object KotlinCodeGenerator {
         }
     }
 
-    private fun resolverReturnKotlinType(resolved: GraphQLTypeRef, schema: GraphQLSchema): String {
+    /** True for GraphQL object/interface/union types (not scalars/enums/inputs). */
+    private fun isResolverObjectType(typeName: String, schema: GraphQLSchema): Boolean =
+        schema.types.containsKey(typeName) &&
+            !schema.enums.containsKey(typeName) &&
+            !schema.inputs.containsKey(typeName)
+
+    /**
+     * Per-artifact ResolverData class name (loop4 L4-3). Namespacing by
+     * artifact name means two artifacts generated into one package that
+     * return the same GraphQL type emit distinct classes instead of a
+     * redeclaration; the trade-off is that the types are not identical
+     * across artifacts (same as generated fragment `Data` classes).
+     */
+    private fun resolverDataClassName(namespace: String, typeName: String): String =
+        kotlinIdentifier("${namespace}_${typeName}_ResolverData")
+
+    private fun resolverReturnKotlinType(
+        resolved: GraphQLTypeRef,
+        schema: GraphQLSchema,
+        resolverNamespace: String,
+    ): String {
         return when (resolved) {
             is GraphQLTypeRef.Named -> {
-                val isObject = schema.types.containsKey(resolved.name) && !schema.enums.containsKey(resolved.name)
-                if (isObject) {
-                    val cls = "${kotlinIdentifier(resolved.name)}_ResolverData"
+                if (isResolverObjectType(resolved.name, schema)) {
+                    val cls = resolverDataClassName(resolverNamespace, resolved.name)
                     if (resolved.nonNull) cls else "$cls?"
                 } else {
                     resolved.toKotlinType(schema)
                 }
             }
             is GraphQLTypeRef.ListType -> {
-                val elem = resolverReturnKotlinType(resolved.element, schema)
+                val elem = resolverReturnKotlinType(resolved.element, schema, resolverNamespace)
                 if (resolved.nonNull) "List<$elem>" else "List<$elem>?"
             }
         }
     }
 
-    private fun emitResolverObjectClass(className: String, typeName: String, schema: GraphQLSchema): String {
-        val fields = schema.types[typeName].orEmpty()
+    /**
+     * Fields exposed on a ResolverData class for [typeName]: the type's
+     * schema fields merged over inherited interface fields (partial SDL
+     * may omit the repetitions GraphQL requires), minus fields declaring
+     * a required argument, which a static data class cannot satisfy.
+     * The artifact carries no sub-selection for a resolver return value,
+     * so — unlike fragment `Data` — this is all schema fields, not only
+     * selected ones.
+     */
+    private fun resolverDataFields(
+        typeName: String,
+        schema: GraphQLSchema,
+    ): Map<String, GraphQLTypeRef> {
+        val merged = linkedMapOf<String, GraphQLTypeRef>()
+        val owners = mutableListOf(typeName)
+        val seen = mutableSetOf<String>()
+        val queue = ArrayDeque(schema.interfaces[typeName].orEmpty())
+        while (queue.isNotEmpty()) {
+            val iface = queue.removeFirst()
+            if (!seen.add(iface)) continue
+            owners.add(iface)
+            merged.putAll(schema.types[iface].orEmpty())
+            queue.addAll(schema.interfaces[iface].orEmpty())
+        }
+        merged.putAll(schema.types[typeName].orEmpty())
+        val excluded = owners.flatMap { schema.fieldsWithRequiredArguments[it].orEmpty() }.toSet()
+        return merged.filterKeys { it !in excluded }
+    }
+
+    /**
+     * All ResolverData classes one artifact needs: the transitive closure
+     * of object types reachable from its resolver return types through
+     * nested object/list fields. The visited set is the cycle guard —
+     * recursive types (e.g. `Node { child: Node }`) emit one class whose
+     * fields reference itself by name.
+     */
+    private fun collectResolverDataClasses(
+        selections: List<ReaderSelection>,
+        parentType: String,
+        resolverNamespace: String,
+        schema: GraphQLSchema?,
+    ): List<String> {
+        if (schema == null) return emptyList()
+        val queue = ArrayDeque<String>()
+        for ((parent, sel) in findRelayResolvers(selections, parentType, schema)) {
+            val base = baseTypeName(schema.resolveFieldType(parent, sel.name))
+            if (base != null && isResolverObjectType(base, schema)) queue.add(base)
+        }
+        val visited = linkedSetOf<String>()
+        while (queue.isNotEmpty()) {
+            val typeName = queue.removeFirst()
+            if (!visited.add(typeName)) continue
+            for ((_, fieldType) in resolverDataFields(typeName, schema)) {
+                val base = baseTypeName(fieldType)
+                if (base != null && isResolverObjectType(base, schema) && base !in visited) {
+                    queue.add(base)
+                }
+            }
+        }
+        return visited.map { typeName ->
+            emitResolverObjectClass(
+                resolverDataClassName(resolverNamespace, typeName),
+                typeName,
+                resolverNamespace,
+                schema,
+            )
+        }
+    }
+
+    /**
+     * One `<Artifact>_<Type>_ResolverData` class. Nested object fields are
+     * typed recursively (including nested lists and self-references).
+     * Abstract types expose `__typename` plus their common (interface)
+     * fields only — concrete-only fields are not modeled; a union (or a
+     * type whose fields all require arguments) has no common fields and
+     * retains the raw map so no data is lost.
+     */
+    private fun emitResolverObjectClass(
+        className: String,
+        typeName: String,
+        resolverNamespace: String,
+        schema: GraphQLSchema,
+    ): String {
+        val fields = resolverDataFields(typeName, schema)
+        val abstract = schema.isAbstract(typeName)
+        val hasTypename = abstract && "__typename" !in fields
         return buildString {
+            appendLine(
+                "/** Typed Relay Resolver return data for GraphQL type `$typeName`. " +
+                    "Fields requiring arguments are excluded" +
+                    (if (abstract) "; abstract type: `__typename` + common fields only" else "") +
+                    ". */",
+            )
             if (fields.isEmpty()) {
-                appendLine("data class $className(val raw: Map<String, Any?> = emptyMap()) {")
+                val props = listOfNotNull(
+                    if (hasTypename) "val __typename: String? = null" else null,
+                    "val raw: Map<String, Any?> = emptyMap()",
+                ).joinToString(", ")
+                appendLine("data class $className($props) {")
                 appendLine("    companion object {")
-                appendLine("        fun fromMap(raw: Map<String, Any?>): $className = $className(raw)")
+                val args = listOfNotNull(
+                    if (hasTypename) "__typename = raw[${quote("__typename")}] as? String" else null,
+                    "raw = raw",
+                ).joinToString(", ")
+                appendLine("        fun fromMap(raw: Map<String, Any?>): $className = $className($args)")
                 appendLine("    }")
                 append("}")
             } else {
                 appendLine("data class $className(")
+                if (hasTypename) {
+                    appendLine("    val __typename: String? = null,")
+                }
                 for ((fieldName, fieldType) in fields) {
-                    val ktType = fieldType.toKotlinType(schema)
-                    val defaultVal = if (ktType.endsWith("?")) " = null" else ""
+                    val ktType = resolverReturnKotlinType(fieldType, schema, resolverNamespace)
+                    val defaultVal = when {
+                        ktType.endsWith("?") -> " = null"
+                        fieldType is GraphQLTypeRef.ListType -> " = emptyList()"
+                        else -> ""
+                    }
                     appendLine("    val ${kotlinIdentifier(fieldName)}: $ktType$defaultVal,")
                 }
                 appendLine(") {")
                 appendLine("    companion object {")
                 appendLine("        fun fromMap(raw: Map<String, Any?>): $className = $className(")
+                if (hasTypename) {
+                    appendLine("            __typename = raw[${quote("__typename")}] as? String,")
+                }
                 for ((fieldName, fieldType) in fields) {
-                    val expr = emitScalarParseExpr("raw[${quote(fieldName)}]", fieldType, schema)
+                    val expr = emitResolverParseExpr(
+                        "raw[${quote(fieldName)}]", fieldType, resolverNamespace, schema,
+                        fieldLabel = fieldName, topRequired = false,
+                    )
                     appendLine("            ${kotlinIdentifier(fieldName)} = $expr,")
                 }
                 appendLine("        )")
                 appendLine("    }")
                 append("}")
             }
+        }
+    }
+
+    /**
+     * Recursive parse expression for a resolver return value (loop4 L4-3):
+     * typed ResolverData instances pass through, maps convert via
+     * `fromMap`, and lists nest to any depth (`[[Badge]]` included) with
+     * per-level nullability — a null in a non-null position is an error,
+     * never a silently-null non-null element. [topRequired] applies only
+     * to the outermost level (`@required`): it makes the result nullable
+     * so the caller's wrapper can throw/convert, while inner non-null
+     * positions keep their checks.
+     */
+    private fun emitResolverParseExpr(
+        access: String,
+        typeRef: GraphQLTypeRef,
+        resolverNamespace: String,
+        schema: GraphQLSchema,
+        fieldLabel: String,
+        topRequired: Boolean,
+    ): String = when (typeRef) {
+        is GraphQLTypeRef.Named -> {
+            if (isResolverObjectType(typeRef.name, schema)) {
+                val cls = resolverDataClassName(resolverNamespace, typeRef.name)
+                val single = "($access as? $cls) ?: ($access as? Map<String, Any?>)?.let { $cls.fromMap(it) }"
+                if (typeRef.nonNull && !topRequired) {
+                    "($single) ?: error(${quote("Relay resolver field '$fieldLabel' was null")})"
+                } else {
+                    single
+                }
+            } else {
+                emitScalarParseExpr(
+                    access,
+                    if (topRequired) nullableTypeRef(typeRef) else typeRef,
+                    schema,
+                )
+            }
+        }
+        is GraphQLTypeRef.ListType -> {
+            val elementExpr = emitResolverParseExpr(
+                "item", typeRef.element, resolverNamespace, schema,
+                fieldLabel = fieldLabel, topRequired = false,
+            )
+            val mapped = "($access as? List<*>)?.map { item -> $elementExpr }"
+            if (typeRef.nonNull && !topRequired) "$mapped ?: emptyList()" else mapped
         }
     }
 
@@ -403,8 +604,9 @@ object KotlinCodeGenerator {
      *   which then fall back to `Any?` / the linked concrete type).
      * - Relay Resolver ([ReaderSelection.RelayResolver]): typed from the
      *   `@relayField` docblock return type merged into the schema
-     *   ([RelayResolverDocblocks]); object return types / unknown fields
-     *   degrade to `Any?`. Client-extension fields are typed from the
+     *   ([RelayResolverDocblocks]); object return types resolve to the
+     *   per-artifact ResolverData class, unknown fields degrade to
+     *   `Any?`. Client-extension fields are typed from the
      *   client schema SDL merged into the schema the same way.
      * - `@include`/`@skip` ([ReaderSelection.Condition]): nullable property,
      *   absent key parses as null.
@@ -419,6 +621,7 @@ object KotlinCodeGenerator {
         rawVar: String,
         nestedClasses: MutableList<String>?,
         schema: GraphQLSchema?,
+        resolverNamespace: String,
         inCondition: Boolean = false,
         required: Boolean = false,
         catchTo: CatchTo? = null,
@@ -433,28 +636,28 @@ object KotlinCodeGenerator {
                 -> fields.add(
                     typedLeafField(
                         className, parentType, sel, rawVar, nestedClasses, schema,
-                        inCondition, required, catchTo,
+                        inCondition, required, catchTo, resolverNamespace,
                     ),
                 )
                 is ReaderSelection.FragmentSpread -> spreadNames.add(sel.name)
                 is ReaderSelection.InlineFragment -> Unit // handled by sealed hierarchy
                 is ReaderSelection.Condition -> collectTypedFields(
-                    className, parentType, sel.selections, rawVar, nestedClasses, schema,
+                    className, parentType, sel.selections, rawVar, nestedClasses, schema, resolverNamespace,
                     inCondition = true, required = required, catchTo = catchTo,
                     fields = fields, spreadNames = spreadNames,
                 )
                 is ReaderSelection.RequiredField -> collectTypedFields(
-                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema,
+                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema, resolverNamespace,
                     inCondition = inCondition, required = true, catchTo = catchTo,
                     fields = fields, spreadNames = spreadNames,
                 )
                 is ReaderSelection.CatchField -> collectTypedFields(
-                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema,
+                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema, resolverNamespace,
                     inCondition = inCondition, required = required, catchTo = sel.to,
                     fields = fields, spreadNames = spreadNames,
                 )
                 is ReaderSelection.ClientExtension -> collectTypedFields(
-                    className, parentType, sel.selections, rawVar, nestedClasses, schema,
+                    className, parentType, sel.selections, rawVar, nestedClasses, schema, resolverNamespace,
                     inCondition = inCondition, required = required, catchTo = catchTo,
                     fields = fields, spreadNames = spreadNames,
                 )
@@ -482,6 +685,7 @@ object KotlinCodeGenerator {
         inCondition: Boolean,
         required: Boolean,
         catchTo: CatchTo?,
+        resolverNamespace: String,
     ): TypedField {
         val responseKey: String
         val baseType: String
@@ -514,7 +718,7 @@ object KotlinCodeGenerator {
                 val childGraphQLType = sel.concreteType ?: resolvedNamed?.name ?: "Unknown"
                 if (nestedClasses != null) {
                     nestedClasses.add(
-                        emitDataClass(childClassName, childGraphQLType, sel.selections, nestedClasses, schema),
+                        emitDataClass(childClassName, childGraphQLType, sel.selections, nestedClasses, schema, resolverNamespace),
                     )
                 }
                 // Schema nullability drives the typed property: [Post!]! is
@@ -534,7 +738,7 @@ object KotlinCodeGenerator {
                     val nullable = (resolved as? GraphQLTypeRef.Named)?.let { !it.nonNull } ?: true
                     "$childClassName${if (nullable) "?" else ""}"
                 }
-                val childExpr = emitParseExpression(childClassName, childGraphQLType, sel.selections, "it", schema)
+                val childExpr = emitParseExpression(childClassName, childGraphQLType, sel.selections, "it", schema, resolverNamespace)
                 parseValue = { access ->
                     if (sel.plural) {
                         val elementNullable = listType?.let { !it.element.nonNull } ?: true
@@ -562,49 +766,24 @@ object KotlinCodeGenerator {
                 responseKey = sel.responseKey
                 // Typed from the @relayField docblock return type merged
                 // into the schema (see RelayResolverDocblocks). Object
-                // (output) return types generate a typed `<Type>_ResolverData`
-                // data class (loop3 L3-4) instead of degrading to Any?.
+                // (output) return types resolve to the per-artifact
+                // namespaced ResolverData class emitted by
+                // collectResolverDataClasses (loop3 L3-4, loop4 L4-3)
+                // instead of degrading to Any?; parsing is recursive so
+                // nested lists ([[Badge]]) and nested objects convert
+                // maps at every level.
                 val resolved = schema?.resolveFieldType(parentType, sel.name)
-                val named = when (resolved) {
-                    is GraphQLTypeRef.Named -> resolved
-                    is GraphQLTypeRef.ListType -> resolved.element as? GraphQLTypeRef.Named
-                    null -> null
-                }
-                val isObjectType = named != null && schema != null &&
-                    schema.types.containsKey(named.name) && !schema.enums.containsKey(named.name)
                 if (resolved == null || schema == null) {
                     baseType = "Any?"
                     parseValue = { access -> access }
-                } else if (isObjectType && named != null) {
-                    val className = "${kotlinIdentifier(named.name)}_ResolverData"
-                    if (nestedClasses != null && nestedClasses.none { it.contains("data class $className(") }) {
-                        nestedClasses.add(emitResolverObjectClass(className, named.name, schema))
-                    }
-                    baseType = resolverReturnKotlinType(resolved, schema)
-                    parseValue = { access ->
-                        if (resolved is GraphQLTypeRef.ListType) {
-                            val elemNullable = !named.nonNull
-                            val itemExpr = if (elemNullable || required) {
-                                "(item as? $className) ?: (item as? Map<String, Any?>)?.let { $className.fromMap(it) }"
-                            } else {
-                                "((item as? $className) ?: (item as? Map<String, Any?>)?.let { $className.fromMap(it) }) " +
-                                    "?: error(${quote("Relay resolver list field '$responseKey' contained a null element")})"
-                            }
-                            val mapped = "($access as? List<*>)?.map { item -> $itemExpr }"
-                            if (resolved.nonNull && !required) "$mapped ?: emptyList()" else mapped
-                        } else {
-                            val single = "($access as? $className) ?: ($access as? Map<String, Any?>)?.let { $className.fromMap(it) }"
-                            if (resolved.nonNull && !required) {
-                                "($single) ?: error(${quote("Relay resolver field '$responseKey' was null")})"
-                            } else {
-                                single
-                            }
-                        }
-                    }
                 } else {
-                    baseType = resolved.toKotlinType(schema)
-                    val parseTypeRef = if (required) nullableTypeRef(resolved) else resolved
-                    parseValue = { access -> emitScalarParseExpr(access, parseTypeRef, schema) }
+                    baseType = resolverReturnKotlinType(resolved, schema, resolverNamespace)
+                    parseValue = { access ->
+                        emitResolverParseExpr(
+                            access, resolved, resolverNamespace, schema,
+                            fieldLabel = responseKey, topRequired = required,
+                        )
+                    }
                 }
             }
             else -> error("typedLeafField called with non-leaf selection: $sel")
@@ -657,15 +836,16 @@ object KotlinCodeGenerator {
         selections: List<ReaderSelection>,
         nestedClasses: MutableList<String>,
         schema: GraphQLSchema?,
+        resolverNamespace: String,
     ): String {
         val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
         if (inlineFragments.isNotEmpty()) {
-            return emitPolymorphicSealedHierarchy(className, parentType, selections, inlineFragments, nestedClasses, schema)
+            return emitPolymorphicSealedHierarchy(className, parentType, selections, inlineFragments, nestedClasses, schema, resolverNamespace)
         }
 
         val (fields, spreadNames) = collectTypedFields(
             className, parentType, selections, rawVar = "raw",
-            nestedClasses = nestedClasses, schema = schema,
+            nestedClasses = nestedClasses, schema = schema, resolverNamespace = resolverNamespace,
         )
         val props = fields.map { it.prop }.toMutableList()
         if (spreadNames.isNotEmpty()) {
@@ -692,13 +872,14 @@ object KotlinCodeGenerator {
         inlineFragments: List<ReaderSelection.InlineFragment>,
         nestedClasses: MutableList<String>,
         schema: GraphQLSchema?,
+        resolverNamespace: String,
     ): String {
         val commonSelections = selections.filter {
             it !is ReaderSelection.InlineFragment && !it.isTypenameScalar()
         }
         val (commonFields, _) = collectTypedFields(
             className, parentType, commonSelections, rawVar = "raw",
-            nestedClasses = nestedClasses, schema = schema,
+            nestedClasses = nestedClasses, schema = schema, resolverNamespace = resolverNamespace,
         )
         val sb = StringBuilder()
         sb.appendLine("sealed interface $className {")
@@ -711,7 +892,7 @@ object KotlinCodeGenerator {
                 className, inlineFrag.type,
                 inlineFrag.selections.filter { !it.isTypenameScalar() },
                 rawVar = "raw",
-                nestedClasses = nestedClasses, schema = schema,
+                nestedClasses = nestedClasses, schema = schema, resolverNamespace = resolverNamespace,
             )
             val subProps = mutableListOf(
                 if (isAbstractInlineFragment(inlineFrag, schema)) {
@@ -738,6 +919,7 @@ object KotlinCodeGenerator {
         selections: List<ReaderSelection>,
         rawVar: String,
         schema: GraphQLSchema?,
+        resolverNamespace: String,
     ): String {
         val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
         if (inlineFragments.isNotEmpty()) {
@@ -746,7 +928,7 @@ object KotlinCodeGenerator {
             }
             val (commonFields, _) = collectTypedFields(
                 className, parentType, commonSelections, rawVar,
-                nestedClasses = null, schema = schema,
+                nestedClasses = null, schema = schema, resolverNamespace = resolverNamespace,
             )
             // Concrete inline fragments first so they win over abstract
             // fragments whose possible types include them.
@@ -756,7 +938,7 @@ object KotlinCodeGenerator {
                     className, inlineFrag.type,
                     inlineFrag.selections.filter { !it.isTypenameScalar() },
                     rawVar,
-                    nestedClasses = null, schema = schema,
+                    nestedClasses = null, schema = schema, resolverNamespace = resolverNamespace,
                 ).first
             }
             val commonKeys = commonFields.map { it.responseKey }.toSet()
@@ -810,7 +992,7 @@ object KotlinCodeGenerator {
 
         val (fields, spreadNames) = collectTypedFields(
             className, parentType, selections, rawVar,
-            nestedClasses = null, schema = schema,
+            nestedClasses = null, schema = schema, resolverNamespace = resolverNamespace,
         )
         val args = fields.map { it.parseArg }.toMutableList()
         if (spreadNames.isNotEmpty()) {

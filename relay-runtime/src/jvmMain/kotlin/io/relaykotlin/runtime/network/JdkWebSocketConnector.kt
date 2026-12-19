@@ -14,7 +14,7 @@ import kotlin.coroutines.resumeWithException
 /**
  * Zero-dependency JVM/Android [WebSocketConnector] backed by `java.net.http.WebSocket`.
  */
-class JdkWebSocketConnector(
+public class JdkWebSocketConnector(
     private val client: HttpClient = HttpClient.newHttpClient(),
 ) : WebSocketConnector {
 

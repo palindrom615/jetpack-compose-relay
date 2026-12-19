@@ -16,28 +16,28 @@ import kotlinx.serialization.json.intOrNull
 /**
  * Mutable proxy over a [Record] for imperative store updaters and handlers.
  */
-class RecordProxy(
+public class RecordProxy(
     private val source: RecordSource,
     private val record: Record,
 ) {
-    val dataID: DataID get() = record.id
-    val typename: String get() = record.typename
+    public val dataID: DataID get() = record.id
+    public val typename: String get() = record.typename
 
-    fun getValue(name: String, args: Map<String, Any?>? = null): Any? =
+    public fun getValue(name: String, args: Map<String, Any?>? = null): Any? =
         record.getScalar(StorageKey.format(name, args))
 
-    fun setValue(value: Any?, name: String, args: Map<String, Any?>? = null): RecordProxy {
+    public fun setValue(value: Any?, name: String, args: Map<String, Any?>? = null): RecordProxy {
         record.setScalar(StorageKey.format(name, args), value)
         return this
     }
 
-    fun getLinkedRecord(name: String, args: Map<String, Any?>? = null): RecordProxy? {
+    public fun getLinkedRecord(name: String, args: Map<String, Any?>? = null): RecordProxy? {
         val id = record.getLinkedRecordId(StorageKey.format(name, args)) ?: return null
         val target = source.getForWrite(id) ?: return null
         return RecordProxy(source, target)
     }
 
-    fun setLinkedRecord(linkedRecord: RecordProxy?, name: String, args: Map<String, Any?>? = null): RecordProxy {
+    public fun setLinkedRecord(linkedRecord: RecordProxy?, name: String, args: Map<String, Any?>? = null): RecordProxy {
         record.setLinkedRecordId(StorageKey.format(name, args), linkedRecord?.dataID)
         return this
     }
@@ -47,23 +47,23 @@ class RecordProxy(
      * but GC does not retain the target through this field. Mirrors
      * relay-runtime weak models / client edges.
      */
-    fun setWeakLinkedRecord(linkedRecord: RecordProxy?, name: String, args: Map<String, Any?>? = null): RecordProxy {
+    public fun setWeakLinkedRecord(linkedRecord: RecordProxy?, name: String, args: Map<String, Any?>? = null): RecordProxy {
         record.setWeakLinkedRecordId(StorageKey.format(name, args), linkedRecord?.dataID)
         return this
     }
 
-    fun getWeakLinkedRecord(name: String, args: Map<String, Any?>? = null): RecordProxy? {
+    public fun getWeakLinkedRecord(name: String, args: Map<String, Any?>? = null): RecordProxy? {
         val id = record.getWeakLinkedRecordId(StorageKey.format(name, args)) ?: return null
         val target = source.getForWrite(id) ?: return null
         return RecordProxy(source, target)
     }
 
-    fun getLinkedRecords(name: String, args: Map<String, Any?>? = null): List<RecordProxy?>? {
+    public fun getLinkedRecords(name: String, args: Map<String, Any?>? = null): List<RecordProxy?>? {
         val ids = record.getLinkedRecordIds(StorageKey.format(name, args)) ?: return null
         return ids.map { id -> id?.let { source.getForWrite(it)?.let { r -> RecordProxy(source, r) } } }
     }
 
-    fun setLinkedRecords(records: List<RecordProxy?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
+    public fun setLinkedRecords(records: List<RecordProxy?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
         record.setLinkedRecordIds(StorageKey.format(name, args), records.map { it?.dataID })
         return this
     }
@@ -73,11 +73,11 @@ class RecordProxy(
      * (parity item 26): pagination merge works at ID level instead of
      * materializing a [RecordProxy] (and copy-on-write copy) per edge.
      */
-    fun getLinkedRecordIds(name: String, args: Map<String, Any?>? = null): List<DataID?>? =
+    public fun getLinkedRecordIds(name: String, args: Map<String, Any?>? = null): List<DataID?>? =
         record.getLinkedRecordIds(StorageKey.format(name, args))
 
     /** Sets linked records by raw ID; see [getLinkedRecordIds]. */
-    fun setLinkedRecordIds(ids: List<DataID?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
+    public fun setLinkedRecordIds(ids: List<DataID?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
         record.setLinkedRecordIds(StorageKey.format(name, args), ids)
         return this
     }
@@ -87,35 +87,35 @@ class RecordProxy(
      * the target record is not copied into an overlay delta. Returns null
      * when the record or field is absent.
      */
-    fun childLinkedRecordId(recordID: DataID, name: String, args: Map<String, Any?>? = null): DataID? =
+    public fun childLinkedRecordId(recordID: DataID, name: String, args: Map<String, Any?>? = null): DataID? =
         source.get(recordID)?.getLinkedRecordId(StorageKey.format(name, args))
 
     /** Scalar value of another record, read without copy-on-write. */
-    fun childScalar(recordID: DataID, name: String, args: Map<String, Any?>? = null): Any? =
+    public fun childScalar(recordID: DataID, name: String, args: Map<String, Any?>? = null): Any? =
         source.get(recordID)?.getScalar(StorageKey.format(name, args))
 
     /** Raw linked record ID without resolving it (the target may be deleted). */
-    fun getLinkedRecordId(name: String, args: Map<String, Any?>? = null): DataID? =
+    public fun getLinkedRecordId(name: String, args: Map<String, Any?>? = null): DataID? =
         record.getLinkedRecordId(StorageKey.format(name, args))
 
-    fun getLinkedRecordByStorageKey(storageKey: String): RecordProxy? {
+    public fun getLinkedRecordByStorageKey(storageKey: String): RecordProxy? {
         val id = record.getLinkedRecordId(storageKey) ?: return null
         val target = source.getForWrite(id) ?: return null
         return RecordProxy(source, target)
     }
 
-    fun setLinkedRecordByStorageKey(linkedRecord: RecordProxy?, storageKey: String): RecordProxy {
+    public fun setLinkedRecordByStorageKey(linkedRecord: RecordProxy?, storageKey: String): RecordProxy {
         record.setLinkedRecordId(storageKey, linkedRecord?.dataID)
         return this
     }
 
-    fun copyFieldsFrom(other: RecordProxy) {
+    public fun copyFieldsFrom(other: RecordProxy) {
         val otherRecord = source.get(other.dataID) ?: return
         record.fields.putAll(otherRecord.fields)
     }
 
     /** Marks this record stale; see [Availability.STALE]. Data is retained. */
-    fun invalidateRecord() {
+    public fun invalidateRecord() {
         record.setScalar(INVALIDATED_AT_KEY, true)
     }
 }
@@ -123,8 +123,8 @@ class RecordProxy(
 /**
  * Mutable proxy over a [RecordSource] for Relay updaters and [Handler]s.
  */
-class RecordSourceProxy(
-    val source: RecordSource,
+public class RecordSourceProxy(
+    public val source: RecordSource,
     private val invalidateStore: (() -> Unit)? = null,
 ) {
     /**
@@ -133,19 +133,19 @@ class RecordSourceProxy(
      * handed to `commitUpdate`/mutation updaters; a no-op on detached
      * proxies (e.g. handler-only construction in tests).
      */
-    fun invalidateStore() {
+    public fun invalidateStore() {
         invalidateStore?.invoke()
     }
 
-    fun get(dataID: DataID): RecordProxy? =
+    public fun get(dataID: DataID): RecordProxy? =
         source.getForWrite(dataID)?.let { RecordProxy(source, it) }
 
-    fun getRoot(): RecordProxy {
+    public fun getRoot(): RecordProxy {
         val root = source.getForWrite(ROOT_ID) ?: Record(ROOT_ID, ROOT_TYPE).also { source.set(ROOT_ID, it) }
         return RecordProxy(source, root)
     }
 
-    fun create(dataID: DataID, typename: String): RecordProxy {
+    public fun create(dataID: DataID, typename: String): RecordProxy {
         val record = Record(
             dataID,
             typename,
@@ -155,12 +155,12 @@ class RecordSourceProxy(
         return RecordProxy(source, record)
     }
 
-    fun delete(dataID: DataID) {
+    public fun delete(dataID: DataID) {
         source.delete(dataID)
     }
 }
 
-data class HandleFieldPayload(
+public data class HandleFieldPayload(
     val dataID: DataID,
     val fieldKey: String,
     val handleKey: String,
@@ -169,8 +169,9 @@ data class HandleFieldPayload(
     val filters: List<String>?,
     /**
      * The handle field's own value as delivered by the payload (scalar value
-     * for [NormalizationSelection.ScalarHandle], linked record ID for
-     * [NormalizationSelection.LinkedHandle] when already normalized).
+     * for [NormalizationSelection.ScalarHandle], payload-derived linked
+     * record ID for [NormalizationSelection.LinkedHandle] — never a stale
+     * value left on the record by an earlier response).
      * Handlers should prefer this over re-reading the record: the record may
      * have been deleted by an earlier handler for the same field (e.g.
      * `@deleteRecord` running before `@deleteEdge` on the same `id`).
@@ -178,30 +179,30 @@ data class HandleFieldPayload(
     val fieldValue: Any? = null,
 )
 
-interface Handler {
-    fun update(store: RecordSourceProxy, payload: HandleFieldPayload)
+public interface Handler {
+    public fun update(store: RecordSourceProxy, payload: HandleFieldPayload)
 }
 
-fun interface HandlerProvider {
-    fun getHandler(handleName: String): Handler?
+public fun interface HandlerProvider {
+    public fun getHandler(handleName: String): Handler?
 }
 
 /**
  * Normalizes a raw GraphQL JSON payload into a flat [RecordSource] keyed by [DataID],
  * collecting any [HandleFieldPayload]s (e.g. `@connection`) to be processed by handlers.
  */
-class RelayResponseNormalizer(
+public class RelayResponseNormalizer(
     private val recordSource: RecordSource = RecordSource(),
     private val scalarCodecs: ScalarCodecRegistry? = null,
 ) {
     private val handlePayloads = mutableListOf<HandleFieldPayload>()
 
-    data class NormalizationResult(
+    public data class NormalizationResult(
         val recordSource: RecordSource,
         val handlePayloads: List<HandleFieldPayload>,
     )
 
-    fun normalize(
+    public fun normalize(
         operation: NormalizationOperation,
         variables: Map<String, Any?>,
         data: Map<String, Any?>,
@@ -215,7 +216,7 @@ class RelayResponseNormalizer(
      * (parity item 25): no intermediate `Map` tree is built; only leaf
      * scalar values (and custom-scalar subtrees) are converted.
      */
-    fun normalize(
+    public fun normalize(
         operation: NormalizationOperation,
         variables: Map<String, Any?>,
         data: JsonObject,
@@ -231,6 +232,9 @@ class RelayResponseNormalizer(
         rootID: DataID,
         rootType: String,
     ): NormalizationResult {
+        // Reset per call so instance reuse never re-emits earlier payloads
+        // (loop4 L4-1, matching StreamingJsonNormalizer).
+        handlePayloads.clear()
         val resolvedVariables = resolveVariables(operation, variables)
         val rootRecord = recordSource.getForWrite(rootID) ?: Record(rootID, rootType).also {
             recordSource.set(rootID, it)
@@ -311,23 +315,43 @@ class RelayResponseNormalizer(
                 }
 
                 is NormalizationSelection.LinkedHandle -> {
-                    val args = resolveArgs(selection.args, variables)
-                    val fieldKey = StorageKey.format(selection.name, args)
-                    val filterArgs = selection.filters?.associateWith { args[it] }
-                    val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
-                    handlePayloads.add(
-                        HandleFieldPayload(
-                            dataID = record.id,
-                            fieldKey = fieldKey,
-                            handleKey = handleKey,
-                            handle = selection.handle,
-                            // Directive arguments (handleArgs, e.g. connections)
-                            // are what handlers read; field args remain visible.
-                            args = args + resolveArgs(selection.handleArgs, variables),
-                            filters = selection.filters,
-                            fieldValue = record.getLinkedRecordId(fieldKey),
-                        ),
-                    )
+                    // The field value is derived from the payload itself
+                    // (loop4 L4-1, matching StreamingJsonNormalizer), never
+                    // read back from the record: that could be a stale value
+                    // from an earlier response when the payload is null, the
+                    // handle precedes its LinkedField, or there is no sibling
+                    // LinkedField at all. A field absent from the payload
+                    // (partial/deferred data) emits no payload, like
+                    // ScalarHandle.
+                    if (data.has(selection.responseKey)) {
+                        val args = resolveArgs(selection.args, variables)
+                        val fieldKey = StorageKey.format(selection.name, args)
+                        val fieldValue: Any? = if (data.childList(selection.responseKey) != null) {
+                            // Plural payload: the sibling LinkedField owns the
+                            // ID list; do not clobber it with a singular link.
+                            record.getLinkedRecordIds(fieldKey)
+                        } else {
+                            val item = data.child(selection.responseKey)
+                            val linkedId = item?.let { resolveDataID(it, record.id, fieldKey) }
+                            record.setLinkedRecordId(fieldKey, linkedId)
+                            linkedId
+                        }
+                        val filterArgs = selection.filters?.associateWith { args[it] }
+                        val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
+                        handlePayloads.add(
+                            HandleFieldPayload(
+                                dataID = record.id,
+                                fieldKey = fieldKey,
+                                handleKey = handleKey,
+                                handle = selection.handle,
+                                // Directive arguments (handleArgs, e.g. connections)
+                                // are what handlers read; field args remain visible.
+                                args = args + resolveArgs(selection.handleArgs, variables),
+                                filters = selection.filters,
+                                fieldValue = fieldValue,
+                            ),
+                        )
+                    }
                 }
 
                 is NormalizationSelection.InlineFragment -> {

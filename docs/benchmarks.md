@@ -3,7 +3,7 @@
 Benchmark suite for parity item 27: JVM fixtures, a Node relay-runtime
 comparison on the same payloads, and an Android benchmark plan/module
 skeleton. Recorded numbers live in `benchmarks/results.md` (raw JSON:
-`benchmarks/results-jvm.json`, `benchmarks/results-node.json`).
+`benchmarks/jvm-results.json`, `benchmarks/node-results.json`).
 
 ## Layout
 
@@ -72,9 +72,18 @@ argument-heavy fixture, which deliberately omits storage keys.
   with 3 arguments each (literals + variable), no storage keys:
   argument resolution + storage-key formatting on every field.
 - `json-decode-normalize-publish-1000` — JSON text → decode →
-  normalize → publish. Kotlin: `GraphQLJsonCodec.decodeResponse` +
-  JsonElement normalization (item 25 path). Node: `JSON.parse` +
+  normalize → publish. Kotlin: explicit JsonObject tree decode
+  (`GraphQLJsonCodec.decodeResponse(JsonObject)`) + JsonElement
+  normalization (item 25 / tree-fallback path). Node: `JSON.parse` +
   `commitPayload`.
+- `json-stream-normalize-publish-1000` (Kotlin only) — the same payload
+  through `StreamingJsonNormalizer.normalizeResponseJson`, which since
+  loop4 L4-2 is the production default for raw-text responses in
+  `RelayEnvironment`. Note the streaming normalizer peeks each object's
+  top level before normalizing it, so subtrees are scanned roughly
+  twice; the win is allocation (no intermediate tree), and the
+  recorded numbers predate the production wiring (envelope priming /
+  lazy materialization are not in this benchmark).
 - `environment-execute-flat-1000` (Kotlin only) — full
   `RelayEnvironment.execute` with a fake network: retain, operation
   tracker, dedup, coroutine + normalization-dispatcher hop on top of
@@ -185,15 +194,15 @@ runtimes, not as a parity claim:
 ```bash
 # JVM (no Gradle)
 JAVA_HOME=<jdk21> KOTLINC=<kotlinc> RELAY_BENCH_JARS=<kotlinx-jars-dir> \
-  ./benchmarks/run-jvm.sh --json=benchmarks/results-jvm.json
+  ./benchmarks/run-jvm.sh --json=benchmarks/jvm-results.json
 # JVM (Gradle)
 ./gradlew :benchmarks:runBenchmarks
 # Node
 node --expose-gc tools/benchmarks-node/bench.js \
-  --json=benchmarks/results-node.json
+  --json=benchmarks/node-results.json
 # Comparison table
 node tools/benchmarks-node/compare.js \
-  benchmarks/results-jvm.json benchmarks/results-node.json
+  benchmarks/jvm-results.json benchmarks/node-results.json
 # Android (needs SDK + device; see android-benchmark/README.md)
 RELAY_ANDROID_BENCHMARK=1 ./gradlew :android-benchmark:connectedBenchmarkAndroidTest
 ```

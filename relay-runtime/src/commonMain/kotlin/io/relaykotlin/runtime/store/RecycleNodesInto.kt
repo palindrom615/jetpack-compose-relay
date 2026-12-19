@@ -6,7 +6,7 @@ package io.relaykotlin.runtime.store
  * Jetpack Compose recompositions.
  */
 @Suppress("UNCHECKED_CAST")
-fun recycleNodesInto(prevData: Any?, nextData: Any?): Any? {
+public fun recycleNodesInto(prevData: Any?, nextData: Any?): Any? {
     if (prevData === nextData) return prevData
     if (prevData == null || nextData == null) return nextData
 

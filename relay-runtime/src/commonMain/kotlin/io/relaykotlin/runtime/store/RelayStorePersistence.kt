@@ -31,12 +31,12 @@ import kotlinx.serialization.json.jsonPrimitive
  * An unknown future version fails fast instead of silently misreading.
  * Malformed input throws [IllegalArgumentException] with context.
  */
-object RelayStorePersistence {
-    const val CURRENT_VERSION: Int = 2
+public object RelayStorePersistence {
+    public const val CURRENT_VERSION: Int = 2
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun serialize(source: RecordSource, scalarCodecs: ScalarCodecRegistry? = null): String {
+    public fun serialize(source: RecordSource, scalarCodecs: ScalarCodecRegistry? = null): String {
         val recordsMap = mutableMapOf<String, JsonElement>()
         for ((id, record) in source.entries()) {
             if (record == null) {
@@ -79,7 +79,7 @@ object RelayStorePersistence {
         return json.encodeToString(JsonObject.serializer(), root)
     }
 
-    fun deserialize(jsonText: String, scalarCodecs: ScalarCodecRegistry? = null): RecordSource {
+    public fun deserialize(jsonText: String, scalarCodecs: ScalarCodecRegistry? = null): RecordSource {
         val root = try {
             json.parseToJsonElement(jsonText).jsonObject
         } catch (e: Exception) {

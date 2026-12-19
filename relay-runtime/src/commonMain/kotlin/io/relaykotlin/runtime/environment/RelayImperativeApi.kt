@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
  * store and a [io.relaykotlin.runtime.network.GraphQLResponseException] is
  * thrown instead of returning data. See that type for the full policy.
  */
-suspend fun <TData> fetchQuery(
+public suspend fun <TData> fetchQuery(
     environment: RelayEnvironment,
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
@@ -64,7 +64,7 @@ suspend fun <TData> fetchQuery(
  * in-flight dedup in [RelayEnvironment.execute]: other awaiters of the same
  * request are unaffected in outcome, they still receive the response).
  */
-fun <TData> fetchQueryFlow(
+public fun <TData> fetchQueryFlow(
     environment: RelayEnvironment,
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
@@ -116,7 +116,7 @@ private fun <TData> cachedData(
 /**
  * Imperative `commitLocalUpdate` matching `relay-runtime`.
  */
-fun commitLocalUpdate(
+public fun commitLocalUpdate(
     environment: RelayEnvironment,
     updater: (RecordSourceProxy) -> Unit,
 ) {
@@ -131,7 +131,7 @@ fun commitLocalUpdate(
  * data is published and the updater has run; this never returns `null`
  * merely because the server reported errors.
  */
-suspend fun <TData> commitMutation(
+public suspend fun <TData> commitMutation(
     environment: RelayEnvironment,
     mutation: RelayMutation<TData>,
     variables: Map<String, Any?> = emptyMap(),
@@ -158,7 +158,7 @@ suspend fun <TData> commitMutation(
  * then terminates the flow with
  * [io.relaykotlin.runtime.network.GraphQLResponseException].
  */
-fun <TData> requestSubscription(
+public fun <TData> requestSubscription(
     environment: RelayEnvironment,
     subscription: RelaySubscription<TData>,
     variables: Map<String, Any?> = emptyMap(),
@@ -183,7 +183,7 @@ fun <TData> requestSubscription(
  * exactly once. Deviation from relay-runtime: `onCompleted` does not
  * receive an errors array, because errors are never delivered as success.
  */
-fun <TData> commitMutationDisposable(
+public fun <TData> commitMutationDisposable(
     environment: RelayEnvironment,
     scope: kotlinx.coroutines.CoroutineScope,
     mutation: RelayMutation<TData>,
@@ -224,7 +224,7 @@ fun <TData> commitMutationDisposable(
  * completes normally. Disposing cancels collection; neither [onError] nor
  * [onCompleted] fires for disposal.
  */
-fun <TData> requestSubscriptionDisposable(
+public fun <TData> requestSubscriptionDisposable(
     environment: RelayEnvironment,
     scope: kotlinx.coroutines.CoroutineScope,
     subscription: RelaySubscription<TData>,
@@ -265,7 +265,7 @@ fun <TData> requestSubscriptionDisposable(
  * written read as null and do not make the result missing; server fields
  * that are missing throw, since there is no fetch to suspend on.
  */
-fun <TData> readClientQuery(
+public fun <TData> readClientQuery(
     environment: RelayEnvironment,
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),

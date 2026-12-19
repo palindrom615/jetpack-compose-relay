@@ -87,14 +87,17 @@ class Parity25JsonPublishReaderTest {
         val response = GraphQLJsonCodec.decodeResponse(
             """{"data":{"ping":"pong"},"hasNext":false}""",
         )
-        assertNotNull(response.dataJson, "decoded data stays as JsonElement")
+        // Loop4 L4-2: text responses carry raw JSON for streaming
+        // normalization; no JsonElement tree is built at decode time.
+        assertNotNull(response.rawJson, "decoded response carries raw JSON text")
+        assertEquals(null, response.dataJson)
         assertTrue(response.hasData)
         val first = response.data
         assertEquals(mapOf("ping" to "pong"), first)
         assertSame(first, response.data, "Map form materializes once and is cached")
         // HTTP metadata copy preserves the raw JSON representation.
         val withMeta = response.withHttpMetadata(200, mapOf("X" to listOf("1")))
-        assertNotNull(withMeta.dataJson)
+        assertNotNull(withMeta.rawJson)
         assertEquals(200, withMeta.httpStatus)
         assertEquals(mapOf("ping" to "pong"), withMeta.data)
     }

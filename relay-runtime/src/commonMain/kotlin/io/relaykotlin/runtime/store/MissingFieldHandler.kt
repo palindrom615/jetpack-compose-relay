@@ -7,15 +7,15 @@ import io.relaykotlin.runtime.query.RelayFragment
  * Relay `MissingFieldHandler`: resolves missing fields from existing store records
  * without requiring a network round-trip (e.g. `Query.node(id: $id)`).
  */
-interface MissingFieldHandler {
-    fun handleLinked(
+public interface MissingFieldHandler {
+    public fun handleLinked(
         fieldName: String,
         args: Map<String, Any?>,
         record: Record,
         store: RecordSource,
     ): DataID? = null
 
-    fun handleScalar(
+    public fun handleScalar(
         fieldName: String,
         args: Map<String, Any?>,
         record: Record,
@@ -26,7 +26,7 @@ interface MissingFieldHandler {
 /**
  * Standard Relay `node(id: $id)` MissingFieldHandler.
  */
-object NodeMissingFieldHandler : MissingFieldHandler {
+public object NodeMissingFieldHandler : MissingFieldHandler {
     override fun handleLinked(
         fieldName: String,
         args: Map<String, Any?>,
@@ -46,7 +46,7 @@ object NodeMissingFieldHandler : MissingFieldHandler {
 /**
  * Relay `@inline` fragment synchronous reader (`readInlineData`).
  */
-fun <TKey : FragmentRef<TData>, TData> readInlineData(
+public fun <TKey : FragmentRef<TData>, TData> readInlineData(
     store: RelayStore,
     fragment: RelayFragment<TKey, TData>,
     fragmentRef: TKey,

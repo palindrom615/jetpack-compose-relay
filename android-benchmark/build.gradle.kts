@@ -2,12 +2,17 @@
 //
 // Opt-in: this module is only included when RELAY_ANDROID_BENCHMARK=1
 // (see settings.gradle.kts), because it needs an Android SDK and a
-// physical device/emulator to run. It has NOT been built or run in the
-// environment where it was added (no Android SDK/device, Gradle daemon
-// unavailable); the Kotlin sources were compile-checked with kotlinc
-// against the real androidx.benchmark 1.4.1 AAR classes. See
-// android-benchmark/README.md for the full plan and the remaining
-// wiring steps (target app, profileable manifest, device runs).
+// physical device/emulator to run. Current state (loop3 L3-2): the
+// sample-app Android target exists (applicationId io.relaykotlin.sample,
+// profileable manifest entry) and is wired below as targetProjectPath;
+// sources live in src/main/kotlin (com.android.test layout) with
+// self-instrumenting enabled. Sample-app install + launch were verified
+// on a local emulator, and .github/workflows/android-emulator.yml runs
+// :android-benchmark:connectedDebugAndroidTest on an API 34 emulator in
+// CI. No benchmark numbers are recorded yet: local emulator runs hit
+// adb/PropertyFetcher timeouts, and emulator timings are not meaningful
+// anyway -- record numbers from a physical device. See
+// android-benchmark/README.md.
 plugins {
     id("com.android.test")
     kotlin("android")

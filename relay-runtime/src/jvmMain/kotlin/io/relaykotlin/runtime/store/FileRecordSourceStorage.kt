@@ -15,10 +15,10 @@ import java.nio.file.StandardCopyOption
  * the old or the new complete snapshot, never a torn file. [load] reads
  * current and legacy unversioned snapshots; a missing file loads empty.
  */
-class FileRecordSourceStorage(
+public class FileRecordSourceStorage(
     private val file: File,
 ) {
-    fun save(store: RelayStore) {
+    public fun save(store: RelayStore) {
         val directory = file.absoluteFile.parentFile
         directory?.mkdirs()
         val temp = File.createTempFile(file.name + ".", ".tmp", directory)
@@ -42,7 +42,7 @@ class FileRecordSourceStorage(
         }
     }
 
-    fun load(): RecordSource {
+    public fun load(): RecordSource {
         if (!file.exists()) return RecordSource()
         return RelayStorePersistence.deserialize(file.readText())
     }

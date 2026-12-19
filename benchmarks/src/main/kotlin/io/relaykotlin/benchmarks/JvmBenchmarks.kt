@@ -24,6 +24,8 @@ import java.io.File
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 /**
  * JVM benchmark suite (parity item 27). Run via `benchmarks/run-jvm.sh`
@@ -178,7 +180,11 @@ fun benchmarkSpecs(): List<BenchSpec> {
         ) {
             val operation = flatOperation()
             val op: () -> Long = {
-                val response = GraphQLJsonCodec.decodeResponse(jsonText)
+                // Tree path explicitly: decodeResponse(String) now carries
+                // raw text for streaming normalization (loop4 L4-2).
+                val response = GraphQLJsonCodec.decodeResponse(
+                    Json.parseToJsonElement(jsonText).jsonObject,
+                )
                 val store = RelayStore()
                 val result = RelayResponseNormalizer(RecordSource())
                     .normalize(operation, emptyMap(), response.dataJson!!)

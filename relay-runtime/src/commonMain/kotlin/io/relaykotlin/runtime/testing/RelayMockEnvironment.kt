@@ -15,16 +15,16 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
-data class PendingOperation(
+public data class PendingOperation(
     val params: RequestParameters,
     val variables: Map<String, Any?>,
     internal val deferred: CompletableDeferred<GraphQLResponse>,
 )
 
 /** A subscription started against a [RelayMockEnvironment], awaiting test-driven payloads. */
-class PendingSubscription internal constructor(
-    val params: RequestParameters,
-    val variables: Map<String, Any?>,
+public class PendingSubscription internal constructor(
+    public val params: RequestParameters,
+    public val variables: Map<String, Any?>,
     internal val channel: Channel<GraphQLResponse>,
 )
 
@@ -42,7 +42,7 @@ class PendingSubscription internal constructor(
  * would make the runtime depend on test-utils). The package boundary is
  * the separation; see docs/testing-and-previews.md.
  */
-class MockFunctions {
+public class MockFunctions {
     private val pending = mutableListOf<PendingOperation>()
     private val pendingSubscriptions = mutableListOf<PendingSubscription>()
     private val queuedResolvers = ArrayDeque<(RequestParameters, Map<String, Any?>) -> GraphQLResponse>()
@@ -81,68 +81,68 @@ class MockFunctions {
         }
     }
 
-    fun queueOperationResolver(resolver: (RequestParameters, Map<String, Any?>) -> GraphQLResponse) {
+    public fun queueOperationResolver(resolver: (RequestParameters, Map<String, Any?>) -> GraphQLResponse) {
         queuedResolvers.addLast(resolver)
     }
 
     /** Queues a flow factory for the next subscription (subscription preview). */
-    fun queueSubscriptionResolver(
+    public fun queueSubscriptionResolver(
         resolver: (RequestParameters, Map<String, Any?>) -> Flow<GraphQLResponse>,
     ) {
         queuedSubscriptionResolvers.addLast(resolver)
     }
 
-    fun getAllOperations(): List<PendingOperation> = pending.toList()
+    public fun getAllOperations(): List<PendingOperation> = pending.toList()
 
     /** Most recent pending operation; throws if there is none (relay-test-utils behavior). */
-    fun getMostRecentOperation(): PendingOperation =
+    public fun getMostRecentOperation(): PendingOperation =
         pending.lastOrNull() ?: error("No pending Relay operations.")
 
-    fun resolveMostRecentOperation(resolver: (PendingOperation) -> GraphQLResponse) {
+    public fun resolveMostRecentOperation(resolver: (PendingOperation) -> GraphQLResponse) {
         val op = pending.removeLastOrNull()
             ?: error("No pending Relay operations to resolve.")
         op.deferred.complete(resolver(op))
     }
 
-    fun resolveOperation(operation: PendingOperation, payload: GraphQLResponse) {
+    public fun resolveOperation(operation: PendingOperation, payload: GraphQLResponse) {
         check(pending.remove(operation)) { "Operation is not pending: ${operation.params.name}" }
         operation.deferred.complete(payload)
     }
 
-    fun rejectMostRecentOperation(error: Throwable) {
+    public fun rejectMostRecentOperation(error: Throwable) {
         val op = pending.removeLastOrNull()
             ?: error("No pending Relay operations to reject.")
         op.deferred.completeExceptionally(error)
     }
 
-    fun rejectOperation(operation: PendingOperation, error: Throwable) {
+    public fun rejectOperation(operation: PendingOperation, error: Throwable) {
         check(pending.remove(operation)) { "Operation is not pending: ${operation.params.name}" }
         operation.deferred.completeExceptionally(error)
     }
 
-    fun getAllSubscriptions(): List<PendingSubscription> = pendingSubscriptions.toList()
+    public fun getAllSubscriptions(): List<PendingSubscription> = pendingSubscriptions.toList()
 
-    fun getMostRecentSubscription(): PendingSubscription =
+    public fun getMostRecentSubscription(): PendingSubscription =
         pendingSubscriptions.lastOrNull() ?: error("No pending Relay subscriptions.")
 
     /** Pushes the next payload to the most recent subscription. */
-    fun nextMostRecentSubscription(payload: GraphQLResponse) {
+    public fun nextMostRecentSubscription(payload: GraphQLResponse) {
         getMostRecentSubscription().channel.trySend(payload)
     }
 
-    fun nextSubscription(subscription: PendingSubscription, payload: GraphQLResponse) {
+    public fun nextSubscription(subscription: PendingSubscription, payload: GraphQLResponse) {
         subscription.channel.trySend(payload)
     }
 
     /** Terminates the most recent subscription with [error]. */
-    fun errorMostRecentSubscription(error: Throwable) {
+    public fun errorMostRecentSubscription(error: Throwable) {
         val subscription = pendingSubscriptions.removeLastOrNull()
             ?: error("No pending Relay subscriptions to error.")
         subscription.channel.close(error)
     }
 
     /** Completes the most recent subscription normally. */
-    fun completeMostRecentSubscription() {
+    public fun completeMostRecentSubscription() {
         val subscription = pendingSubscriptions.removeLastOrNull()
             ?: error("No pending Relay subscriptions to complete.")
         subscription.channel.close()
@@ -155,7 +155,7 @@ class MockFunctions {
      * relay-test-utils, which silently drops them), and pending
      * subscriptions are completed.
      */
-    fun clear() {
+    public fun clear() {
         queuedResolvers.clear()
         queuedSubscriptionResolvers.clear()
         val operations = pending.toList()
@@ -169,14 +169,14 @@ class MockFunctions {
     }
 }
 
-class RelayMockEnvironment internal constructor(
-    val mock: MockFunctions,
+public class RelayMockEnvironment internal constructor(
+    public val mock: MockFunctions,
     network: Network,
     store: RelayStore = RelayStore(),
     logger: RelayLogger? = null,
 ) : RelayEnvironment(network = network, store = store, logger = logger)
 
-fun createMockEnvironment(
+public fun createMockEnvironment(
     store: RelayStore = RelayStore(),
     logger: RelayLogger? = null,
 ): RelayMockEnvironment {
@@ -200,22 +200,22 @@ fun createMockEnvironment(
  * Mock ids are allocated atomically, so concurrent generation never
  * duplicates an id; [resetIdCounter] restores determinism between tests.
  */
-object MockPayloadGenerator {
+public object MockPayloadGenerator {
     /** Sentinel mock-resolver return value meaning "this field is null". */
-    object Null {
+    public object Null {
         override fun toString(): String = "MockPayloadGenerator.Null"
     }
 
     private val idLock = StoreLock()
     private var nextId = 1
 
-    fun resetIdCounter() {
+    public fun resetIdCounter() {
         idLock.withLock { nextId = 1 }
     }
 
     private fun allocateId(): Int = idLock.withLock { nextId++ }
 
-    fun generate(
+    public fun generate(
         operation: NormalizationOperation,
         mockResolvers: Map<String, (fieldName: String) -> Any?> = emptyMap(),
         pluralCount: Int = 1,

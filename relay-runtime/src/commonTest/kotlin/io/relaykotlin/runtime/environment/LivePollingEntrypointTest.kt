@@ -63,7 +63,8 @@ class LivePollingEntrypointTest {
             env, backgroundScope, counterQuery, intervalMs = 1_000,
         ) { errors.add(it) }
 
-        advanceTimeBy(1_000); runCurrent()
+        // Initial fetch (STORE_OR_NETWORK, store empty) before any interval.
+        runCurrent()
         assertEquals(1, fetches)
         assertEquals(1, readCounter(env))
 

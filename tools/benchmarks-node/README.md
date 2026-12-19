@@ -10,7 +10,7 @@ traces use. Design and caveats: `docs/benchmarks.md`. Recorded results:
 
 ```bash
 node --expose-gc tools/benchmarks-node/bench.js \
-  --json=benchmarks/results-node.json
+  --json=benchmarks/node-results.json
 ```
 
 `--expose-gc` enables an explicit GC before each benchmark's measured
@@ -25,5 +25,5 @@ Merge the two JSON outputs into a comparison table:
 
 ```bash
 node tools/benchmarks-node/compare.js \
-  benchmarks/results-jvm.json benchmarks/results-node.json
+  benchmarks/jvm-results.json benchmarks/node-results.json
 ```

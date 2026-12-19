@@ -19,21 +19,21 @@ import kotlinx.coroutines.async
  * entrypoint preloading can bundle queries without a Compose dependency;
  * relay-compose re-exports it as a typealias.
  */
-class PreloadedQuery<TData>(
-    val environment: RelayEnvironment,
-    val query: RelayQuery<TData>,
-    val variables: Map<String, Any?>,
-    val fetchPolicy: FetchPolicy,
-    val operation: OperationDescriptor,
-    @RelayInternalApi val deferred: Deferred<Unit>?,
+public class PreloadedQuery<TData>(
+    public val environment: RelayEnvironment,
+    public val query: RelayQuery<TData>,
+    public val variables: Map<String, Any?>,
+    public val fetchPolicy: FetchPolicy,
+    public val operation: OperationDescriptor,
+    @RelayInternalApi public val deferred: Deferred<Unit>?,
     private val retainDisposable: Disposable,
 ) : Disposable {
-    var isDisposed: Boolean = false
+    public var isDisposed: Boolean = false
         private set
 
     /** Suspends until the preload fetch completes (no-op if none was started). */
     @OptIn(RelayInternalApi::class)
-    suspend fun awaitFetch() {
+    public suspend fun awaitFetch() {
         deferred?.await()
     }
 
@@ -50,7 +50,7 @@ class PreloadedQuery<TData>(
  * Starts fetching a [RelayQuery] outside of composition (Render-as-You-Fetch),
  * retaining its operation until the returned handle is disposed.
  */
-fun <TData> loadQuery(
+public fun <TData> loadQuery(
     environment: RelayEnvironment,
     scope: CoroutineScope,
     query: RelayQuery<TData>,

@@ -2,13 +2,13 @@ package io.relaykotlin.runtime.query
 
 import io.relaykotlin.runtime.store.DataID
 
-enum class OperationKind {
+public enum class OperationKind {
     QUERY,
     MUTATION,
     SUBSCRIPTION,
 }
 
-data class RequestParameters(
+public data class RequestParameters(
     val name: String,
     val operationKind: OperationKind,
     val id: String? = null,
@@ -17,7 +17,7 @@ data class RequestParameters(
     val cacheID: String? = null,
 )
 
-data class ConcreteRequest(
+public data class ConcreteRequest(
     val params: RequestParameters,
     val operation: NormalizationOperation,
     val fragment: ReaderFragment,
@@ -25,48 +25,48 @@ data class ConcreteRequest(
 
 // --- Reader AST (used by RelayReader for Data Masking) ---
 
-sealed interface ReaderArgument {
-    val name: String
+public sealed interface ReaderArgument {
+    public val name: String
 
-    data class Literal(override val name: String, val value: Any?) : ReaderArgument
-    data class Variable(override val name: String, val variableName: String) : ReaderArgument
+    public data class Literal(override val name: String, val value: Any?) : ReaderArgument
+    public data class Variable(override val name: String, val variableName: String) : ReaderArgument
 }
 
-sealed interface ReaderArgumentDefinition {
-    val name: String
+public sealed interface ReaderArgumentDefinition {
+    public val name: String
 
-    data class LocalArgument(override val name: String, val defaultValue: Any? = null) : ReaderArgumentDefinition
-    data class RootArgument(override val name: String) : ReaderArgumentDefinition
+    public data class LocalArgument(override val name: String, val defaultValue: Any? = null) : ReaderArgumentDefinition
+    public data class RootArgument(override val name: String) : ReaderArgumentDefinition
 }
 
-enum class CatchTo {
+public enum class CatchTo {
     RESULT,
     NULL,
 }
 
-sealed interface RelayResult<out T> {
-    data class Ok<out T>(val value: T) : RelayResult<T>
-    data class Err(val errors: List<Throwable>) : RelayResult<Nothing>
+public sealed interface RelayResult<out T> {
+    public data class Ok<out T>(val value: T) : RelayResult<T>
+    public data class Err(val errors: List<Throwable>) : RelayResult<Nothing>
 
-    fun getOrNull(): T? = (this as? Ok)?.value
+    public fun getOrNull(): T? = (this as? Ok)?.value
 }
 
-inline fun <T> RelayResult<T>.getOrElse(onError: (List<Throwable>) -> T): T = when (this) {
+public inline fun <T> RelayResult<T>.getOrElse(onError: (List<Throwable>) -> T): T = when (this) {
     is RelayResult.Ok -> value
     is RelayResult.Err -> onError(errors)
 }
 
-enum class RequiredAction {
+public enum class RequiredAction {
     NONE,
     LOG,
     THROW,
 }
 
-class RequiredFieldMissingException(val path: String) :
+public class RequiredFieldMissingException(public val path: String) :
     RuntimeException("Relay @required field at path '$path' was null")
 
-sealed interface ReaderSelection {
-    data class ScalarField(
+public sealed interface ReaderSelection {
+    public data class ScalarField(
         val name: String,
         val alias: String? = null,
         val args: List<ReaderArgument> = emptyList(),
@@ -77,7 +77,7 @@ sealed interface ReaderSelection {
         val responseKey: String get() = alias ?: name
     }
 
-    data class LinkedField(
+    public data class LinkedField(
         val name: String,
         val alias: String? = null,
         val args: List<ReaderArgument> = emptyList(),
@@ -89,12 +89,12 @@ sealed interface ReaderSelection {
         val responseKey: String get() = alias ?: name
     }
 
-    data class FragmentSpread(
+    public data class FragmentSpread(
         val name: String,
         val args: List<ReaderArgument> = emptyList(),
     ) : ReaderSelection
 
-    data class InlineFragment(
+    public data class InlineFragment(
         val type: String,
         val selections: List<ReaderSelection> = emptyList(),
         /**
@@ -118,24 +118,24 @@ sealed interface ReaderSelection {
      * equals [passingValue]; otherwise they are absent from the snapshot and
      * do not mark it as missing data.
      */
-    data class Condition(
+    public data class Condition(
         val condition: String,
         val passingValue: Boolean,
         val selections: List<ReaderSelection> = emptyList(),
     ) : ReaderSelection
 
-    data class RequiredField(
+    public data class RequiredField(
         val field: ReaderSelection,
         val action: RequiredAction,
         val path: String,
     ) : ReaderSelection
 
-    data class CatchField(
+    public data class CatchField(
         val field: ReaderSelection,
         val to: CatchTo = CatchTo.RESULT,
     ) : ReaderSelection
 
-    data class ClientExtension(
+    public data class ClientExtension(
         val selections: List<ReaderSelection> = emptyList(),
     ) : ReaderSelection
 
@@ -152,7 +152,7 @@ sealed interface ReaderSelection {
      * field name, or by [resolverModule]); [resolverFunction] is the
      * hand-built-AST shortcut and wins over the registry when set.
      */
-    data class RelayResolver(
+    public data class RelayResolver(
         val name: String,
         val alias: String? = null,
         val fragment: ReaderFragment? = null,
@@ -176,7 +176,7 @@ sealed interface ReaderSelection {
      * `@inline` fragment artifact itself is `{kind: "InlineDataFragment",
      * name}` with no selections.
      */
-    data class InlineDataFragmentSpread(
+    public data class InlineDataFragmentSpread(
         val name: String,
         val selections: List<ReaderSelection> = emptyList(),
         val args: List<ReaderArgument> = emptyList(),
@@ -184,7 +184,7 @@ sealed interface ReaderSelection {
     ) : ReaderSelection
 }
 
-data class ReaderFragment(
+public data class ReaderFragment(
     val name: String,
     val type: String,
     val argumentDefinitions: List<ReaderArgumentDefinition> = emptyList(),
@@ -193,20 +193,20 @@ data class ReaderFragment(
 
 // --- Normalization AST (used by RelayResponseNormalizer) ---
 
-sealed interface NormalizationArgument {
-    val name: String
+public sealed interface NormalizationArgument {
+    public val name: String
 
-    data class Literal(override val name: String, val value: Any?) : NormalizationArgument
-    data class Variable(override val name: String, val variableName: String) : NormalizationArgument
+    public data class Literal(override val name: String, val value: Any?) : NormalizationArgument
+    public data class Variable(override val name: String, val variableName: String) : NormalizationArgument
 }
 
-data class NormalizationArgumentDefinition(
+public data class NormalizationArgumentDefinition(
     val name: String,
     val defaultValue: Any? = null,
 )
 
-sealed interface NormalizationSelection {
-    data class ScalarField(
+public sealed interface NormalizationSelection {
+    public data class ScalarField(
         val name: String,
         val alias: String? = null,
         val args: List<NormalizationArgument> = emptyList(),
@@ -217,7 +217,7 @@ sealed interface NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }
 
-    data class LinkedField(
+    public data class LinkedField(
         val name: String,
         val alias: String? = null,
         val args: List<NormalizationArgument> = emptyList(),
@@ -229,7 +229,7 @@ sealed interface NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }
 
-    data class LinkedHandle(
+    public data class LinkedHandle(
         val name: String,
         val alias: String? = null,
         val args: List<NormalizationArgument> = emptyList(),
@@ -242,7 +242,7 @@ sealed interface NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }
 
-    data class InlineFragment(
+    public data class InlineFragment(
         val type: String,
         val selections: List<NormalizationSelection> = emptyList(),
         /** See [ReaderSelection.InlineFragment.abstractKey]. */
@@ -256,21 +256,21 @@ sealed interface NormalizationSelection {
      * under [abstractKey] (e.g. `__isNode`) onto the record so reader and
      * normalizer inline fragments on abstract types can match against it.
      */
-    data class TypeDiscriminator(
+    public data class TypeDiscriminator(
         val abstractKey: String,
     ) : NormalizationSelection
 
-    data class Condition(
+    public data class Condition(
         val condition: String,
         val passingValue: Boolean,
         val selections: List<NormalizationSelection> = emptyList(),
     ) : NormalizationSelection
 
-    data class ClientExtension(
+    public data class ClientExtension(
         val selections: List<NormalizationSelection> = emptyList(),
     ) : NormalizationSelection
 
-    data class ScalarHandle(
+    public data class ScalarHandle(
         val name: String,
         val alias: String? = null,
         val args: List<NormalizationArgument> = emptyList(),
@@ -292,7 +292,7 @@ sealed interface NormalizationSelection {
      * marks resolvers whose return type is an object type; those are not
      * modeled yet (see docs/client-extensions-and-resolvers.md).
      */
-    data class RelayResolver(
+    public data class RelayResolver(
         val name: String,
         val alias: String? = null,
         val args: List<NormalizationArgument> = emptyList(),
@@ -303,18 +303,18 @@ sealed interface NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }
 
-    data class Defer(
+    public data class Defer(
         val label: String,
         val selections: List<NormalizationSelection> = emptyList(),
     ) : NormalizationSelection
 
-    data class Stream(
+    public data class Stream(
         val label: String,
         val selections: List<NormalizationSelection> = emptyList(),
     ) : NormalizationSelection
 }
 
-data class NormalizationOperation(
+public data class NormalizationOperation(
     val name: String,
     val argumentDefinitions: List<NormalizationArgumentDefinition> = emptyList(),
     val selections: List<NormalizationSelection> = emptyList(),
@@ -326,37 +326,37 @@ data class NormalizationOperation(
  * Opaque fragment reference token enforcing Relay Data Masking at compile time.
  * Parents hold a [FragmentRef] without being able to read [TData] fields directly.
  */
-interface FragmentRef<out TData> {
-    val __id: DataID
-    val __fragments: Map<String, Map<String, Any?>>
+public interface FragmentRef<out TData> {
+    public val __id: DataID
+    public val __fragments: Map<String, Map<String, Any?>>
 }
 
-data class DefaultFragmentRef<out TData>(
+public data class DefaultFragmentRef<out TData>(
     override val __id: DataID,
     override val __fragments: Map<String, Map<String, Any?>>,
 ) : FragmentRef<TData>
 
-interface RelayQuery<TData> {
-    val request: ConcreteRequest
-    fun parseData(raw: Map<String, Any?>): TData
+public interface RelayQuery<TData> {
+    public val request: ConcreteRequest
+    public fun parseData(raw: Map<String, Any?>): TData
 }
 
-interface RelayMutation<TData> {
-    val request: ConcreteRequest
-    fun parseData(raw: Map<String, Any?>): TData
+public interface RelayMutation<TData> {
+    public val request: ConcreteRequest
+    public fun parseData(raw: Map<String, Any?>): TData
 }
 
-interface RelaySubscription<TData> {
-    val request: ConcreteRequest
-    fun parseData(raw: Map<String, Any?>): TData
+public interface RelaySubscription<TData> {
+    public val request: ConcreteRequest
+    public fun parseData(raw: Map<String, Any?>): TData
 }
 
-interface RelayFragment<TKey : FragmentRef<TData>, TData> {
-    val fragment: ReaderFragment
-    fun parseData(raw: Map<String, Any?>): TData
+public interface RelayFragment<TKey : FragmentRef<TData>, TData> {
+    public val fragment: ReaderFragment
+    public fun parseData(raw: Map<String, Any?>): TData
 }
 
-data class PaginationMetadata(
+public data class PaginationMetadata(
     val connectionKey: String,
     val countVariable: String = "count",
     val cursorVariable: String = "cursor",
@@ -373,12 +373,12 @@ data class PaginationMetadata(
     val idVariable: String? = null,
 )
 
-interface RelayRefetchableFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {
-    val refetchQuery: RelayQuery<*>
+public interface RelayRefetchableFragment<TKey : FragmentRef<TData>, TData> : RelayFragment<TKey, TData> {
+    public val refetchQuery: RelayQuery<*>
 }
 
-interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefetchableFragment<TKey, TData> {
-    val paginationMetadata: PaginationMetadata
+public interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefetchableFragment<TKey, TData> {
+    public val paginationMetadata: PaginationMetadata
 }
 
 /**
@@ -388,30 +388,30 @@ interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefet
  * or artifacts generated without schema-aware codegen). Register the
  * schema-derived map once at startup; generated schema types can emit it.
  */
-object PossibleTypesRegistry {
+public object PossibleTypesRegistry {
     private val lock = io.relaykotlin.runtime.store.StoreLock()
     private val registry = mutableMapOf<String, Set<String>>()
 
-    fun register(abstractType: String, possibleTypes: Set<String>) {
+    public fun register(abstractType: String, possibleTypes: Set<String>) {
         lock.withLock { registry[abstractType] = possibleTypes.toSet() }
     }
 
-    fun registerAll(possibleTypes: Map<String, Set<String>>) {
+    public fun registerAll(possibleTypes: Map<String, Set<String>>) {
         lock.withLock {
             for ((type, types) in possibleTypes) registry[type] = types.toSet()
         }
     }
 
-    fun unregister(abstractType: String) {
+    public fun unregister(abstractType: String) {
         lock.withLock { registry.remove(abstractType) }
     }
 
-    fun clear() {
+    public fun clear() {
         lock.withLock { registry.clear() }
     }
 
     /** Returns a copy; mutating it (or the set passed to [register]) cannot affect the registry. */
-    fun possibleTypesFor(abstractType: String): Set<String> =
+    public fun possibleTypesFor(abstractType: String): Set<String> =
         lock.withLock { registry[abstractType]?.toSet() ?: emptySet() }
 }
 
@@ -431,7 +431,7 @@ object PossibleTypesRegistry {
  * case matched every record): an abstract fragment with no discriminator and
  * no possible-types metadata does not match.
  */
-fun matchesInlineFragmentType(
+public fun matchesInlineFragmentType(
     type: String,
     typename: String,
     abstractKey: String? = null,

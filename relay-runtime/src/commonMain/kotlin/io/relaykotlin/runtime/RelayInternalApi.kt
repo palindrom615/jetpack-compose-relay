@@ -16,4 +16,4 @@ package io.relaykotlin.runtime
     AnnotationTarget.PROPERTY,
     AnnotationTarget.TYPEALIAS,
 )
-annotation class RelayInternalApi
+public annotation class RelayInternalApi

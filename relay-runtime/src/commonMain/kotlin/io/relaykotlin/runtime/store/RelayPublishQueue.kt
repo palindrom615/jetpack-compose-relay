@@ -26,7 +26,7 @@ package io.relaykotlin.runtime.store
  * then drains anything left), so `publish`/`commitUpdate` stay synchronous
  * for the calling thread; only same-thread re-entrant [run] calls defer.
  */
-class RelayPublishQueue(
+public class RelayPublishQueue(
     private val store: RelayStore,
 ) {
     internal sealed interface PendingWork {
@@ -39,11 +39,11 @@ class RelayPublishQueue(
     private val queue = ArrayDeque<PendingWork>()
     private val runningThreads = mutableSetOf<Any>()
 
-    fun commitSource(source: RecordSource) {
+    public fun commitSource(source: RecordSource) {
         lock.withLock { queue.addLast(PendingWork.SourceWork(source)) }
     }
 
-    fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
+    public fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
         lock.withLock { queue.addLast(PendingWork.UpdaterWork(updater)) }
     }
 
@@ -55,7 +55,7 @@ class RelayPublishQueue(
         }
     }
 
-    fun run() {
+    public fun run() {
         val token = currentThreadToken()
         val alreadyRunning = lock.withLock {
             if (token in runningThreads) {

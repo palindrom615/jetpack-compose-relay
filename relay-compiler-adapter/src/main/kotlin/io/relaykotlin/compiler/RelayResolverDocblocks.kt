@@ -9,7 +9,7 @@ package io.relaykotlin.compiler
  * [returnType] is the parsed GraphQL type; [rootFragment] may be null for
  * resolvers without fragment dependencies.
  */
-data class RelayResolverFieldDef(
+public data class RelayResolverFieldDef(
     val parentType: String,
     val fieldName: String,
     val returnType: GraphQLTypeRef,
@@ -36,7 +36,7 @@ data class RelayResolverFieldDef(
  * parse fine but codegen types them `Any?`: linked resolver results are not
  * modeled yet.
  */
-object RelayResolverDocblocks {
+public object RelayResolverDocblocks {
 
     private val docblockRegex = Regex("""/\*\*(.*?)\*/""", RegexOption.DOT_MATCHES_ALL)
     private val relayFieldRegex = Regex(
@@ -44,7 +44,7 @@ object RelayResolverDocblocks {
     )
     private val rootFragmentRegex = Regex("""@rootFragment\s+([A-Za-z_][A-Za-z0-9_]*)""")
 
-    fun parse(sourceText: String): List<RelayResolverFieldDef> {
+    public fun parse(sourceText: String): List<RelayResolverFieldDef> {
         val defs = mutableListOf<RelayResolverFieldDef>()
         for (block in docblockRegex.findAll(sourceText)) {
             val body = block.groupValues[1]
@@ -67,7 +67,7 @@ object RelayResolverDocblocks {
     }
 
     /** Parses a GraphQL type reference string: `String`, `[String!]!`, … */
-    fun parseTypeRef(text: String): GraphQLTypeRef {
+    public fun parseTypeRef(text: String): GraphQLTypeRef {
         var pos = 0
         fun parseInner(): GraphQLTypeRef {
             val base: GraphQLTypeRef = if (pos < text.length && text[pos] == '[') {
@@ -106,7 +106,7 @@ object RelayResolverDocblocks {
  * scalar fields. Client schema extension fields are merged separately by
  * parsing server + client SDL together (the SDL parser merges `extend`).
  */
-fun GraphQLSchema.withResolverFields(defs: List<RelayResolverFieldDef>): GraphQLSchema {
+public fun GraphQLSchema.withResolverFields(defs: List<RelayResolverFieldDef>): GraphQLSchema {
     if (defs.isEmpty()) return this
     val merged = types.mapValues { it.value.toMutableMap() }.toMutableMap()
     for (def in defs) {

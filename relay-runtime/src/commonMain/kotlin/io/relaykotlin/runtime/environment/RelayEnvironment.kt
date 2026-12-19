@@ -10,12 +10,14 @@ import io.relaykotlin.runtime.handlers.DeleteRecordHandler
 import io.relaykotlin.runtime.handlers.PrependEdgeHandler
 import io.relaykotlin.runtime.handlers.PrependNodeHandler
 import io.relaykotlin.runtime.network.GraphQLError
+import io.relaykotlin.runtime.network.GraphQLJsonCodec
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.network.QueryResponseCache
+import io.relaykotlin.runtime.network.RawResponseEnvelope
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.store.generateClientID
@@ -29,6 +31,7 @@ import io.relaykotlin.runtime.store.Record
 import io.relaykotlin.runtime.store.RecordSource
 import io.relaykotlin.runtime.store.RecordSourceProxy
 import io.relaykotlin.runtime.store.RelayResponseNormalizer
+import io.relaykotlin.runtime.store.StreamingJsonNormalizer
 import io.relaykotlin.runtime.store.RelayResolverRegistry
 import io.relaykotlin.runtime.store.JsonPayloadNode
 import io.relaykotlin.runtime.store.MapPayloadNode
@@ -58,20 +61,20 @@ import kotlinx.coroutines.withContext
  * - [STORE_ONLY]: never fetch; render cached data even if stale, fail/suspend
  *   only if data is missing.
  */
-enum class FetchPolicy {
+public enum class FetchPolicy {
     STORE_OR_NETWORK,
     STORE_AND_NETWORK,
     NETWORK_ONLY,
     STORE_ONLY,
 }
 
-open class RelayEnvironment(
-    val network: Network,
-    val store: RelayStore = RelayStore(),
-    val handlerProvider: HandlerProvider = defaultHandlerProvider(),
-    val operationTracker: OperationTracker = OperationTracker(),
-    val logger: RelayLogger? = null,
-    val normalizationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+public open class RelayEnvironment(
+    public val network: Network,
+    public val store: RelayStore = RelayStore(),
+    public val handlerProvider: HandlerProvider = defaultHandlerProvider(),
+    public val operationTracker: OperationTracker = OperationTracker(),
+    public val logger: RelayLogger? = null,
+    public val normalizationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Relay Resolver implementations; merged into [store]'s registry. */
     relayResolvers: RelayResolverRegistry? = null,
     /**
@@ -82,13 +85,28 @@ open class RelayEnvironment(
      * responses. Mutations/subscriptions are never cached. Null (default)
      * disables it. Clear via `queryResponseCache?.clear()`.
      */
-    val queryResponseCache: QueryResponseCache? = null,
+    public val queryResponseCache: QueryResponseCache? = null,
     /**
      * GraphQL `errors` delivery policy; see [GraphQLErrorPolicy].
      * Default [GraphQLErrorPolicy.THROW] preserves item-01 behavior;
      * [GraphQLErrorPolicy.DELIVER] matches relay-runtime JS.
      */
-    val graphQLErrorPolicy: GraphQLErrorPolicy = GraphQLErrorPolicy.THROW,
+    public val graphQLErrorPolicy: GraphQLErrorPolicy = GraphQLErrorPolicy.THROW,
+    /**
+     * Streaming JSON normalization for raw-text responses (loop4 L4-2).
+     * Default true: responses carrying undecoded JSON text (built-in
+     * HTTP/multipart/batch/graphql-ws paths) are normalized by
+     * `StreamingJsonNormalizer` directly from the text, with no
+     * intermediate JSON tree. Set false to fall back to the
+     * kotlinx.serialization tree path for those responses (e.g. to
+     * bisect a suspected streaming divergence, or for payloads that rely
+     * on tree-decoder leniency such as duplicate top-level `"data"` keys
+     * or nesting deeper than the streaming reader's limit). Responses
+     * that arrive already decoded (Map or JsonElement payloads from
+     * custom networks/mocks) always use the tree/Map normalizer,
+     * regardless of this flag.
+     */
+    public val useStreamingJsonNormalization: Boolean = true,
 ) {
     init {
         if (relayResolvers != null) store.relayResolvers.registerAll(relayResolvers)
@@ -117,7 +135,7 @@ open class RelayEnvironment(
         return { operationTracker.complete(operation) }
     }
 
-    suspend fun execute(
+    public suspend fun execute(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
     ): GraphQLResponse {
@@ -220,7 +238,7 @@ open class RelayEnvironment(
     /**
      * Executes a query supporting `@defer` and `@stream` incremental delivery chunks.
      */
-    fun executeIncremental(
+    public fun executeIncremental(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
     ): Flow<GraphQLResponse> = flow {
@@ -364,7 +382,7 @@ open class RelayEnvironment(
      * out-of-order completion leaves still-in-flight layers visible on top of
      * the newest base data.
      */
-    suspend fun executeMutation(
+    public suspend fun executeMutation(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
         optimisticResponse: Map<String, Any?>? = null,
@@ -447,7 +465,7 @@ open class RelayEnvironment(
         }
     }
 
-    fun executeSubscription(
+    public fun executeSubscription(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
@@ -482,7 +500,7 @@ open class RelayEnvironment(
      * `errors` publish partial data, then terminate the flow (item-01
      * policy).
      */
-    fun executeLiveQuery(
+    public fun executeLiveQuery(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
     ): Flow<GraphQLResponse> = flow {
@@ -519,15 +537,15 @@ open class RelayEnvironment(
         }
     }
 
-    fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
+    public fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
         store.commitUpdate(updater)
     }
 
     /** Versioned JSON snapshot of the store for hydration; see [RelayStore.exportSnapshot]. */
-    fun exportStoreSnapshot(): String = store.exportSnapshot()
+    public fun exportStoreSnapshot(): String = store.exportSnapshot()
 
     /** Hydrates the store from a snapshot; see [RelayStore.importSnapshot]. */
-    fun importStoreSnapshot(snapshotJson: String) {
+    public fun importStoreSnapshot(snapshotJson: String) {
         store.importSnapshot(snapshotJson)
     }
 
@@ -547,11 +565,17 @@ open class RelayEnvironment(
      * updater run against this overlay, so they never observe optimistic
      * values as if they were server state.
      *
-     * Parity item 25: JSON payloads normalize directly from their
-     * JsonElement (no intermediate Map tree; the Map form materializes
-     * only when an updater actually receives it), and the overlay layers
-     * over the live base source under the store lock instead of a
-     * deep-copied snapshot — only touched records are copied.
+     * Loop4 L4-2: raw-text responses ([GraphQLResponse.rawJson] from the
+     * built-in HTTP/multipart/batch/graphql-ws paths) stream through
+     * [StreamingJsonNormalizer] by default ([useStreamingJsonNormalization]),
+     * priming the response envelope from the normalization result so
+     * error policy / incremental handling never rescans the text. With
+     * the flag off they take the pre-L4-2 kotlinx tree path. Already
+     * decoded payloads keep their paths: JsonElement directly (parity
+     * item 25), Map as-is. The Map form of a raw/tree payload materializes
+     * only when an updater actually receives it. The overlay layers over
+     * the live base source under the store lock instead of a deep-copied
+     * snapshot — only touched records are copied.
      */
     private fun normalizeToDelta(
         request: ConcreteRequest,
@@ -560,20 +584,65 @@ open class RelayEnvironment(
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
         rootID: DataID = ROOT_ID,
     ): RecordSource = store.withBaseOverlay { overlay ->
-        val normalizer = RelayResponseNormalizer(overlay, store.scalarCodecs)
-        val dataJson = response.dataJson
-        val result = if (dataJson != null) {
-            normalizer.normalize(request.operation, variables, dataJson, rootID = rootID)
-        } else {
-            normalizer.normalize(
-                request.operation, variables, response.data.orEmpty(), rootID = rootID,
-            )
+        val rawJson = response.rawJson
+        val (handlePayloads, fieldErrors) = when {
+            rawJson != null && useStreamingJsonNormalization -> {
+                val result = StreamingJsonNormalizer(overlay, store.scalarCodecs)
+                    .normalizeResponseJson(
+                        request.operation, variables, rawJson, rootID = rootID,
+                    )
+                response.primeRawEnvelope(
+                    RawResponseEnvelope(
+                        errors = result.errors,
+                        incremental = result.incremental,
+                        hasNext = result.hasNext,
+                        extensions = result.extensions,
+                        hasData = result.hasData,
+                    ),
+                )
+                result.handlePayloads to result.errors.orEmpty()
+            }
+            rawJson != null -> {
+                // Tree fallback: identical records/handlers, pre-L4-2
+                // decoder behavior (duplicate keys last-wins, etc.).
+                val tree = GraphQLJsonCodec.decodeResponseTree(rawJson)
+                response.primeRawEnvelope(
+                    RawResponseEnvelope(
+                        errors = tree.errors,
+                        incremental = tree.incremental,
+                        hasNext = tree.hasNext,
+                        extensions = tree.extensions,
+                        hasData = tree.hasData,
+                    ),
+                )
+                val normalizer = RelayResponseNormalizer(overlay, store.scalarCodecs)
+                val result = tree.dataJson?.let {
+                    normalizer.normalize(request.operation, variables, it, rootID = rootID)
+                } ?: normalizer.normalize(
+                    request.operation, variables, tree.data.orEmpty(), rootID = rootID,
+                )
+                result.handlePayloads to tree.errors.orEmpty()
+            }
+            response.dataJson != null -> {
+                val result = RelayResponseNormalizer(overlay, store.scalarCodecs)
+                    .normalize(
+                        request.operation, variables, response.dataJson!!, rootID = rootID,
+                    )
+                result.handlePayloads to response.errors.orEmpty()
+            }
+            else -> {
+                val result = RelayResponseNormalizer(overlay, store.scalarCodecs)
+                    .normalize(
+                        request.operation, variables, response.data.orEmpty(), rootID = rootID,
+                    )
+                result.handlePayloads to response.errors.orEmpty()
+            }
         }
         // Field errors are stored on the owning record as __errors before
         // handlers/updaters run, mirroring relay-runtime normalization.
-        applyFieldErrors(overlay, rootID, response.errors.orEmpty())
+        applyFieldErrors(overlay, rootID, fieldErrors)
         val proxy = RecordSourceProxy(overlay, invalidateStore = { store.invalidateStore() })
-        applyHandlers(proxy, result.handlePayloads)
+        applyHandlers(proxy, handlePayloads)
         if (updater != null) {
             updater(proxy, response.data)
         }
@@ -668,8 +737,8 @@ open class RelayEnvironment(
         }
     }
 
-    companion object {
-        fun defaultHandlerProvider(): HandlerProvider = HandlerProvider { name ->
+    public companion object {
+        public fun defaultHandlerProvider(): HandlerProvider = HandlerProvider { name ->
             when (name) {
                 ConnectionHandler.HANDLE_NAME -> ConnectionHandler
                 DeleteRecordHandler.HANDLE_NAME -> DeleteRecordHandler
