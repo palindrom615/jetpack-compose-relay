@@ -608,7 +608,50 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     delete/insert likewise), verify-compose compile OK,
     verify-compose-tests 11/11 (2 new counting tests), verify-compiler
     45/45 (golden traces incl. pagination-merge/connection-handlers).
-- [ ] 27 Benchmark suite (JVM JMH-style fixtures + Android benchmark plan/module) with recorded results
+- [x] 27 Benchmark suite (JVM JMH-style fixtures + Android benchmark plan/module) with recorded results
+  - JVM suite in `benchmarks/` (Gradle `:benchmarks:runBenchmarks` JavaExec
+    task + `run-jvm.sh` kotlinc/JDK script): self-contained JMH-style
+    harness (warmup, 25 samples, inner reps, p50/p95/min, ThreadMXBean
+    allocation, GC deltas, blackhole checksum) because JMH/
+    kotlinx-benchmark need Gradle/annotation processing and this
+    environment cannot start a Gradle daemon, so they could not be run
+    or verified here (dependency itself is fetchable; documented in
+    `docs/benchmarks.md`). Fixtures: flat list 10/100/1k/10k, nested
+    feed, argument-heavy (no storage keys), JSON decode+normalize,
+    environment execute, fragment read small/large/argument-heavy,
+    publish no-change/one-field/single-record, notify 1/1000 and
+    100/1000, optimistic lookup + apply/dispose, connection merge
+    existing 0/100/1k/10k x page 20/100, incremental chunk on 10k
+    store, GC retained/unretained 10k.
+  - Node comparison in `tools/benchmarks-node/` against official
+    relay-runtime 21.0.1 (pinned; falls back to golden-traces
+    node_modules) with identical payloads/AST shapes/counts, plus one
+    Node-only official-artifact feed benchmark; incremental chunk has
+    no Node counterpart (no public API). Recorded results, environment,
+    exact commands, per-record/per-field normalization, and
+    cross-platform caveats (runtime differences, commitPayload vs
+    normalizer+publish API asymmetry, production NODE_ENV, allocation
+    columns not comparable, shared-VM noise) in `benchmarks/results.md`
+    + `docs/benchmarks.md`; raw JSON committed alongside. Headline
+    medians (shared VM, Temurin 21 vs Node 24): normalize+publish flat
+    1000 = 685 us Kotlin vs 5.20 ms Node (0.13x), flat 10000 = 8.10 ms
+    vs 56.5 ms, JSON decode+normalize 1000 = 4.37 ms vs 6.27 ms
+    (0.70x, decode-dominated), connection merge existing10000/page20 =
+    1.09 ms vs 19.3 ms, notify 1/1000 = 3.4 us vs 2.9 us (within
+    noise), GC retained 10k = 1.02 ms vs 2.54 ms. No parity claim
+    beyond the recorded data.
+  - Android: opt-in `android-benchmark` module (included only with
+    `RELAY_ANDROID_BENCHMARK=1`) with microbenchmark (BenchmarkRule)
+    and startup macrobenchmark (MacrobenchmarkRule, CompilationMode.
+    Partial, StartupTimingMetric) skeletons + plan/README. Sources
+    compile-checked with kotlinc against real androidx.benchmark
+    1.4.1 AAR classes; Gradle build/device run NOT done (no Android
+    SDK/device here, sample-app has no Android target yet, so
+    targetProjectPath/TARGET_PACKAGE are placeholders).
+  - Verified: full JVM + Node benchmark runs recorded; verify-runtime
+    185/185, verify-compiler 45/45 (golden traces green),
+    verify-compose-tests 11/11. Gradle benchmark task and Android
+    module build unrun (Gradle daemon unavailable here).
 
 ## Docs / hygiene
 

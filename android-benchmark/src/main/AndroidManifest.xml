@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Benchmark test module manifest. The app under test (once sample-app
+     gains an Android target) additionally needs, in its release manifest:
+       <profileable android:shell="true" tools:targetApi="q" />
+     so Macrobenchmark can profile it without a debuggable build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

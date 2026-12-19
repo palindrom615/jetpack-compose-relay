@@ -10,3 +10,6 @@ local.properties
 tools/relay-compiler-fixtures/node_modules/
 # Cross-language golden-trace tooling (see tools/golden-traces)
 tools/golden-traces/node_modules/
+
+# Node benchmark comparison tooling (see tools/benchmarks-node)
+tools/benchmarks-node/node_modules/
