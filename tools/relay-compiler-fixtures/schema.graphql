@@ -88,6 +88,7 @@ type Query {
   search(text: String!): [SearchResult]
   feed(first: Int, after: String, last: Int, before: String, filter: PostFilter): PostConnection
   featuredPosts: [Post!]!
+  hardening(filter: HardeningFilter, ids: [ID!]!, term: String): Hardening
 }
 
 input CreatePostInput {
@@ -119,4 +120,46 @@ type Mutation {
 
 type Subscription {
   postAdded: Post
+}
+
+# --- Codegen hardening shapes (parity item 11) ---
+# Keyword-named fields/enum values/input fields, nullable vs non-null enums,
+# custom scalars, nested list nullability, singular linked nullability.
+
+scalar URL
+
+enum KeywordEnum {
+  object
+  when
+  data
+}
+
+input HardeningFilter {
+  object: String
+  when: Int
+  status: PostStatus
+  tags: [String!]!
+  nested: PostFilter
+}
+
+type Hardening {
+  id: ID!
+  object: String!
+  when: Int
+  data: Boolean!
+  val: String
+  status: PostStatus
+  requiredStatus: PostStatus!
+  keywordStatus: KeywordEnum
+  homepage: URL!
+  mirror: URL
+  scores: [Int!]!
+  maybeScores: [Int]
+  statuses: [PostStatus!]!
+  maybeStatuses: [PostStatus]
+  child: Hardening!
+  maybeChild: Hardening
+  children: [Hardening!]!
+  maybeChildren: [Hardening]
+  echo(status: PostStatus, maybeStatus: PostStatus, count: Int, term: String): String
 }

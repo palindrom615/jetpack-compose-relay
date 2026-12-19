@@ -7,6 +7,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class RelayGradlePluginTest {
 
@@ -156,5 +157,129 @@ class RelayGradlePluginTest {
         assertEquals(TaskOutcome.SUCCESS, result.task(":generateRelayKotlin")?.outcome)
         val outFile = File(projectDir, "build/generated/source/relay/kotlin/com/compiler/relay/UserRow_user.kt")
         assertTrue(outFile.exists(), "Expected generated Kotlin file at ${outFile.path}")
+    }
+
+    /**
+     * Parity item 13 cache correctness: the compiler task's inputs are the
+     * documents/config (not its own artifact output), so a second build is
+     * UP-TO-DATE and a document change re-runs the compiler.
+     */
+    @Test
+    fun compilerTaskIsUpToDateUntilDocumentChanges(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"cache-app\"")
+        val fakeCompiler = File(projectDir, "fake-relay-compiler.sh")
+        fakeCompiler.writeText(
+            "#!/bin/sh\n" +
+                "mkdir -p __generated__ build\n" +
+                "echo run >> build/compiler-runs.txt\n" +
+                "cat > __generated__/UserRow_user.graphql.js <<'ARTIFACT'\n" +
+                "\"use strict\";\n" +
+                "var node = {\"kind\": \"Fragment\", \"name\": \"UserRow_user\", \"type\": \"User\"," +
+                " \"argumentDefinitions\": [], \"metadata\": null, \"selections\": [" +
+                "{\"kind\": \"ScalarField\", \"name\": \"id\", \"alias\": null, \"args\": null, \"storageKey\": null}]};\n" +
+                "module.exports = node;\n" +
+                "ARTIFACT\n",
+        )
+        fakeCompiler.setExecutable(true)
+        File(projectDir, "relay.config.json").writeText(
+            "{\"src\": \"./src\", \"schema\": \"./schema.graphql\", " +
+                "\"artifactDirectory\": \"./__generated__\"}",
+        )
+        val document = File(projectDir, "src/App.js").apply { parentFile.mkdirs() }
+        document.writeText("const q = graphql`fragment UserRow_user on User { id }`;\n")
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins {
+                id("io.relaykotlin")
+            }
+            relay {
+                packageName.set("com.cache.relay")
+                compilerCommand.set(listOf("./fake-relay-compiler.sh"))
+            }
+            """.trimIndent(),
+        )
+
+        fun build() = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin", "--stacktrace")
+            .build()
+
+        val first = build()
+        assertEquals(TaskOutcome.SUCCESS, first.task(":runRelayCompiler")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, first.task(":generateRelayKotlin")?.outcome)
+
+        val second = build()
+        assertEquals(TaskOutcome.UP_TO_DATE, second.task(":runRelayCompiler")?.outcome)
+        assertEquals(TaskOutcome.UP_TO_DATE, second.task(":generateRelayKotlin")?.outcome)
+        assertEquals(
+            1,
+            File(projectDir, "build/compiler-runs.txt").readLines().size,
+            "compiler must not re-run when inputs are unchanged",
+        )
+
+        document.appendText("// changed document\n")
+        val third = build()
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            third.task(":runRelayCompiler")?.outcome,
+            "document change must re-run the compiler (previously the task " +
+                "input was the artifact output, so this stayed UP-TO-DATE)",
+        )
+        assertEquals(2, File(projectDir, "build/compiler-runs.txt").readLines().size)
+    }
+
+    @Test
+    fun missingArtifactsWithCompilerDisabledFailsClearly(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"missing-app\"")
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins {
+                id("io.relaykotlin")
+            }
+            relay {
+                packageName.set("com.missing.relay")
+                runRelayCompiler.set(false)
+            }
+            """.trimIndent(),
+        )
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin", "--stacktrace")
+            .buildAndFail()
+        assertTrue(
+            result.output.contains("artifact directory not found"),
+            result.output,
+        )
+        assertFalse(File(projectDir, "build/generated").exists())
+    }
+
+    @Test
+    fun compilerProducingNoArtifactsFailsClearly(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"empty-app\"")
+        val fakeCompiler = File(projectDir, "fake-relay-compiler.sh")
+        fakeCompiler.writeText("#!/bin/sh\nexit 0\n")
+        fakeCompiler.setExecutable(true)
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins {
+                id("io.relaykotlin")
+            }
+            relay {
+                packageName.set("com.empty.relay")
+                compilerCommand.set(listOf("./fake-relay-compiler.sh"))
+            }
+            """.trimIndent(),
+        )
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin", "--stacktrace")
+            .buildAndFail()
+        assertTrue(
+            result.output.contains("produced no .graphql.js"),
+            result.output,
+        )
     }
 }

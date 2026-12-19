@@ -37,6 +37,8 @@ class RelayCompilerArtifactFixturesTest {
                 "FixturesFeedPaginationQuery.graphql.js",
                 "FixturesFeedQuery.graphql.js",
                 "FixturesFeed_query.graphql.js",
+                "FixturesHardeningQuery.graphql.js",
+                "FixturesHardening_hardening.graphql.js",
                 "FixturesPostAddedSubscription.graphql.js",
                 "FixturesPostCard_post.graphql.js",
                 "FixturesQuery.graphql.js",

@@ -29,11 +29,11 @@ object KotlinCodeGenerator {
 
     private fun generateSplitOperation(operation: io.relaykotlin.runtime.query.NormalizationOperation, packageName: String, schema: GraphQLSchema?): String =
         buildString {
-            appendLine("package $packageName")
+            appendLine(packageLine(packageName))
             appendLine()
             appendLine("import io.relaykotlin.runtime.query.*")
             appendLine()
-            appendLine("object ${operation.name} {")
+            appendLine("object ${kotlinIdentifier(operation.name)} {")
             appendLine("    val operation: NormalizationOperation = NormalizationOperation(")
             appendLine("        name = ${quote(operation.name)},")
             appendLine("        selections = listOf(")
@@ -46,7 +46,7 @@ object KotlinCodeGenerator {
         }
 
     fun generateSchemaTypes(schema: GraphQLSchema, packageName: String): String = buildString {
-        appendLine("package $packageName")
+        appendLine(packageLine(packageName))
         appendLine()
         if (schema.possibleTypes.isNotEmpty()) {
             appendLine("import io.relaykotlin.runtime.query.PossibleTypesRegistry")
@@ -66,13 +66,17 @@ object KotlinCodeGenerator {
             appendLine()
         }
         for ((enumName, values) in schema.enums) {
-            appendLine("enum class $enumName {")
+            val fallback = unknownEnumValueName(values)
+            appendLine("enum class ${kotlinIdentifier(enumName)} {")
             for (v in values) {
-                appendLine("    $v,")
+                appendLine("    ${kotlinIdentifier(v)},")
             }
-            appendLine("    UNKNOWN__;")
+            appendLine("    $fallback;")
             appendLine("    companion object {")
-            appendLine("        fun safeValueOf(raw: String?): $enumName = entries.firstOrNull { it.name == raw } ?: UNKNOWN__")
+            appendLine(
+                "        fun safeValueOf(raw: String?): ${kotlinIdentifier(enumName)} = " +
+                    "entries.firstOrNull { it.name == raw } ?: $fallback",
+            )
             appendLine("    }")
             appendLine("}")
             appendLine()
@@ -80,12 +84,23 @@ object KotlinCodeGenerator {
         for ((inputName, fields) in schema.inputs) {
             val params = fields.entries.joinToString(", ") { (k, v) ->
                 val ktType = v.toKotlinType(schema)
-                if (!v.nonNull) "val $k: $ktType = null" else "val $k: $ktType"
+                val sdlDefault = schema.inputDefaults[inputName]?.get(k)
+                when {
+                    // SDL default (e.g. `limit: Int = 10`) becomes the
+                    // Kotlin default so toVariablesMap() does not send an
+                    // explicit null over the server-side default.
+                    sdlDefault != null ->
+                        "val ${kotlinIdentifier(k)}: $ktType = ${emitDefaultValue(sdlDefault, v, schema)}"
+                    !v.nonNull -> "val ${kotlinIdentifier(k)}: $ktType = null"
+                    else -> "val ${kotlinIdentifier(k)}: $ktType"
+                }
             }
-            appendLine("data class $inputName($params) {")
+            appendLine("data class ${kotlinIdentifier(inputName)}($params) {")
             appendLine("    fun toVariablesMap(): Map<String, Any?> = mapOf(")
-            for (k in fields.keys) {
-                appendLine("        ${quote(k)} to $k,")
+            for ((k, v) in fields) {
+                // Enum/input/list field values must be converted to their
+                // wire form (enum name, nested map), not passed through raw.
+                appendLine("        ${quote(k)} to ${convertValueExpr(kotlinIdentifier(k), v, schema)},")
             }
             appendLine("    )")
             appendLine("}")
@@ -112,7 +127,7 @@ object KotlinCodeGenerator {
         }
 
         return buildString {
-            appendLine("package $packageName")
+            appendLine(packageLine(packageName))
             appendLine()
             appendLine("import io.relaykotlin.runtime.query.*")
             appendLine("import io.relaykotlin.runtime.store.DataID")
@@ -124,9 +139,9 @@ object KotlinCodeGenerator {
             }
             appendLine(rootClass)
             appendLine()
-            appendLine("object $name : $superInterface {")
+            appendLine("object ${kotlinIdentifier(name)} : $superInterface {")
             if (refetchMetadata != null) {
-                appendLine("    override val refetchQuery: RelayQuery<*> = ${refetchMetadata.refetchQueryName}")
+                appendLine("    override val refetchQuery: RelayQuery<*> = ${kotlinIdentifier(refetchMetadata.refetchQueryName)}")
                 val p = refetchMetadata.pagination
                 if (p != null) {
                     appendLine("    override val paginationMetadata: PaginationMetadata = PaginationMetadata(")
@@ -140,6 +155,7 @@ object KotlinCodeGenerator {
                     appendLine("    )")
                 }
             }
+            emitFragmentVariables(fragment)?.let { appendLine(it) }
             appendLine("    override val fragment: ReaderFragment = ${emitReaderFragment(fragment, indent = "    ", schema = schema)}")
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
@@ -164,16 +180,17 @@ object KotlinCodeGenerator {
         val rootClass = emitDataClass("Data", request.fragment.type, request.fragment.selections, nestedClasses, schema)
 
         return buildString {
-            appendLine("package $packageName")
+            appendLine(packageLine(packageName))
             appendLine()
             appendLine("import io.relaykotlin.runtime.query.*")
             appendLine("import io.relaykotlin.runtime.store.DataID")
             appendLine()
-            appendLine("object $name : $superType<$name.Data> {")
+            appendLine("object ${kotlinIdentifier(name)} : $superType<${kotlinIdentifier(name)}.Data> {")
             for (nested in nestedClasses) {
                 appendLine("    $nested")
             }
             appendLine("    $rootClass")
+            emitRequestVariables(request, schema)?.let { appendLine(it) }
             appendLine()
             appendLine("    override val request: ConcreteRequest = ConcreteRequest(")
             appendLine("        params = RequestParameters(")
@@ -294,7 +311,10 @@ object KotlinCodeGenerator {
                 )
             }
         }
-        return fields to spreadNames
+        // The compiler normally merges duplicate selections, but a field
+        // selected both plainly and via a wrapper (or in a common + branch
+        // position) must not produce duplicate constructor properties.
+        return fields.distinctBy { it.responseKey } to spreadNames.distinct()
     }
 
     private fun typedLeafField(
@@ -318,33 +338,68 @@ object KotlinCodeGenerator {
                 responseKey = sel.responseKey
                 val resolved = schema?.resolveFieldType(parentType, sel.name)
                 baseType = resolved?.toKotlinType(schema!!) ?: "Any?"
-                // Parse through the nullable type so null stays detectable
-                // for @required/@catch instead of defaulting to ""/0/false.
-                val parseTypeRef = if (required || catchTo != null || inCondition) {
-                    nullableTypeRef(resolved)
-                } else {
-                    resolved
-                }
+                // Parse through the nullable type only for @required, so
+                // null stays detectable there (the wrapper below throws,
+                // which @catch then converts) instead of defaulting to
+                // ""/0/false. @catch/@include alone keep schema nullability:
+                // a non-null field must parse to a non-null value or the
+                // generated RelayResult<T>/T? property would not type-check.
+                val parseTypeRef = if (required) nullableTypeRef(resolved) else resolved
                 parseValue = { access -> emitScalarParseExpr(access, parseTypeRef, schema) }
             }
             is ReaderSelection.LinkedField -> {
                 responseKey = sel.responseKey
                 val childClassName = "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
-                val childGraphQLType = sel.concreteType
-                    ?: (schema?.resolveFieldType(parentType, sel.name) as? GraphQLTypeRef.Named)?.name
-                    ?: "Unknown"
+                val resolved = schema?.resolveFieldType(parentType, sel.name)
+                val resolvedNamed = when (resolved) {
+                    is GraphQLTypeRef.Named -> resolved
+                    is GraphQLTypeRef.ListType -> resolved.element as? GraphQLTypeRef.Named
+                    null -> null
+                }
+                val childGraphQLType = sel.concreteType ?: resolvedNamed?.name ?: "Unknown"
                 if (nestedClasses != null) {
                     nestedClasses.add(
                         emitDataClass(childClassName, childGraphQLType, sel.selections, nestedClasses, schema),
                     )
                 }
-                baseType = if (sel.plural) "List<$childClassName?>?" else "$childClassName?"
+                // Schema nullability drives the typed property: [Post!]! is
+                // List<Child>, [Post] is List<Child?>?, Post! is Child.
+                // Without a schema field (e.g. the synthetic
+                // __<key>_connection field) fall back to fully nullable.
+                // @required parses through nullable so its wrapper can throw
+                // (and @catch can convert); otherwise a schema-non-null
+                // value that arrives null is an error/empty, never a
+                // silently-null non-null property.
+                val listType = resolved as? GraphQLTypeRef.ListType
+                baseType = if (sel.plural) {
+                    val elementNullable = listType?.let { !it.element.nonNull } ?: true
+                    val listNullable = listType?.let { !it.nonNull } ?: true
+                    "List<$childClassName${if (elementNullable) "?" else ""}>${if (listNullable) "?" else ""}"
+                } else {
+                    val nullable = (resolved as? GraphQLTypeRef.Named)?.let { !it.nonNull } ?: true
+                    "$childClassName${if (nullable) "?" else ""}"
+                }
                 val childExpr = emitParseExpression(childClassName, childGraphQLType, sel.selections, "it", schema)
                 parseValue = { access ->
                     if (sel.plural) {
-                        "($access as? List<Map<String, Any?>?>)?.map { item -> item?.let { $childExpr } }"
+                        val elementNullable = listType?.let { !it.element.nonNull } ?: true
+                        val listNullable = listType?.let { !it.nonNull } ?: true
+                        val itemExpr = if (elementNullable || required) {
+                            "(item as? Map<String, Any?>)?.let { $childExpr }"
+                        } else {
+                            "((item as? Map<String, Any?>)?.let { $childExpr }) " +
+                                "?: error(${quote("Relay list field '$responseKey' contained a null element")})"
+                        }
+                        val mapped = "($access as? List<*>)?.map { item -> $itemExpr }"
+                        if (!listNullable && !required) "$mapped ?: emptyList()" else mapped
                     } else {
-                        "($access as? Map<String, Any?>)?.let { $childExpr }"
+                        val nullable = (resolved as? GraphQLTypeRef.Named)?.let { !it.nonNull } ?: true
+                        val single = "($access as? Map<String, Any?>)?.let { $childExpr }"
+                        if (!nullable && !required) {
+                            "($single) ?: error(${quote("Relay field '$responseKey' was null")})"
+                        } else {
+                            single
+                        }
                     }
                 }
             }
@@ -391,8 +446,8 @@ object KotlinCodeGenerator {
             parseExpr = "if ($rawVar.containsKey(${quote(responseKey)})) $parseExpr else null"
         }
         return TypedField(
-            prop = "val $responseKey: $type",
-            parseArg = "$responseKey = $parseExpr",
+            prop = "val ${kotlinIdentifier(responseKey)}: $type",
+            parseArg = "${kotlinIdentifier(responseKey)} = $parseExpr",
             responseKey = responseKey,
         )
     }
@@ -467,7 +522,8 @@ object KotlinCodeGenerator {
                 },
             )
             subProps.addAll(commonFields.map { "override ${it.prop}" })
-            subProps.addAll(subFields.map { it.prop })
+            val commonKeys = commonFields.map { it.responseKey }.toSet()
+            subProps.addAll(subFields.filter { it.responseKey !in commonKeys }.map { it.prop })
             sb.appendLine("        data class As${inlineFrag.type}(${subProps.joinToString(", ")}) : $className")
         }
         val unknownProps = mutableListOf("override val __typename: String")
@@ -541,7 +597,8 @@ object KotlinCodeGenerator {
                             listOf("__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"")
                         } else {
                             emptyList()
-                        } + (commonFields + subFields).map { it.parseArg }
+                        } + (commonFields + subFields.filter { it.responseKey !in commonKeys })
+                            .map { it.parseArg }
                         )
                     append("$condition -> $className.As${inlineFrag.type}(${args.joinToString(", ")}); ")
                 }
@@ -573,9 +630,21 @@ object KotlinCodeGenerator {
                 "Float" -> if (typeRef.nonNull) "($rawAccess as? Number)?.toDouble() ?: 0.0" else "($rawAccess as? Number)?.toDouble()"
                 "Boolean" -> if (typeRef.nonNull) "($rawAccess as? Boolean) ?: false" else "$rawAccess as? Boolean"
                 else -> if (schema.enums.containsKey(typeRef.name)) {
-                    "${typeRef.name}.safeValueOf($rawAccess as? String)"
+                    // Nullable enum stays null; only a present-but-unknown
+                    // value maps to the UNKNOWN__ fallback.
+                    if (typeRef.nonNull) {
+                        "${kotlinIdentifier(typeRef.name)}.safeValueOf($rawAccess as? String)"
+                    } else {
+                        "($rawAccess as? String)?.let { ${kotlinIdentifier(typeRef.name)}.safeValueOf(it) }"
+                    }
                 } else {
-                    rawAccess
+                    // Custom scalar: typed as Any (no Kotlin mapping known).
+                    // A non-null scalar must not parse to a nullable Any?.
+                    if (typeRef.nonNull) {
+                        "$rawAccess ?: error(${quote("Relay field of non-null custom scalar '${typeRef.name}' was null")})"
+                    } else {
+                        rawAccess
+                    }
                 }
             }
             is GraphQLTypeRef.ListType -> {
@@ -675,23 +744,362 @@ object KotlinCodeGenerator {
         is NormalizationArgument.Variable -> "NormalizationArgument.Variable(${quote(arg.name)}, ${quote(arg.variableName)})"
     }
 
+
+    private fun packageLine(packageName: String): String =
+        "package " + packageName.split('.').joinToString(".") { kotlinIdentifier(it) }
+
+    /** Fallback enum entry name, avoiding collision with a schema value literally named UNKNOWN__. */
+    private fun unknownEnumValueName(values: List<String>): String {
+        var candidate = "UNKNOWN__"
+        while (candidate in values) candidate += "_"
+        return candidate
+    }
+
+    /**
+     * Converts a typed Kotlin value to its GraphQL wire form for a variables
+     * map: enums to their name (the UNKNOWN__ fallback is not a valid wire
+     * value and becomes null), input objects to nested maps, lists elementwise.
+     * Built-in/custom scalars pass through unchanged.
+     */
+    private fun convertValueExpr(expr: String, typeRef: GraphQLTypeRef, schema: GraphQLSchema, depth: Int = 0): String =
+        when (typeRef) {
+            is GraphQLTypeRef.Named -> when {
+                schema.enums.containsKey(typeRef.name) -> {
+                    val fallback = unknownEnumValueName(schema.enums.getValue(typeRef.name))
+                    val enumName = kotlinIdentifier(typeRef.name)
+                    if (typeRef.nonNull) {
+                        "$expr.takeUnless { it == $enumName.$fallback }?.name"
+                    } else {
+                        "$expr?.takeUnless { it == $enumName.$fallback }?.name"
+                    }
+                }
+                schema.inputs.containsKey(typeRef.name) ->
+                    if (typeRef.nonNull) "$expr.toVariablesMap()" else "$expr?.toVariablesMap()"
+                else -> expr
+            }
+            is GraphQLTypeRef.ListType -> {
+                val item = "item$depth"
+                val inner = convertValueExpr(item, typeRef.element, schema, depth + 1)
+                if (typeRef.nonNull) {
+                    "$expr.map { $item -> $inner }"
+                } else {
+                    "$expr?.map { $item -> $inner }"
+                }
+            }
+        }
+
+    /**
+     * Renders an artifact-carried default value (from `argumentDefinitions`)
+     * as a Kotlin literal of the declared [typeRef]: enum names become enum
+     * entries, input-object maps become input constructor calls, lists are
+     * elementwise (a single value is coerced to a one-element list, as
+     * GraphQL input coercion allows).
+     */
+    private fun emitDefaultValue(value: Any?, typeRef: GraphQLTypeRef?, schema: GraphQLSchema?): String {
+        if (value == null) return "null"
+        return when (typeRef) {
+            is GraphQLTypeRef.Named -> when {
+                schema != null && schema.enums.containsKey(typeRef.name) && value is String ->
+                    "${kotlinIdentifier(typeRef.name)}." +
+                        kotlinIdentifier(
+                            if (value in schema.enums.getValue(typeRef.name)) {
+                                value
+                            } else {
+                                unknownEnumValueName(schema.enums.getValue(typeRef.name))
+                            },
+                        )
+                schema != null && schema.inputs.containsKey(typeRef.name) && value is Map<*, *> -> {
+                    val fields = schema.inputs.getValue(typeRef.name)
+                    val args = value.entries
+                        .filter { (k, _) -> k.toString() in fields }
+                        .joinToString(", ") { (k, v) ->
+                            "${kotlinIdentifier(k.toString())} = " +
+                                emitDefaultValue(v, fields[k.toString()], schema)
+                        }
+                    "${kotlinIdentifier(typeRef.name)}($args)"
+                }
+                typeRef.name == "Float" && (value is Int || value is Long) -> "$value.0"
+                else -> emitLiteralValue(value)
+            }
+            is GraphQLTypeRef.ListType -> {
+                val items = if (value is List<*>) value else listOf(value)
+                "listOf(${items.joinToString(", ") { emitDefaultValue(it, typeRef.element, schema) }})"
+            }
+            null -> emitLiteralValue(value)
+        }
+    }
+
+    /**
+     * Typed `Variables` data class for an operation, or null when the
+     * operation declares no variables.
+     *
+     * Variable *types* are read from the compiler-printed operation text
+     * (`params.text`): artifacts carry only names + defaults in
+     * `argumentDefinitions`, and the text is the compiler's own validated
+     * printing of the variable definitions — this extracts types/defaults,
+     * it does not re-validate the document. For persisted queries with no
+     * text, types fall back to inference from the default value (Any?
+     * when there is none). Enum/input types require the schema (and the
+     * generated schema-types file in the same package); without a schema
+     * they degrade to Any/Any?.
+     */
+    private fun emitRequestVariables(request: ConcreteRequest, schema: GraphQLSchema?): String? {
+        val argDefs = request.operation.argumentDefinitions
+        if (argDefs.isEmpty()) return null
+        val textTypes = request.params.text
+            ?.let { parseOperationVariableTypes(it, request.params.name) }
+            .orEmpty()
+        // Declaration order from the operation text; any argumentDefinition
+        // the text did not mention (should not happen) is appended.
+        val orderedNames = textTypes.keys.filter { name -> argDefs.any { it.name == name } } +
+            argDefs.map { it.name }.filter { it !in textTypes }
+        val params = mutableListOf<String>()
+        val mapEntries = mutableListOf<String>()
+        for (name in orderedNames) {
+            val def = argDefs.first { it.name == name }
+            val typeRef = textTypes[name]
+            val ktType = typeRef?.toKotlinType(schema ?: GraphQLSchema())
+                ?: inferredKotlinType(def.defaultValue)
+            val default = when {
+                def.defaultValue != null -> " = ${emitDefaultValue(def.defaultValue, typeRef, schema)}"
+                typeRef != null && !typeRef.nonNull -> " = null"
+                typeRef == null -> " = null"
+                else -> ""
+            }
+            params.add("val ${kotlinIdentifier(name)}: $ktType$default")
+            val converted = if (typeRef != null && schema != null) {
+                convertValueExpr(kotlinIdentifier(name), typeRef, schema)
+            } else {
+                kotlinIdentifier(name)
+            }
+            mapEntries.add("            ${quote(name)} to $converted,")
+        }
+        return buildString {
+            appendLine("    data class Variables(${params.joinToString(", ")}) {")
+            appendLine("        fun toVariablesMap(): Map<String, Any?> = mapOf(")
+            for (entry in mapEntries) appendLine(entry)
+            appendLine("        )")
+            appendLine("    }")
+        }.trimEnd()
+    }
+
+    /**
+     * Typed `Variables` for a fragment's `@argumentDefinitions`, or null when
+     * it declares none. Artifacts do not carry fragment argument *types*
+     * (only names + defaults), so the Kotlin type is inferred from the
+     * default value and is Any? for arguments without one — unlike operation
+     * variables, whose types come from the printed operation text.
+     */
+    private fun emitFragmentVariables(fragment: ReaderFragment): String? {
+        if (fragment.argumentDefinitions.isEmpty()) return null
+        val params = mutableListOf<String>()
+        val mapEntries = mutableListOf<String>()
+        for (def in fragment.argumentDefinitions) {
+            when (def) {
+                is ReaderArgumentDefinition.LocalArgument -> {
+                    val ktType = inferredKotlinType(def.defaultValue)
+                    val default = if (def.defaultValue != null) {
+                        " = ${emitLiteralValue(def.defaultValue)}"
+                    } else {
+                        " = null"
+                    }
+                    params.add("val ${kotlinIdentifier(def.name)}: $ktType$default")
+                }
+                is ReaderArgumentDefinition.RootArgument ->
+                    params.add("val ${kotlinIdentifier(def.name)}: Any?")
+            }
+            mapEntries.add("            ${quote(def.name)} to ${kotlinIdentifier(def.name)},")
+        }
+        return buildString {
+            appendLine("    data class Variables(${params.joinToString(", ")}) {")
+            appendLine("        fun toVariablesMap(): Map<String, Any?> = mapOf(")
+            for (entry in mapEntries) appendLine(entry)
+            appendLine("        )")
+            appendLine("    }")
+        }.trimEnd()
+    }
+
+    private fun inferredKotlinType(defaultValue: Any?): String = when (defaultValue) {
+        is Boolean -> "Boolean"
+        is Int -> "Int"
+        is Long -> "Long"
+        is Double, is Float -> "Double"
+        is String -> "String"
+        is List<*> -> "List<Any?>"
+        is Map<*, *> -> "Map<String, Any?>"
+        else -> "Any?"
+    }
+
+    /**
+     * Extracts variable name -> type from the compiler-printed operation
+     * text header, e.g. `query Foo($id: ID!, $filter: Filter = {...})`.
+     * Only the header of the named operation is scanned; defaults and
+     * variable directives are skipped (defaults come from the artifact's
+     * `argumentDefinitions`). Returns empty for anonymous/textless input.
+     */
+    private fun parseOperationVariableTypes(text: String, operationName: String): Map<String, GraphQLTypeRef> {
+        val header = Regex(
+            """(?:query|mutation|subscription)\s+${Regex.escape(operationName)}\s*\(""",
+        ).find(text) ?: return emptyMap()
+        var i = header.range.last + 1
+        val result = linkedMapOf<String, GraphQLTypeRef>()
+        fun skipIgnorable() {
+            while (i < text.length) {
+                when {
+                    text[i].isWhitespace() || text[i] == ',' -> i++
+                    text[i] == '#' -> while (i < text.length && text[i] != '\n') i++
+                    else -> return
+                }
+            }
+        }
+        fun skipString() {
+            if (text.startsWith("\"\"\"", i)) {
+                val end = text.indexOf("\"\"\"", i + 3)
+                i = if (end < 0) text.length else end + 3
+            } else {
+                i++ // opening quote
+                while (i < text.length) {
+                    if (text[i] == '\\') i += 2 else if (text[i] == '"') { i++; return } else i++
+                }
+            }
+        }
+        fun skipBalanced(open: Char, close: Char) {
+            var depth = 0
+            while (i < text.length) {
+                when (text[i]) {
+                    '"' -> skipString()
+                    '#' -> skipIgnorable()
+                    open -> { depth++; i++ }
+                    close -> { depth--; i++; if (depth == 0) return }
+                    else -> i++
+                }
+            }
+        }
+        fun skipValue() {
+            skipIgnorable()
+            if (i >= text.length) return
+            when (text[i]) {
+                '"' -> skipString()
+                '[' -> skipBalanced('[', ']')
+                '{' -> skipBalanced('{', '}')
+                else -> while (i < text.length && (text[i].isLetterOrDigit() || text[i] in "_-+.eE")) i++
+            }
+        }
+        fun parseType(): GraphQLTypeRef? {
+            skipIgnorable()
+            if (i >= text.length) return null
+            val base: GraphQLTypeRef = if (text[i] == '[') {
+                i++
+                val element = parseType() ?: return null
+                skipIgnorable()
+                if (i < text.length && text[i] == ']') i++
+                GraphQLTypeRef.ListType(element, nonNull = false)
+            } else {
+                val start = i
+                while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
+                if (start == i) return null
+                GraphQLTypeRef.Named(text.substring(start, i), nonNull = false)
+            }
+            skipIgnorable()
+            return if (i < text.length && text[i] == '!') {
+                i++
+                when (base) {
+                    is GraphQLTypeRef.Named -> base.copy(nonNull = true)
+                    is GraphQLTypeRef.ListType -> base.copy(nonNull = true)
+                }
+            } else {
+                base
+            }
+        }
+        while (true) {
+            skipIgnorable()
+            if (i >= text.length || text[i] == ')') break
+            if (text[i] != '$') break
+            i++
+            val nameStart = i
+            while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
+            val varName = text.substring(nameStart, i)
+            skipIgnorable()
+            if (i >= text.length || text[i] != ':') break
+            i++
+            val typeRef = parseType() ?: break
+            result[varName] = typeRef
+            skipIgnorable()
+            if (i < text.length && text[i] == '=') {
+                i++
+                skipValue()
+            }
+            // Variable directives, e.g. @live(if: ...) — not modeled.
+            while (true) {
+                skipIgnorable()
+                if (i < text.length && text[i] == '@') {
+                    i++
+                    while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
+                    skipIgnorable()
+                    if (i < text.length && text[i] == '(') skipBalanced('(', ')')
+                } else {
+                    break
+                }
+            }
+        }
+        return result
+    }
+
     private fun emitLiteralValue(value: Any?): String = when (value) {
         null -> "null"
         is String -> quote(value)
-        is Boolean, is Int, is Long, is Double -> value.toString()
-        is List<*> -> "listOf(${value.joinToString(", ") { emitLiteralValue(it) }})"
-        is Map<*, *> -> "mapOf(${value.entries.joinToString(", ") { (k, v) -> "${quote(k.toString())} to ${emitLiteralValue(v)}" }})"
+        is Char -> quote(value.toString())
+        is Boolean, is Int -> value.toString()
+        // Keep the Long type: a bare 5 would be inferred as Int and would
+        // not equal the artifact's Long literal in argument maps.
+        is Long -> "${value}L"
+        is Double -> when {
+            value.isNaN() -> "Double.NaN"
+            value == Double.POSITIVE_INFINITY -> "Double.POSITIVE_INFINITY"
+            value == Double.NEGATIVE_INFINITY -> "Double.NEGATIVE_INFINITY"
+            else -> value.toString()
+        }
+        is Float -> when {
+            value.isNaN() -> "Float.NaN"
+            value == Float.POSITIVE_INFINITY -> "Float.POSITIVE_INFINITY"
+            value == Float.NEGATIVE_INFINITY -> "Float.NEGATIVE_INFINITY"
+            else -> "${value}f"
+        }
+        // Empty collections need explicit type arguments: inside an Any?
+        // literal there is nothing for the compiler to infer T from.
+        is List<*> -> if (value.isEmpty()) {
+            "listOf<Any?>()"
+        } else {
+            "listOf(${value.joinToString(", ") { emitLiteralValue(it) }})"
+        }
+        is Map<*, *> -> if (value.isEmpty()) {
+            "mapOf<String, Any?>()"
+        } else {
+            "mapOf(${value.entries.joinToString(", ") { (k, v) -> "${quote(k.toString())} to ${emitLiteralValue(v)}" }})"
+        }
         else -> quote(value.toString())
     }
 
-    private fun quote(s: String): String = "\"" + s
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-        // Operation text contains $variables; an unescaped $ would start a
-        // Kotlin string template in the generated source.
-        .replace("$", "\\u0024") + "\""
+    private fun quote(s: String): String = buildString {
+        append('"')
+        for (c in s) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                // Operation text contains $variables; an unescaped $ would
+                // start a Kotlin string template in the generated source.
+                '$' -> append("\\u0024")
+                else -> if (c.code < 0x20 || c.code == 0x7f) {
+                    append("\\u%04x".format(c.code))
+                } else {
+                    append(c)
+                }
+            }
+        }
+        append('"')
+    }
     private fun quoteOrNull(s: String?): String = s?.let { quote(it) } ?: "null"
 }

@@ -1,6 +1,7 @@
 package io.relaykotlin.gradle
 
 import io.relaykotlin.compiler.RelayCompilerRunner
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.model.ObjectFactory
@@ -44,4 +45,17 @@ abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
 
     val compilerTimeoutSeconds: Property<Long> = objects.property(Long::class.java)
         .convention(RelayCompilerRunner.DEFAULT_TIMEOUT_SECONDS)
+
+    /**
+     * Files the official compiler reads, tracked as inputs of the
+     * `runRelayCompiler` task so document/config changes re-run it
+     * (parity item 13). Convention: `relay.config.json`, `package.json`,
+     * `package-lock.json`, and JS/TS/GraphQL sources under `src/` of the
+     * compiler working directory (artifact directory excluded). Add with
+     * `compilerInputs.from(...)`, or replace entirely with
+     * `compilerInputs.setFrom(...)` for non-standard layouts — in
+     * particular when documents live outside `src/` or the compiler
+     * binary/version pin is not captured by package.json.
+     */
+    val compilerInputs: ConfigurableFileCollection = objects.fileCollection()
 }

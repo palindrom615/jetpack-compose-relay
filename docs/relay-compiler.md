@@ -24,17 +24,46 @@ generated Kotlin (typed data classes, FragmentRef, ConcreteRequest AST)
 
 Entry points:
 
-- Gradle: `generateRelayKotlin` runs the compiler by default
-  (`relay.runRelayCompiler = true`, `relay.compilerCommand` defaults to
-  `npx --yes relay-compiler@21.0.1`; set it to
-  `listOf("./node_modules/.bin/relay-compiler")` for a project-local pin, and
-  `relay.compilerConfigFile` / `relay.compilerWorkingDirectory` /
-  `relay.compilerTimeoutSeconds` as needed). Set `runRelayCompiler = false`
-  only for pre-generated/committed artifacts.
+- Gradle: two cacheable tasks — `runRelayCompiler` (official compiler;
+  inputs are the command, config, schema, and `relay.compilerInputs`,
+  output is the artifact directory) and `generateRelayKotlin` (artifacts
+  -> Kotlin), which depends on it. `relay.runRelayCompiler` defaults to
+  true and `relay.compilerCommand` to `npx --yes relay-compiler@21.0.1`;
+  set it to `listOf("./node_modules/.bin/relay-compiler")` for a
+  project-local pin, and `relay.compilerConfigFile` /
+  `relay.compilerWorkingDirectory` / `relay.compilerTimeoutSeconds` as
+  needed. `relay.compilerInputs` defaults to `relay.config.json`,
+  `package.json`, `package-lock.json`, and JS/TS/GraphQL sources under
+  `src/` (artifact directory excluded) so document changes re-run the
+  compiler; replace it with `compilerInputs.setFrom(...)` for other
+  layouts. Set `runRelayCompiler = false` only for
+  pre-generated/committed artifacts. Generated sources are wired into
+  KMP `commonMain`, Kotlin JVM `main`, and Kotlin Android `main`, and
+  generation is ordered before every `compile*Kotlin*` task (including
+  Android variant compilations).
 - Programmatic: `RelayCompilerRunner.compileAndGenerate(...)` (primary path)
   or `generateKotlinFromArtifacts(...)` for existing artifacts.
   `runCompiler` captures compiler output, enforces a timeout, and throws
   `RelayCompilerException` with command/exit-code/output on failure.
+- CLI (no Gradle): `relay-compiler-adapter` application main
+  (`io.relaykotlin.compiler.RelayCompilerCliKt`):
+  `--artifacts <dir> --output <dir> --package <name> [--schema <file>]`,
+  plus `--run-compiler [--working-dir <dir>] [--config <file>]
+  [--compiler-command <cmd>] [--timeout-seconds <n>]` to run the official
+  compiler first. Exit codes: 0 success/`--help`, 2 usage error,
+  1 compiler/generation failure.
+
+Generated operations carry a typed `Variables` data class with
+`toVariablesMap()` (enum/input/list values converted to wire form; the
+enum `UNKNOWN__` fallback becomes null). Variable types are read from the
+compiler-printed operation text — artifacts carry only names + defaults —
+so persisted queries without text, and fragment `@argumentDefinitions`
+(types are not in artifacts at all), fall back to types inferred from
+default values (`Any?` when there is none). Keyword-named GraphQL
+fields/aliases/enum values/input fields/variables are backticked,
+nullable enums parse to null (only unknown values map to `UNKNOWN__`),
+custom scalars are typed `Any`/`Any?` (no Kotlin scalar mapping model
+yet), and schema list/singular nullability is reflected in typed fields.
 
 ## What remains Kotlin-side, and why
 

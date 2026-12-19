@@ -23,7 +23,7 @@ class HttpGraphQLNetworkTest {
             text = null,
         )
         val encoded = GraphQLJsonCodec.encodeRequest(params, mapOf("first" to 10, "after" to "c1"))
-        assertTrue(encoded.contains("\"id\":\"persisted-sha256-abc\""))
+        assertTrue(encoded.contains("\"doc_id\":\"persisted-sha256-abc\""))
         assertTrue(encoded.contains("\"operationName\":\"FeedQuery\""))
         assertTrue(encoded.contains("\"first\":10"))
 

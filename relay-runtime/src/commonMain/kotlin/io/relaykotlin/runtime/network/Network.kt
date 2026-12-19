@@ -47,7 +47,27 @@ data class GraphQLResponse(
     val errors: List<GraphQLError>? = null,
     val incremental: List<IncrementalPayload>? = null,
     val hasNext: Boolean = false,
+    /** Top-level GraphQL `extensions` object, when the server sent one. */
+    val extensions: Map<String, Any?>? = null,
+    /**
+     * HTTP status code when the response came over HTTP and the transport
+     * reported it (built-in transports do; custom [HttpTransport.post]-only
+     * implementations leave this null). A non-2xx response whose body is a
+     * GraphQL errors payload is delivered as a [GraphQLResponse] with this
+     * set, so the item-01 error policy still applies; other non-2xx
+     * responses throw [GraphQLHttpException].
+     */
+    val httpStatus: Int? = null,
+    /** HTTP response headers (name -> values) when reported by the transport. */
+    val httpHeaders: Map<String, List<String>> = emptyMap(),
 )
+
+/** Non-2xx HTTP response whose body is not a GraphQL errors payload. */
+class GraphQLHttpException(
+    val status: Int,
+    val headers: Map<String, List<String>>,
+    val body: String,
+) : RuntimeException("GraphQL HTTP $status: $body")
 
 fun interface StreamFetchFunction {
     fun fetchStream(

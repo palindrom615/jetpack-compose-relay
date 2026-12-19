@@ -1,6 +1,11 @@
 plugins {
     kotlin("jvm")
     kotlin("plugin.serialization")
+    application
+}
+
+application {
+    mainClass.set("io.relaykotlin.compiler.RelayCompilerCliKt")
 }
 
 java {

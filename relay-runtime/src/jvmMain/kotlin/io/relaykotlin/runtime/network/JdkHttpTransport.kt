@@ -8,7 +8,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 
 /**
- * Zero-dependency JVM/Android [HttpTransport] backed by `java.net.http.HttpClient`.
+ * Zero-dependency JVM [HttpTransport] backed by `java.net.http.HttpClient`.
+ * Reports status/headers via [execute]; [post] keeps the legacy
+ * throw-on-non-2xx behavior for direct callers.
  */
 class JdkHttpTransport(
     private val client: HttpClient = HttpClient.newHttpClient(),
@@ -17,17 +19,36 @@ class JdkHttpTransport(
         url: String,
         headers: Map<String, String>,
         body: String,
-    ): String = withContext(Dispatchers.IO) {
-        val builder = HttpRequest.newBuilder()
-            .uri(URI.create(url))
-            .POST(HttpRequest.BodyPublishers.ofString(body))
-        for ((k, v) in headers) {
-            builder.header(k, v)
+    ): String {
+        val response = execute(HttpRequestData("POST", url, headers, body = body))
+        val status = response.status
+        if (status != null && status !in 200..299) {
+            throw GraphQLHttpException(status, response.headers, response.body)
         }
-        val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
-        if (response.statusCode() !in 200..299) {
-            throw RuntimeException("GraphQL HTTP ${response.statusCode()}: ${response.body()}")
-        }
-        response.body()
+        return response.body
     }
+
+    override suspend fun execute(request: HttpRequestData): HttpResponseData =
+        withContext(Dispatchers.IO) {
+            val builder = HttpRequest.newBuilder().uri(URI.create(request.url))
+            when {
+                request.method == "GET" -> builder.GET()
+                request.multipartBody != null -> builder.POST(
+                    HttpRequest.BodyPublishers.ofByteArray(request.multipartBody),
+                )
+                else -> builder.POST(
+                    HttpRequest.BodyPublishers.ofString(request.body.orEmpty()),
+                )
+            }
+            for ((k, v) in request.headers) {
+                builder.header(k, v)
+            }
+            request.multipartContentType?.let { builder.header("Content-Type", it) }
+            val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+            HttpResponseData(
+                status = response.statusCode(),
+                headers = response.headers().map(),
+                body = response.body(),
+            )
+        }
 }

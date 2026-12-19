@@ -1,0 +1,218 @@
+package io.relaykotlin.runtime
+
+import io.relaykotlin.runtime.network.GraphQLHttpException
+import io.relaykotlin.runtime.network.GraphQLJsonCodec
+import io.relaykotlin.runtime.network.GraphQLUpload
+import io.relaykotlin.runtime.network.HttpGraphQLNetwork
+import io.relaykotlin.runtime.network.HttpRequestData
+import io.relaykotlin.runtime.network.HttpResponseData
+import io.relaykotlin.runtime.network.HttpTransport
+import io.relaykotlin.runtime.network.PersistedQueryMode
+import io.relaykotlin.runtime.query.OperationKind
+import io.relaykotlin.runtime.query.RequestParameters
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * Parity item 14: dynamic auth headers, status/headers/extensions
+ * exposure, GET, opt-in batching, multipart upload, persisted-query
+ * shape (doc_id-only default, id+query legacy, APQ retry).
+ */
+class HttpNetworkHardeningTest {
+
+    private class FakeTransport(
+        vararg responses: HttpResponseData,
+    ) : HttpTransport {
+        val requests = mutableListOf<HttpRequestData>()
+        private val queue = ArrayDeque(responses.toList())
+        var handler: ((HttpRequestData) -> HttpResponseData)? = null
+
+        override suspend fun post(url: String, headers: Map<String, String>, body: String): String =
+            execute(HttpRequestData("POST", url, headers, body = body)).body
+
+        override suspend fun execute(request: HttpRequestData): HttpResponseData {
+            requests.add(request)
+            handler?.let { return it(request) }
+            return if (queue.size > 1) queue.removeFirst() else queue.first()
+        }
+    }
+
+    private fun ok(body: String, status: Int = 200, headers: Map<String, List<String>> = emptyMap()) =
+        HttpResponseData(status, headers, body)
+
+    private val query = RequestParameters("FeedQuery", OperationKind.QUERY, text = "query FeedQuery { ping }")
+
+    @Test
+    fun persistedQueryShapes() {
+        val persisted = RequestParameters(
+            "FeedQuery", OperationKind.QUERY, id = "doc-123", text = "query FeedQuery { ping }",
+        )
+        val docIdOnly = GraphQLJsonCodec.encodeRequest(persisted, emptyMap())
+        assertTrue(docIdOnly.contains("\"doc_id\":\"doc-123\""), docIdOnly)
+        assertTrue(!docIdOnly.contains("\"query\""), docIdOnly)
+
+        val legacy = GraphQLJsonCodec.encodeRequest(
+            persisted, emptyMap(), PersistedQueryMode.ID_AND_QUERY,
+        )
+        assertTrue(legacy.contains("\"id\":\"doc-123\""), legacy)
+        assertTrue(legacy.contains("\"query\":\"query FeedQuery { ping }\""), legacy)
+
+        val apq = GraphQLJsonCodec.encodeRequest(persisted, emptyMap(), PersistedQueryMode.APQ)
+        assertTrue(apq.contains("\"sha256Hash\":\"doc-123\""), apq)
+        assertTrue(!apq.contains("\"query\""), apq)
+    }
+
+    @Test
+    fun dynamicHeadersEvaluatedPerRequestAnd401RetriesOnce() = runTest {
+        var token = "token-1"
+        val transport = FakeTransport(
+            ok("unauthorized", status = 401),
+            ok("""{"data":{"ping":"pong"},"extensions":{"trace":"t1"}}""", headers = mapOf("X-Req" to listOf("r1"))),
+        )
+        val network = HttpGraphQLNetwork.create(
+            url = "https://example.com/graphql",
+            headers = mapOf("X-Static" to "s"),
+            transport = transport,
+            headerProvider = {
+                val current = token
+                token = "token-2"
+                mapOf("Authorization" to "Bearer $current")
+            },
+        )
+        val response = network.execute(query, emptyMap())
+        assertEquals("pong", response.data?.get("ping"))
+        assertEquals(200, response.httpStatus)
+        assertEquals(listOf("r1"), response.httpHeaders["X-Req"])
+        assertEquals("t1", response.extensions?.get("trace"))
+        assertEquals(2, transport.requests.size)
+        assertEquals("Bearer token-1", transport.requests[0].headers["Authorization"])
+        assertEquals("Bearer token-2", transport.requests[1].headers["Authorization"])
+        assertEquals("s", transport.requests[1].headers["X-Static"])
+    }
+
+    @Test
+    fun non2xxGraphQLErrorsDeliveredAndOtherBodiesThrow() = runTest {
+        val errorsTransport = FakeTransport(
+            ok(
+                """{"errors":[{"message":"bad field","extensions":{"code":"VALIDATION"}}]}""",
+                status = 400,
+                headers = mapOf("X-Err" to listOf("e1")),
+            ),
+        )
+        val network = HttpGraphQLNetwork.create("https://example.com/graphql", transport = errorsTransport)
+        val response = network.execute(query, emptyMap())
+        assertEquals(400, response.httpStatus)
+        assertEquals("bad field", response.errors?.first()?.message)
+
+        val htmlTransport = FakeTransport(ok("<html>oops</html>", status = 502))
+        val network2 = HttpGraphQLNetwork.create("https://example.com/graphql", transport = htmlTransport)
+        val error = assertFailsWith<GraphQLHttpException> { network2.execute(query, emptyMap()) }
+        assertEquals(502, error.status)
+        assertTrue(error.body.contains("oops"))
+    }
+
+    @Test
+    fun getForQueriesOnlyAndPercentEncoded() = runTest {
+        val transport = FakeTransport(ok("""{"data":{"ping":"pong"}}"""))
+        val network = HttpGraphQLNetwork.create(
+            url = "https://example.com/graphql?api=1",
+            transport = transport,
+            getForQueries = true,
+        )
+        network.execute(query, mapOf("term" to "a b&c"))
+        val get = transport.requests.single()
+        assertEquals("GET", get.method)
+        assertTrue(get.url.startsWith("https://example.com/graphql?api=1&operationName=FeedQuery"), get.url)
+        assertTrue(get.url.contains("variables=%7B%22term%22%3A%22a%20b%26c%22%7D"), get.url)
+
+        val mutation = RequestParameters("DoIt", OperationKind.MUTATION, text = "mutation DoIt { x }")
+        network.execute(mutation, emptyMap())
+        assertEquals("POST", transport.requests[1].method)
+    }
+
+    @Test
+    fun apqRetriesWithQueryTextOnPersistedQueryNotFound() = runTest {
+        val transport = FakeTransport(
+            ok("""{"errors":[{"message":"PersistedQueryNotFound"}]}"""),
+            ok("""{"data":{"ping":"pong"}}"""),
+        )
+        val network = HttpGraphQLNetwork.create(
+            url = "https://example.com/graphql",
+            transport = transport,
+            persistedQueryMode = PersistedQueryMode.APQ,
+        )
+        val persisted = RequestParameters(
+            "FeedQuery", OperationKind.QUERY, id = "abc123", text = "query FeedQuery { ping }",
+        )
+        val response = network.execute(persisted, emptyMap())
+        assertEquals("pong", response.data?.get("ping"))
+        assertEquals(2, transport.requests.size)
+        assertTrue(!transport.requests[0].body!!.contains("\"query\""), transport.requests[0].body)
+        assertTrue(transport.requests[1].body!!.contains("\"query\""), transport.requests[1].body)
+        assertTrue(transport.requests[1].body!!.contains("\"sha256Hash\":\"abc123\""))
+    }
+
+    @Test
+    fun batchingCoalescesQueriesButNotMutations() = runTest {
+        val transport = FakeTransport()
+        transport.handler = { request ->
+            val count = request.body!!.split("operationName").size - 1
+            val items = (1..count).joinToString(",") { """{"data":{"n":$it}}""" }
+            ok("[$items]")
+        }
+        val network = HttpGraphQLNetwork.create(
+            url = "https://example.com/graphql",
+            transport = transport,
+            batchWindowMs = 50,
+            maxBatchSize = 10,
+        )
+        val first = async { network.execute(query, mapOf("n" to 1)) }
+        val second = async { network.execute(query, mapOf("n" to 2)) }
+        assertEquals(1, first.await().data?.get("n"))
+        assertEquals(2, second.await().data?.get("n"))
+        assertEquals(1, transport.requests.size, "two queries must coalesce into one POST")
+        assertTrue(transport.requests[0].body!!.startsWith("["), transport.requests[0].body)
+
+        // Mutations are never batched.
+        transport.handler = { ok("""{"data":{"ok":true}}""") }
+        val mutation = RequestParameters("DoIt", OperationKind.MUTATION, text = "mutation DoIt { x }")
+        network.execute(mutation, emptyMap())
+        assertEquals(2, transport.requests.size)
+        assertTrue(!transport.requests[1].body!!.startsWith("["), transport.requests[1].body)
+    }
+
+    @Test
+    fun uploadVariablesSwitchToMultipart() = runTest {
+        val transport = FakeTransport(ok("""{"data":{"upload":true}}"""))
+        val network = HttpGraphQLNetwork.create("https://example.com/graphql", transport = transport)
+        val mutation = RequestParameters(
+            "UploadMutation", OperationKind.MUTATION,
+            text = "mutation UploadMutation(\$file: Upload!) { upload(file: \$file) }",
+        )
+        val response = network.execute(
+            mutation,
+            mapOf(
+                "file" to GraphQLUpload("a.txt", "text/plain", "hello".encodeToByteArray()),
+                "input" to mapOf(
+                    "attachments" to listOf(
+                        GraphQLUpload("b.bin", bytes = byteArrayOf(1, 2, 3)),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(true, response.data?.get("upload"))
+        val request = transport.requests.single()
+        assertTrue(request.multipartContentType!!.startsWith("multipart/form-data; boundary="))
+        val body = request.multipartBody!!.decodeToString()
+        assertTrue(body.contains("name=\"operations\""), body)
+        assertTrue(body.contains("\"file\":null"), body)
+        assertTrue(body.contains("\"0\":[\"variables.file\"]"), body)
+        assertTrue(body.contains("\"1\":[\"variables.input.attachments.0\"]"), body)
+        assertTrue(body.contains("filename=\"a.txt\""), body)
+        assertTrue(body.contains("hello"), body)
+    }
+}

@@ -1,19 +1,18 @@
 package io.relaykotlin.network.okhttp
 
-import io.relaykotlin.runtime.network.GraphQLJsonCodec
-import io.relaykotlin.runtime.network.GraphQLResponse
+import io.relaykotlin.runtime.network.GraphQLHttpException
 import io.relaykotlin.runtime.network.GraphQLWsSubscriptionClient
 import io.relaykotlin.runtime.network.HttpGraphQLNetwork
+import io.relaykotlin.runtime.network.HttpRequestData
+import io.relaykotlin.runtime.network.HttpResponseData
 import io.relaykotlin.runtime.network.HttpTransport
-import io.relaykotlin.runtime.network.MultipartIncrementalParser
 import io.relaykotlin.runtime.network.Network
-import io.relaykotlin.runtime.network.StreamFetchFunction
+import io.relaykotlin.runtime.network.PersistedQueryMode
 import io.relaykotlin.runtime.network.WebSocketConnector
 import io.relaykotlin.runtime.network.WebSocketSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,7 +24,9 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
 /**
- * OkHttp-backed [HttpTransport] for Android and JVM GraphQL HTTP POST requests.
+ * OkHttp-backed [HttpTransport] for Android and JVM GraphQL HTTP requests.
+ * Reports status/headers via [execute] (GET and multipart upload included);
+ * [post] keeps the legacy throw-on-non-2xx behavior for direct callers.
  */
 class OkHttpTransport(
     private val client: OkHttpClient = OkHttpClient(),
@@ -36,21 +37,38 @@ class OkHttpTransport(
         url: String,
         headers: Map<String, String>,
         body: String,
-    ): String = withContext(Dispatchers.IO) {
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .post(body.toRequestBody(jsonMediaType))
-        for ((k, v) in headers) {
-            reqBuilder.header(k, v)
+    ): String {
+        val response = execute(HttpRequestData("POST", url, headers, body = body))
+        val status = response.status
+        if (status != null && status !in 200..299) {
+            throw GraphQLHttpException(status, response.headers, response.body)
         }
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            val respBody = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw RuntimeException("GraphQL HTTP ${resp.code}: $respBody")
-            }
-            respBody
-        }
+        return response.body
     }
+
+    override suspend fun execute(request: HttpRequestData): HttpResponseData =
+        withContext(Dispatchers.IO) {
+            val reqBuilder = Request.Builder().url(request.url)
+            when {
+                request.method == "GET" -> reqBuilder.get()
+                request.multipartBody != null -> reqBuilder.post(
+                    request.multipartBody!!.toRequestBody(
+                        (request.multipartContentType ?: "multipart/form-data").toMediaType(),
+                    ),
+                )
+                else -> reqBuilder.post(request.body.orEmpty().toRequestBody(jsonMediaType))
+            }
+            for ((k, v) in request.headers) {
+                reqBuilder.header(k, v)
+            }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                HttpResponseData(
+                    status = resp.code,
+                    headers = resp.headers.toMultimap(),
+                    body = resp.body?.string().orEmpty(),
+                )
+            }
+        }
 }
 
 /**
@@ -97,9 +115,13 @@ class OkHttpWebSocketConnector(
 
 /**
  * 1-line factory creating a production [Network] backed by OkHttp for:
- * - Standard GraphQL HTTP POST
+ * - GraphQL HTTP POST (GET for queries, opt-in batching, multipart upload)
  * - `graphql-ws` WebSocket subscriptions (Android + JVM)
  * - `multipart/mixed` `@defer` / `@stream` incremental delivery
+ *
+ * [headerProvider] is evaluated per HTTP request and per WebSocket
+ * connect (dynamic auth). See [HttpGraphQLNetwork.create] for the
+ * GET/batch/upload/persisted-query decisions.
  */
 object OkHttpRelayNetwork {
     fun create(
@@ -107,40 +129,37 @@ object OkHttpRelayNetwork {
         wsUrl: String? = null,
         headers: Map<String, String> = emptyMap(),
         client: OkHttpClient = OkHttpClient(),
+        headerProvider: (suspend () -> Map<String, String>)? = null,
+        persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+        getForQueries: Boolean = false,
+        batchWindowMs: Long = 0,
+        maxBatchSize: Int = 10,
     ): Network {
         val transport = OkHttpTransport(client)
-        val httpNet = HttpGraphQLNetwork.create(url, headers, transport)
+        val httpNet = HttpGraphQLNetwork.create(
+            url = url,
+            headers = headers,
+            transport = transport,
+            headerProvider = headerProvider,
+            persistedQueryMode = persistedQueryMode,
+            getForQueries = getForQueries,
+            batchWindowMs = batchWindowMs,
+            maxBatchSize = maxBatchSize,
+            incrementalMultipart = true,
+        )
         val subFn = wsUrl?.let {
             GraphQLWsSubscriptionClient(
                 url = it,
                 connector = OkHttpWebSocketConnector(client),
                 headers = headers,
+                headerProvider = headerProvider,
+                persistedQueryMode = persistedQueryMode,
             ).asSubscribeFunction()
-        }
-        val streamFn = StreamFetchFunction { params, variables ->
-            flow {
-                val body = GraphQLJsonCodec.encodeRequest(params, variables)
-                val raw = transport.post(
-                    url,
-                    mapOf(
-                        "Content-Type" to "application/json",
-                        "Accept" to "multipart/mixed; deferSpec=20220824, application/json",
-                    ) + headers,
-                    body,
-                )
-                if (raw.trimStart().startsWith("{")) {
-                    emit(GraphQLJsonCodec.decodeResponse(raw))
-                } else {
-                    for (chunk in MultipartIncrementalParser.parse(raw)) {
-                        emit(chunk)
-                    }
-                }
-            }
         }
         return Network.create(
             fetchFn = httpNet::execute,
             subscribeFn = subFn,
-            streamFetchFn = streamFn,
+            streamFetchFn = { params, variables -> httpNet.executeStream(params, variables) },
         )
     }
 }

@@ -58,8 +58,8 @@ class OfficialCompilerEndToEndTest {
             packageName = "com.fixtures.generated",
             schemaFile = RelayCompilerFixtures.schemaFile,
         )
-        // 13 compiler artifacts + RelaySchemaTypes (enums/inputs/possible types)
-        assertEquals(14, generated.size, generated.map { it.name }.toString())
+        // 15 compiler artifacts + RelaySchemaTypes (enums/inputs/possible types)
+        assertEquals(16, generated.size, generated.map { it.name }.toString())
 
         val args = K2JVMCompiler().createArguments().apply {
             destination = classesDir.absolutePath

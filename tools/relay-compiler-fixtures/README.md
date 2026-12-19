@@ -19,7 +19,11 @@ of hand-crafted imitations of the artifact shape.
   Coverage: query/fragment/mutation/subscription, `@connection`, `@refetchable`,
   `@arguments`/`@argumentDefinitions`, `@include`/`@skip`, `@required`,
   `@catch`, declarative `@appendEdge`/`@deleteRecord`,
-  `@relay(plural: true)`, inline fragments on interface and union.
+  `@relay(plural: true)`, inline fragments on interface and union, and
+  (parity item 11, `FixturesHardening.js`) keyword fields/aliases/enum
+  values/input fields, nullable vs non-null enums, custom scalars,
+  list/singular nullability, object/list/enum/string variable defaults
+  containing `$` and quotes, and literal field arguments.
 - `__generated__/*.graphql.js` — **actual compiler output**, committed.
   Includes SignedSource tokens, `node.hash`, `params.cacheID`, shared `vN`
   IIFE variables with `(vN/*:: as any*/)` casts, and

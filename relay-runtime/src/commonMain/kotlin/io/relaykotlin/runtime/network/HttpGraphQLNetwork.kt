@@ -1,6 +1,17 @@
 package io.relaykotlin.runtime.network
 
+import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.query.RequestParameters
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -13,10 +24,57 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.random.Random
 
 /**
- * Encodes GraphQL HTTP requests (supporting both query text and Persisted Query `id`)
- * and decodes standard GraphQL JSON responses (`data`, `errors`, `incremental`, `hasNext`).
+ * How a persisted operation (`params.id` from relay-compiler's
+ * `persistConfig`) is put on the wire. Decision (parity item 14):
+ * [DOC_ID_ONLY] is the default — when the compiler emitted an id, the
+ * server already has the document, so sending the text too defeats
+ * persistence and some servers reject id/text mismatches.
+ */
+enum class PersistedQueryMode {
+    /** `{"doc_id": id, "operationName": ..., "variables": ...}`; query text only when there is no id. */
+    DOC_ID_ONLY,
+
+    /** Legacy shape: `{"id": id, "query": text, ...}` with both when present. */
+    ID_AND_QUERY,
+
+    /**
+     * Apollo Automatic Persisted Queries: `extensions.persistedQuery`
+     * `{version: 1, sha256Hash: id}` with no query text first; on a
+     * `PersistedQueryNotFound` error the request is retried once with the
+     * query text. `params.id` must be the SHA-256 hash of the text (the
+     * compiler's persistConfig can emit it; this client does not hash).
+     */
+    APQ,
+}
+
+/**
+ * A file upload variable value (GraphQL multipart request spec). Place
+ * anywhere inside the variables map/list structure; [HttpGraphQLNetwork]
+ * extracts uploads, nulls their variable slots, and sends
+ * `operations`/`map`/file parts as `multipart/form-data`.
+ */
+class GraphQLUpload(
+    val fileName: String,
+    val contentType: String = "application/octet-stream",
+    val bytes: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is GraphQLUpload && fileName == other.fileName &&
+            contentType == other.contentType && bytes.contentEquals(other.bytes)
+
+    override fun hashCode(): Int =
+        31 * (31 * fileName.hashCode() + contentType.hashCode()) + bytes.contentHashCode()
+
+    override fun toString(): String =
+        "GraphQLUpload(fileName=$fileName, contentType=$contentType, bytes=${bytes.size})"
+}
+
+/**
+ * Encodes GraphQL HTTP requests and decodes standard GraphQL JSON
+ * responses (`data`, `errors`, `incremental`, `hasNext`, `extensions`).
  */
 object GraphQLJsonCodec {
     private val json = Json { ignoreUnknownKeys = true }
@@ -24,17 +82,92 @@ object GraphQLJsonCodec {
     fun encodeRequest(
         params: RequestParameters,
         variables: Map<String, Any?>,
+        persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+        includeQueryText: Boolean? = null,
+    ): String =
+        json.encodeToString(
+            JsonObject.serializer(),
+            requestObject(params, variables, persistedQueryMode, includeQueryText),
+        )
+
+    /** Batch request body: a JSON array of operation objects. */
+    fun encodeBatchRequest(
+        operations: List<Pair<RequestParameters, Map<String, Any?>>>,
+        persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+    ): String = json.encodeToString(
+        JsonArray.serializer(),
+        JsonArray(operations.map { (params, variables) ->
+            requestObject(params, variables, persistedQueryMode, includeQueryText = null)
+        }),
+    )
+
+    /** Batch response body: a JSON array of GraphQL responses, in request order. */
+    fun decodeBatchResponse(jsonText: String): List<GraphQLResponse> =
+        json.parseToJsonElement(jsonText).jsonArray.map { decodeResponse(it.toString()) }
+
+    /**
+     * GET query string (`operationName`, `doc_id`/`query`, `variables`,
+     * APQ `extensions`), percent-encoded. Variables/extensions are JSON.
+     */
+    fun encodeGetQueryString(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+        persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+        includeQueryText: Boolean? = null,
     ): String {
+        val obj = requestObject(params, variables, persistedQueryMode, includeQueryText)
+        return obj.entries.joinToString("&") { (key, value) ->
+            val raw = if (value is JsonPrimitive && value.isString) {
+                value.content
+            } else {
+                json.encodeToString(JsonElement.serializer(), value)
+            }
+            "${percentEncode(key)}=${percentEncode(raw)}"
+        }
+    }
+
+    private fun requestObject(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+        persistedQueryMode: PersistedQueryMode,
+        includeQueryText: Boolean?,
+    ): JsonObject {
         val map = mutableMapOf<String, JsonElement>()
         map["operationName"] = JsonPrimitive(params.name)
-        if (params.id != null) {
-            map["id"] = JsonPrimitive(params.id)
-        }
-        if (params.text != null) {
-            map["query"] = JsonPrimitive(params.text)
+        when (persistedQueryMode) {
+            PersistedQueryMode.DOC_ID_ONLY -> {
+                if (params.id != null) {
+                    map["doc_id"] = JsonPrimitive(params.id)
+                } else if (params.text != null) {
+                    map["query"] = JsonPrimitive(params.text)
+                }
+            }
+            PersistedQueryMode.ID_AND_QUERY -> {
+                if (params.id != null) map["id"] = JsonPrimitive(params.id)
+                if (params.text != null) map["query"] = JsonPrimitive(params.text)
+            }
+            PersistedQueryMode.APQ -> {
+                if (params.id != null) {
+                    map["extensions"] = JsonObject(
+                        mapOf(
+                            "persistedQuery" to JsonObject(
+                                mapOf(
+                                    "version" to JsonPrimitive(1),
+                                    "sha256Hash" to JsonPrimitive(params.id),
+                                ),
+                            ),
+                        ),
+                    )
+                    if (includeQueryText == true && params.text != null) {
+                        map["query"] = JsonPrimitive(params.text)
+                    }
+                } else if (params.text != null) {
+                    map["query"] = JsonPrimitive(params.text)
+                }
+            }
         }
         map["variables"] = toJsonElement(variables)
-        return json.encodeToString(JsonObject.serializer(), JsonObject(map))
+        return JsonObject(map)
     }
 
     fun decodeResponse(jsonText: String): GraphQLResponse {
@@ -56,7 +189,16 @@ object GraphQLJsonCodec {
         }
 
         val hasNext = root["hasNext"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false
-        return GraphQLResponse(data = data, errors = errors, incremental = incremental, hasNext = hasNext)
+        @Suppress("UNCHECKED_CAST")
+        val extensions = root["extensions"]?.takeUnless { it is JsonNull }
+            ?.let { fromJsonElement(it) as? Map<String, Any?> }
+        return GraphQLResponse(
+            data = data,
+            errors = errors,
+            incremental = incremental,
+            hasNext = hasNext,
+            extensions = extensions,
+        )
     }
 
     private fun parseErrors(element: JsonElement?): List<GraphQLError>? =
@@ -69,7 +211,7 @@ object GraphQLJsonCodec {
             GraphQLError(message = msg, path = path, extensions = ext)
         }
 
-    private fun toJsonElement(value: Any?): JsonElement = when (value) {
+    internal fun toJsonElement(value: Any?): JsonElement = when (value) {
         null -> JsonNull
         is JsonElement -> value
         is String -> JsonPrimitive(value)
@@ -86,27 +228,478 @@ object GraphQLJsonCodec {
         is JsonArray -> el.map { fromJsonElement(it) }
         is JsonObject -> el.mapValues { (_, v) -> fromJsonElement(v) }
     }
+
+    private fun percentEncode(value: String): String {
+        val sb = StringBuilder()
+        for (byte in value.encodeToByteArray()) {
+            val c = byte.toInt().toChar()
+            if (c.isLetterOrDigit() || c in "-._~") {
+                sb.append(c)
+            } else {
+                sb.append('%')
+                sb.append(byte.toInt().and(0xff).toString(16).uppercase().padStart(2, '0'))
+            }
+        }
+        return sb.toString()
+    }
 }
 
+/** Raw HTTP request handed to [HttpTransport.execute]. */
+data class HttpRequestData(
+    val method: String,
+    val url: String,
+    val headers: Map<String, String>,
+    /** JSON body for POST; null for GET/multipart. */
+    val body: String? = null,
+    val multipartContentType: String? = null,
+    val multipartBody: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is HttpRequestData && method == other.method && url == other.url &&
+            headers == other.headers && body == other.body &&
+            multipartContentType == other.multipartContentType &&
+            (multipartBody?.contentEquals(other.multipartBody ?: ByteArray(0)) ?: (other.multipartBody == null))
+
+    override fun hashCode(): Int {
+        var result = method.hashCode()
+        result = 31 * result + url.hashCode()
+        result = 31 * result + headers.hashCode()
+        result = 31 * result + (body?.hashCode() ?: 0)
+        result = 31 * result + (multipartContentType?.hashCode() ?: 0)
+        result = 31 * result + (multipartBody?.contentHashCode() ?: 0)
+        return result
+    }
+}
+
+/** Raw HTTP response: status/headers are exposed on [GraphQLResponse]. */
+data class HttpResponseData(
+    val status: Int?,
+    val headers: Map<String, List<String>>,
+    val body: String,
+)
+
+/**
+ * HTTP transport. Implementations only need [post]; [execute] defaults to
+ * dispatching to [post]/[get]/[postMultipart] with unknown status/headers.
+ * Built-in transports override [execute] to report status/headers and to
+ * return non-2xx bodies instead of throwing (the network layer decides
+ * between GraphQL-errors delivery and [GraphQLHttpException]).
+ */
 fun interface HttpTransport {
     suspend fun post(
         url: String,
         headers: Map<String, String>,
         body: String,
     ): String
+
+    suspend fun get(
+        url: String,
+        headers: Map<String, String>,
+    ): String = throw UnsupportedOperationException(
+        "This HttpTransport does not support GET; override get() or execute()",
+    )
+
+    suspend fun postMultipart(
+        url: String,
+        headers: Map<String, String>,
+        contentType: String,
+        body: ByteArray,
+    ): String = throw UnsupportedOperationException(
+        "This HttpTransport does not support multipart uploads; override postMultipart() or execute()",
+    )
+
+    suspend fun execute(request: HttpRequestData): HttpResponseData {
+        val body = when {
+            request.method == "GET" -> get(request.url, request.headers)
+            request.multipartBody != null -> postMultipart(
+                request.url,
+                request.headers,
+                request.multipartContentType ?: "multipart/form-data",
+                request.multipartBody,
+            )
+            else -> post(request.url, request.headers, request.body.orEmpty())
+        }
+        return HttpResponseData(status = null, headers = emptyMap(), body = body)
+    }
 }
 
+/**
+ * GraphQL-over-HTTP [Network] factory. Decisions (parity item 14):
+ *
+ * - Dynamic auth: [headerProvider] is evaluated on every request (fetch,
+ *   stream, and each retry) and merged over static [headers]; a 401 with a
+ *   provider present retries once with freshly evaluated headers. There is
+ *   no other automatic retry.
+ * - GET: opt-in via [getForQueries] for QUERY operations without uploads
+ *   (mutations/subscriptions always POST). Requires transport GET support.
+ * - Batch: opt-in via [batchWindowMs] > 0; QUERY operations arriving
+ *   within the window (up to [maxBatchSize]) coalesce into one POST of a
+ *   JSON array, responses demultiplexed in order. Mutations, uploads, and
+ *   GET requests are never batched. The server must support batched
+ *   operations. Cancelling a caller does not remove its operation from an
+ *   already-queued batch.
+ * - Upload: variables containing [GraphQLUpload] switch the request to
+ *   GraphQL multipart (`operations`/`map`/files). Requires transport
+ *   multipart support.
+ * - Persisted queries: [persistedQueryMode], default doc_id-only.
+ * - Status/headers: exposed on [GraphQLResponse.httpStatus] /
+ *   [GraphQLResponse.httpHeaders] when the transport reports them.
+ */
 object HttpGraphQLNetwork {
     fun create(
         url: String,
         headers: Map<String, String> = emptyMap(),
         transport: HttpTransport,
-    ): Network = Network.create(
-        fetchFn = { params, variables ->
-            val body = GraphQLJsonCodec.encodeRequest(params, variables)
-            val defaultHeaders = mapOf("Content-Type" to "application/json") + headers
-            val raw = transport.post(url, defaultHeaders, body)
-            GraphQLJsonCodec.decodeResponse(raw)
-        },
+        headerProvider: (suspend () -> Map<String, String>)? = null,
+        persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+        getForQueries: Boolean = false,
+        batchWindowMs: Long = 0,
+        maxBatchSize: Int = 10,
+        incrementalMultipart: Boolean = false,
+    ): Network {
+        val executor = HttpExecutor(
+            url = url,
+            staticHeaders = headers,
+            headerProvider = headerProvider,
+            transport = transport,
+            persistedQueryMode = persistedQueryMode,
+        )
+        val batcher = if (batchWindowMs > 0) {
+            QueryBatcher(executor, batchWindowMs, maxBatchSize)
+        } else {
+            null
+        }
+        return Network.create(
+            fetchFn = { params, variables ->
+                val hasUpload = containsUpload(variables)
+                if (batcher != null && params.operationKind == OperationKind.QUERY &&
+                    !getForQueries && !hasUpload
+                ) {
+                    batcher.execute(params, variables)
+                } else {
+                    executor.execute(params, variables, useGet = getForQueries && !hasUpload)
+                }
+            },
+            streamFetchFn = if (incrementalMultipart) {
+                StreamFetchFunction { params, variables ->
+                    executor.executeStream(params, variables)
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    internal fun containsUpload(value: Any?): Boolean = when (value) {
+        is GraphQLUpload -> true
+        is Map<*, *> -> value.values.any { containsUpload(it) }
+        is List<*> -> value.any { containsUpload(it) }
+        else -> false
+    }
+}
+
+private class HttpExecutor(
+    private val url: String,
+    private val staticHeaders: Map<String, String>,
+    private val headerProvider: (suspend () -> Map<String, String>)?,
+    private val transport: HttpTransport,
+    private val persistedQueryMode: PersistedQueryMode,
+) {
+    private suspend fun mergedHeaders(extra: Map<String, String> = emptyMap()): Map<String, String> =
+        mapOf("Content-Type" to "application/json") + staticHeaders + extra +
+            (headerProvider?.invoke() ?: emptyMap())
+
+    suspend fun execute(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+        useGet: Boolean,
+    ): GraphQLResponse {
+        var response = executeOnce(params, variables, useGet, includeQueryText = null)
+        // APQ: hash-only first, retry once with query text when the server
+        // does not know the persisted query yet.
+        if (persistedQueryMode == PersistedQueryMode.APQ && params.id != null &&
+            params.text != null && isPersistedQueryNotFound(response)
+        ) {
+            response = executeOnce(params, variables, useGet, includeQueryText = true)
+        }
+        return response
+    }
+
+    private suspend fun executeOnce(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+        useGet: Boolean,
+        includeQueryText: Boolean?,
+    ): GraphQLResponse {
+        var raw = transport.execute(buildRequest(params, variables, useGet, includeQueryText, extraHeaders = emptyMap()))
+        // Dynamic auth refresh: one retry with re-evaluated headers on 401.
+        if (raw.status == 401 && headerProvider != null) {
+            raw = transport.execute(buildRequest(params, variables, useGet, includeQueryText, extraHeaders = emptyMap()))
+        }
+        return decodeWithHttpMetadata(raw)
+    }
+
+    private suspend fun buildRequest(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+        useGet: Boolean,
+        includeQueryText: Boolean?,
+        extraHeaders: Map<String, String>,
+    ): HttpRequestData {
+        val headers = mergedHeaders(extraHeaders)
+        val uploads = mutableListOf<Pair<String, GraphQLUpload>>()
+        val nulledVariables = extractUploads(variables, "variables", uploads)
+        return when {
+            uploads.isNotEmpty() -> {
+                val operations = GraphQLJsonCodec.encodeRequest(
+                    params,
+                    @Suppress("UNCHECKED_CAST") (nulledVariables as Map<String, Any?>),
+                    persistedQueryMode,
+                    includeQueryText,
+                )
+                val mapJson = uploads.mapIndexed { index, (path, _) ->
+                    "\"$index\":[\"$path\"]"
+                }.joinToString(",", "{", "}")
+                val boundary = "----RelayKotlinBoundary${Random.nextLong().toString(16)}"
+                HttpRequestData(
+                    method = "POST",
+                    url = url,
+                    headers = headers - "Content-Type",
+                    multipartContentType = "multipart/form-data; boundary=$boundary",
+                    multipartBody = buildMultipartBody(boundary, operations, mapJson, uploads.map { it.second }),
+                )
+            }
+            useGet && params.operationKind == OperationKind.QUERY -> {
+                val separator = if (url.contains('?')) "&" else "?"
+                HttpRequestData(
+                    method = "GET",
+                    url = url + separator + GraphQLJsonCodec.encodeGetQueryString(
+                        params,
+                        variables,
+                        persistedQueryMode,
+                        includeQueryText,
+                    ),
+                    headers = headers - "Content-Type",
+                )
+            }
+            else -> HttpRequestData(
+                method = "POST",
+                url = url,
+                headers = headers,
+                body = GraphQLJsonCodec.encodeRequest(params, variables, persistedQueryMode, includeQueryText),
+            )
+        }
+    }
+
+    suspend fun executeBatch(
+        operations: List<Pair<RequestParameters, Map<String, Any?>>>,
+    ): List<GraphQLResponse> {
+        var raw = transport.execute(
+            HttpRequestData(
+                method = "POST",
+                url = url,
+                headers = mergedHeaders(),
+                body = GraphQLJsonCodec.encodeBatchRequest(operations, persistedQueryMode),
+            ),
+        )
+        if (raw.status == 401 && headerProvider != null) {
+            raw = transport.execute(
+                HttpRequestData(
+                    method = "POST",
+                    url = url,
+                    headers = mergedHeaders(),
+                    body = GraphQLJsonCodec.encodeBatchRequest(operations, persistedQueryMode),
+                ),
+            )
+        }
+        if (raw.status != null && raw.status !in 200..299) {
+            throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+        }
+        val responses = GraphQLJsonCodec.decodeBatchResponse(raw.body)
+        require(responses.size == operations.size) {
+            "Batched GraphQL response count ${responses.size} != request count ${operations.size}"
+        }
+        return responses.map {
+            it.copy(httpStatus = raw.status, httpHeaders = raw.headers)
+        }
+    }
+
+    fun executeStream(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+    ): Flow<GraphQLResponse> = flow {
+        val request = buildRequest(
+            params,
+            variables,
+            useGet = false,
+            includeQueryText = null,
+            extraHeaders = mapOf(
+                "Accept" to "multipart/mixed; deferSpec=20220824, application/json",
+            ),
+        )
+        var raw = transport.execute(request)
+        if (raw.status == 401 && headerProvider != null) {
+            raw = transport.execute(
+                buildRequest(
+                    params,
+                    variables,
+                    useGet = false,
+                    includeQueryText = null,
+                    extraHeaders = mapOf(
+                        "Accept" to "multipart/mixed; deferSpec=20220824, application/json",
+                    ),
+                ),
+            )
+        }
+        if (raw.status != null && raw.status !in 200..299) {
+            // GraphQL errors payloads still go through the error policy.
+            val decoded = runCatching { GraphQLJsonCodec.decodeResponse(raw.body) }.getOrNull()
+            if (decoded?.errors.isNullOrEmpty()) {
+                throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+            }
+            emit(decoded!!.copy(httpStatus = raw.status, httpHeaders = raw.headers))
+            return@flow
+        }
+        if (raw.body.trimStart().startsWith("{")) {
+            emit(
+                GraphQLJsonCodec.decodeResponse(raw.body)
+                    .copy(httpStatus = raw.status, httpHeaders = raw.headers),
+            )
+        } else {
+            for (chunk in MultipartIncrementalParser.parse(raw.body)) {
+                emit(chunk.copy(httpStatus = raw.status, httpHeaders = raw.headers))
+            }
+        }
+    }
+
+    private fun decodeWithHttpMetadata(raw: HttpResponseData): GraphQLResponse {
+        if (raw.status != null && raw.status !in 200..299) {
+            val decoded = runCatching { GraphQLJsonCodec.decodeResponse(raw.body) }.getOrNull()
+            if (decoded == null || decoded.errors.isNullOrEmpty()) {
+                throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+            }
+            return decoded.copy(httpStatus = raw.status, httpHeaders = raw.headers)
+        }
+        return GraphQLJsonCodec.decodeResponse(raw.body)
+            .copy(httpStatus = raw.status, httpHeaders = raw.headers)
+    }
+
+    private fun isPersistedQueryNotFound(response: GraphQLResponse): Boolean =
+        response.errors?.any { error ->
+            error.message.contains("PersistedQueryNotFound") ||
+                error.extensions?.get("code") == "PERSISTED_QUERY_NOT_FOUND"
+        } ?: false
+
+    /** Returns [value] with uploads replaced by null; records their variable paths. */
+    private fun extractUploads(
+        value: Any?,
+        path: String,
+        uploads: MutableList<Pair<String, GraphQLUpload>>,
+    ): Any? = when (value) {
+        is GraphQLUpload -> {
+            uploads.add(path to value)
+            null
+        }
+        is Map<*, *> -> value.entries.associate { (k, v) ->
+            k.toString() to extractUploads(v, "$path.${k}", uploads)
+        }
+        is List<*> -> value.mapIndexed { index, item ->
+            extractUploads(item, "$path.$index", uploads)
+        }
+        else -> value
+    }
+
+    private fun buildMultipartBody(
+        boundary: String,
+        operations: String,
+        mapJson: String,
+        files: List<GraphQLUpload>,
+    ): ByteArray {
+        val out = mutableListOf<ByteArray>()
+        fun text(s: String) {
+            out.add(s.encodeToByteArray())
+        }
+        text("--$boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n$operations\r\n")
+        text("--$boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n$mapJson\r\n")
+        files.forEachIndexed { index, file ->
+            val safeName = file.fileName.replace("\"", "_").replace("\r", "_").replace("\n", "_")
+            text(
+                "--$boundary\r\nContent-Disposition: form-data; name=\"$index\"; " +
+                    "filename=\"$safeName\"\r\nContent-Type: ${file.contentType}\r\n\r\n",
+            )
+            out.add(file.bytes)
+            text("\r\n")
+        }
+        text("--$boundary--\r\n")
+        val total = out.sumOf { it.size }
+        val result = ByteArray(total)
+        var offset = 0
+        for (part in out) {
+            part.copyInto(result, offset)
+            offset += part.size
+        }
+        return result
+    }
+}
+
+/**
+ * Coalesces concurrent QUERY executions into batched POSTs. Owns a
+ * supervisor scope for the flush timer; the batch is flushed after
+ * [windowMs] or when [maxBatchSize] operations are queued.
+ */
+private class QueryBatcher(
+    private val executor: HttpExecutor,
+    private val windowMs: Long,
+    private val maxBatchSize: Int,
+) {
+    private data class Pending(
+        val params: RequestParameters,
+        val variables: Map<String, Any?>,
+        val result: CompletableDeferred<GraphQLResponse>,
     )
+
+    private val mutex = Mutex()
+    private val pending = mutableListOf<Pending>()
+    private var timerRunning = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    suspend fun execute(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+    ): GraphQLResponse {
+        val deferred = CompletableDeferred<GraphQLResponse>()
+        var flushNow: List<Pending>? = null
+        mutex.withLock {
+            pending.add(Pending(params, variables, deferred))
+            if (pending.size >= maxBatchSize) {
+                flushNow = pending.toList()
+                pending.clear()
+            } else if (!timerRunning) {
+                timerRunning = true
+                scope.launch {
+                    delay(windowMs)
+                    val batch = mutex.withLock {
+                        timerRunning = false
+                        val copy = pending.toList()
+                        pending.clear()
+                        copy
+                    }
+                    if (batch.isNotEmpty()) flush(batch)
+                }
+            }
+        }
+        flushNow?.let { flush(it) }
+        return deferred.await()
+    }
+
+    private suspend fun flush(batch: List<Pending>) {
+        try {
+            val responses = executor.executeBatch(batch.map { it.params to it.variables })
+            batch.zip(responses).forEach { (pending, response) ->
+                pending.result.complete(response)
+            }
+        } catch (e: Throwable) {
+            batch.forEach { it.result.completeExceptionally(e) }
+        }
+    }
 }

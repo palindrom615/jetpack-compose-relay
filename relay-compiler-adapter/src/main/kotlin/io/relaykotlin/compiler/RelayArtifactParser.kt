@@ -24,6 +24,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -503,7 +504,7 @@ object RelayArtifactParser {
         is JsonNull -> null
         is JsonPrimitive -> {
             if (isString) content
-            else booleanOrNull ?: intOrNull ?: doubleOrNull ?: content
+            else booleanOrNull ?: intOrNull ?: longOrNull ?: doubleOrNull ?: content
         }
         is JsonArray -> map { it.toKotlinValue() }
         is JsonObject -> mapValues { (_, v) -> v.toKotlinValue() }

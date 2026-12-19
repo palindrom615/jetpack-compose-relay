@@ -174,10 +174,129 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
 
 ## P1 completeness
 
-- [ ] 11 Compiler/codegen hardening: typed variables, object/list literals, escaping, custom scalars, nullable enums, keyword fields, CLI
-- [ ] 12 SDL schema parser: union/scalar/directive/implements, nested braces, block strings
-- [ ] 13 Gradle plugin: Android source wiring, external compiler inputs, cache correctness, compiler execution tests
-- [ ] 14 Network: dynamic auth, status/headers, GET/batch/upload/APQ decision, persisted-query shape
+- [x] 11 Compiler/codegen hardening: typed variables, object/list literals, escaping, custom scalars, nullable enums, keyword fields, CLI
+  - Fixtures extended (schema + `FixturesHardening.js`, regenerated with the
+    official relay-compiler 21.0.1 via `regenerate.sh`; existing 13 artifacts
+    byte-identical, 2 added = 15): keyword fields/aliases/enum values/input
+    fields, nullable vs non-null enums, custom scalars, list/singular
+    nullability, object/list/enum/string variable defaults with `$`/quotes,
+    literal object/list/string field arguments.
+  - Typed `Variables` data class + `toVariablesMap()` on generated
+    operations (types extracted from the compiler-printed operation text,
+    defaults from `argumentDefinitions`; enum/input/list wire conversion,
+    `UNKNOWN__` -> null) and on fragments (types inferred from defaults —
+    artifacts carry no fragment argument types; persisted queries without
+    text fall back the same way). Input-object `toVariablesMap()` now
+    converts enum/input/list fields instead of passing them raw.
+  - Keyword identifiers backticked everywhere (fields, aliases, enum
+    entries, input/variable names, operation/fragment/package names);
+    string escaping covers control characters; Long literals keep their
+    type (parser no longer degrades >32-bit ints to Double); empty
+    list/map literals carry explicit type arguments; NaN/Infinity emit as
+    `Double.NaN` etc.
+  - Nullable enums parse to null (unknown values still `UNKNOWN__`, with
+    collision-safe fallback naming); non-null custom scalars parse to
+    non-null `Any` (error on null) instead of uncompilable `Any?`;
+    schema list/singular nullability drives typed linked fields
+    (`[Post!]!` -> `List<Child>`, `Post!` -> `Child`, null element/field
+    is an error, `@required`/`@catch` still convert). Duplicate
+    common/branch sealed properties deduped.
+  - CLI: `RelayCompilerCli` (`application` main) with
+    `--artifacts/--output/--package/--schema` and optional
+    `--run-compiler` (+ working dir/config/command/timeout); exit
+    0/2/1 for success/usage/failure.
+  - Verified: verify-compiler 38/38 (3 new `CodegenHardeningTest` tests
+    incl. K2JVMCompiler compile + reflective Variables/parseData checks
+    and CLI exit codes). Custom-scalar Kotlin type mapping remains
+    unmodeled (`Any`); see docs/relay-compiler.md.
+- [x] 12 SDL schema parser: union/scalar/directive/implements, nested braces, block strings
+  - Regex parser replaced with a tokenizer + recursive-descent parser for
+    the Kotlin-side subset only (documented in `GraphQLSchemaParser`):
+    field types, enum values, input fields + defaults, custom scalar
+    names, `implements`/union possible types, directive definitions
+    (name -> locations), root type names. No validation — that remains
+    the official relay-compiler's job.
+  - Correctly parses/skips: string + block-string descriptions (incl.
+    fake definitions/braces/`#` inside), comments, directives on any
+    definition/field/enum value/input field with nested object/list/
+    string arguments, field argument definitions with nested-brace
+    defaults, leading `&`/`|`, interface-implements-interface
+    (transitive possible types), `extend` type/interface/enum/input/
+    union/scalar/schema (merged), `schema` root blocks, SDL-keyword
+    field names (`type`, `on`). Malformed SDL fails fast with
+    line:column instead of silently producing wrong types.
+  - Input SDL defaults now become Kotlin parameter defaults in
+    generated input classes (fixture `PostFilter.limit = 10` no longer
+    sends an explicit null). Field argument types are parsed but not
+    retained (typed variables come from operation text); custom
+    scalars are recorded in `GraphQLSchema.scalars` but still typed
+    `Any`/`Any?` (no Kotlin scalar-mapping model).
+  - Verified: verify-compiler 42/42 (4 new `SchemaParserTest` tests).
+- [x] 13 Gradle plugin: Android source wiring, external compiler inputs, cache correctness, compiler execution tests
+  - Cache correctness: compiler execution split into a cacheable
+    `runRelayCompiler` task (inputs: command, config file, schema file,
+    `relay.compilerInputs`; output: artifact directory) that
+    `generateRelayKotlin` (artifacts + schema + package -> generated
+    Kotlin, cacheable) depends on. Previously the single task declared
+    the artifact directory — the compiler's own output — as its input,
+    so document changes left it UP-TO-DATE and the compiler never
+    re-ran. `compilerWorkingDirectory` remains `@Internal` (a path; its
+    relevant contents are tracked via the inputs above).
+    `relay.compilerInputs` convention: `relay.config.json`,
+    `package.json`, `package-lock.json`, JS/TS/GraphQL under `src/`
+    (artifact directory excluded, evaluated lazily); replace with
+    `compilerInputs.setFrom(...)` for other layouts. Compiler producing
+    no artifacts, and missing artifacts with the compiler disabled,
+    fail with explicit guidance. Codegen cleans only the generated
+    package directory, not the whole output directory.
+  - Android source wiring: generated sources wired into KMP
+    `commonMain`, Kotlin JVM `main`, and Kotlin Android `main`
+    (reflection, no AGP/Kotlin-plugin compile dependency;
+    `named().configure` so late-created source sets are handled), and
+    generation depends-on ordering now matches every `compile*Kotlin*`
+    task (Android `compileDebugKotlin` etc. previously missed).
+    AGP variant-API registration (`addGeneratedSourceDirectory`) is not
+    used; the kotlin-android `main` source set feeds all variants.
+  - Compiler execution tests: 3 new TestKit tests (up-to-date until a
+    document changes, then compiler re-runs; missing artifacts with
+    compiler disabled fails; compiler producing no artifacts fails)
+    alongside the existing fake-compiler primary-path test.
+  - Verified: plugin main + test sources compile-checked with kotlinc
+    against Gradle 8.14.3 jars. TestKit/Android builds NOT run: the
+    Gradle daemon cannot start in this VM (`Could not receive a
+    message from the daemon`, also with `--no-daemon`), so up-to-date
+    and Android wiring behavior is asserted by the new tests but
+    unexecuted here.
+- [x] 14 Network: dynamic auth, status/headers, GET/batch/upload/APQ decision, persisted-query shape
+  - Decisions documented in `docs/network.md`. Dynamic auth:
+    `headerProvider` evaluated per request/connect (HTTP + graphql-ws),
+    merged over static headers, one 401 retry with fresh headers, no
+    other automatic retry. Status/headers/extensions exposed on
+    `GraphQLResponse` (`httpStatus`/`httpHeaders`/`extensions`);
+    non-2xx GraphQL-errors bodies are delivered as responses (item-01
+    policy), other non-2xx bodies throw `GraphQLHttpException`.
+    Transport interface extended compatibly (`execute(HttpRequestData)`
+    with status/headers; `post()`-only custom transports keep working
+    with null status); JDK/Android/OkHttp transports report real
+    status/headers and support GET + multipart.
+  - Persisted-query shape: `PersistedQueryMode.DOC_ID_ONLY` is the new
+    default (`doc_id` only when the compiler emitted an id; previously
+    id+query were both sent); `ID_AND_QUERY` keeps the legacy shape;
+    `APQ` sends `extensions.persistedQuery` sha256Hash first and
+    retries once with query text on PersistedQueryNotFound (id must be
+    the SHA-256; client does not hash).
+  - GET opt-in for queries (percent-encoded params; mutations always
+    POST). Batch opt-in (`batchWindowMs`/`maxBatchSize`): concurrent
+    queries coalesce into one array POST, demultiplexed in order;
+    mutations/uploads/GET never batched. Upload: `GraphQLUpload`
+    anywhere in variables switches to GraphQL multipart
+    operations/map/files. Incremental multipart stream moved into
+    common `HttpGraphQLNetwork` (`incrementalMultipart`), reused by
+    the OkHttp factory.
+  - Verified: verify-runtime 123/123 (7 new `HttpNetworkHardeningTest`
+    tests over a fake transport, no TCP); OkHttp module main+test and
+    Android transport compile-checked against okhttp-4.12.0 jars.
+    Local-HTTP-server tests remain excluded (VM TCP) / unrun.
 - [ ] 15 GraphQL-WS: connectionParams, reconnect, multiplexing, ack timeout, Android connector
 - [ ] 16 Client extension/Relay Resolver parser+codegen+registration model; `@inline`; `useClientQuery`
 - [ ] 17 `@live` / polling equivalent and entrypoint preload equivalent

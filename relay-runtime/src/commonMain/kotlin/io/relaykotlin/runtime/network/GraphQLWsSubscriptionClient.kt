@@ -27,6 +27,9 @@ class GraphQLWsSubscriptionClient(
     private val url: String,
     private val connector: WebSocketConnector,
     private val headers: Map<String, String> = emptyMap(),
+    /** Evaluated at connect time (dynamic auth), merged over [headers]. */
+    private val headerProvider: (suspend () -> Map<String, String>)? = null,
+    private val persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var nextOpId = 1
@@ -42,7 +45,8 @@ class GraphQLWsSubscriptionClient(
         val opId = (nextOpId++).toString()
         val session = connector.connect(
             url,
-            mapOf("Sec-WebSocket-Protocol" to "graphql-transport-ws") + headers,
+            mapOf("Sec-WebSocket-Protocol" to "graphql-transport-ws") + headers +
+                (headerProvider?.invoke() ?: emptyMap()),
         )
         var subscribed = false
         try {
@@ -54,7 +58,7 @@ class GraphQLWsSubscriptionClient(
                     "connection_ack" -> {
                         if (!subscribed) {
                             subscribed = true
-                            val payloadJson = GraphQLJsonCodec.encodeRequest(params, variables)
+                            val payloadJson = GraphQLJsonCodec.encodeRequest(params, variables, persistedQueryMode)
                             session.send("""{"id":"$opId","type":"subscribe","payload":$payloadJson}""")
                         }
                     }
