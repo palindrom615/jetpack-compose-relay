@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+  checks: write
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -23,3 +27,30 @@ jobs:
 
       - name: Run checks across all modules
         run: ./gradlew check --no-configuration-cache
+
+      - name: Publish test failure annotations
+        if: always()
+        uses: mikepenz/action-junit-report@v5
+        with:
+          report_paths: "**/build/test-results/**/*.xml"
+          include_passed: false
+          fail_on_failure: false
+          require_tests: false
+          check_name: "JUnit Test Results"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Verify publishToMavenLocal dry-run
+        run: ./gradlew publishToMavenLocal --no-configuration-cache
+
+      - name: Check public API surface diff
+        run: bash tools/api-dump.sh | diff -u docs/api-surface.txt -

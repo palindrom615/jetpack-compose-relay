@@ -807,3 +807,19 @@ remote `main`. CI status at loop start: **failing since `21f90f4`**
   and JSResource/code-split remain deviations.
 - Local Gradle dependency resolution impossible in this VM
   (proxy/TLS interception); CI is the only full-build proof.
+
+## Loop 3 (2026-12-19, base `d72ecbe`)
+
+Autonomous loop on `main`, commit per item, push directly to remote `main` (no PR).
+Official `relay-compiler@21.0.1` reuse is the default path; semantic changes verified via `tools/golden-traces` (`relay-runtime@21.0.1` replay).
+
+- [x] L3-1 CI 강화 워크플로 적용: 실패 annotation (`mikepenz/action-junit-report@v5`), 테스트 리포트 업로드 (`actions/upload-artifact@v4`), `publishToMavenLocal` dry-run, `docs/api-surface.txt` diff 검사를 `.github/workflows/ci.yml`에 추가.
+  - Verified: `./gradlew publishToMavenLocal --no-configuration-cache` (BUILD SUCCESSFUL, 123 tasks), `bash tools/api-dump.sh | diff -u docs/api-surface.txt -` (exit 0).
+- [ ] L3-2 Android 실기기/에뮬레이터 검증: `sample-app` 실행, `android-benchmark` micro/macrobenchmark 수치 기록, recomposition 횟수 및 프레임 시간 측정 (기기 없으면 에뮬레이터 CI job 대체)
+- [ ] L3-3 JSON 스트리밍 디코딩: kotlinx 트리 디코딩 우회하여 정규화기에 직접 흘리는 경로 구현, 기존 벤치마크 fixture로 전후 수치 및 할당량 기록
+- [ ] L3-4 Typed resolver 반환: Relay Resolver/client extension의 객체 반환이 `Any?`가 아니라 생성된 타입으로 나오게 코드젠과 런타임 확장
+- [ ] L3-5 `@live`/`@client_polling` 디렉티브와 JSResource/code-split 편차: OSS `relay-compiler` 거부 부분 우회 설계 문서화 및 가능한 범위에서 디렉티브 형태 API 제공
+- [ ] L3-6 `explicitApi()` 도입: 모듈별 단계 적용, visibility/타입 명시 일괄 처리, `apiCheck` CI 연결
+- [ ] L3-7 벤치마크 재측정: 전용 하드웨어(로컬 macOS) 또는 CI 러너에서 JVM vs Node 재측정 및 `benchmarks/results.md` 갱신 (공유 VM 수치 폐기)
+- [ ] L3-8 릴리스 준비: 버전 정책, CHANGELOG, Maven Central publish dry-run, README 패리티 주장과 실제 상태 재대조
+
