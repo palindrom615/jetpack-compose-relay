@@ -1,5 +1,6 @@
 package io.relaykotlin.benchmarks.android
 
+import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
@@ -33,7 +34,10 @@ class StartupMacrobenchmark {
     fun startupCold() = benchmarkRule.measureRepeated(
         packageName = TARGET_PACKAGE,
         metrics = listOf(StartupTimingMetric()),
-        compilationMode = CompilationMode.Partial(),
+        compilationMode = CompilationMode.Partial(
+            baselineProfileMode = BaselineProfileMode.Disable,
+            warmupIterations = 1,
+        ),
         startupMode = StartupMode.COLD,
         iterations = 5,
     ) {
@@ -44,7 +48,10 @@ class StartupMacrobenchmark {
     fun startupWarm() = benchmarkRule.measureRepeated(
         packageName = TARGET_PACKAGE,
         metrics = listOf(StartupTimingMetric()),
-        compilationMode = CompilationMode.Partial(),
+        compilationMode = CompilationMode.Partial(
+            baselineProfileMode = BaselineProfileMode.Disable,
+            warmupIterations = 1,
+        ),
         startupMode = StartupMode.WARM,
         iterations = 5,
     ) {

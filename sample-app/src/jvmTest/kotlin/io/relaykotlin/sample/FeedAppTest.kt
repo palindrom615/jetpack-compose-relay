@@ -2,6 +2,7 @@ package io.relaykotlin.sample
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -14,6 +15,18 @@ import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
 class FeedAppTest {
+
+    @Test
+    fun sampleAppLoadsInitialPaginationPageOnLaunch() = runComposeUiTest {
+        setContent {
+            SampleApp()
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Hello Relay Compose").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Hello Relay Compose").assertIsDisplayed()
+        onNodeWithText("Pagination with @connection").assertIsDisplayed()
+    }
 
     @Test
     fun rendersMaskedFragmentAndUpdatesLikesOptimisticallyOnClick() = runComposeUiTest {

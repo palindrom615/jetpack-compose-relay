@@ -4,6 +4,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import io.relaykotlin.compose.QueryResult
 import io.relaykotlin.compose.RelayEnvironmentProvider
@@ -11,6 +16,7 @@ import io.relaykotlin.compose.usePaginationFragment
 import io.relaykotlin.compose.usePreloadedQuery
 import io.relaykotlin.compose.useQueryLoader
 import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.testing.MockPayloadGenerator
 import io.relaykotlin.runtime.testing.createMockEnvironment
 
@@ -67,11 +73,34 @@ fun PreloadedFeedDemo() {
  */
 @Composable
 fun SampleApp() {
-    RelayEnvironmentProvider(createSampleEnvironment()) {
+    val environment = remember { createSampleEnvironment() }
+    RelayEnvironmentProvider(environment) {
         Column {
-            PaginatedFeedDemo()
+            PaginatedFeedDemoWithInitialLoad(environment)
             PreloadedFeedDemo()
         }
+    }
+}
+
+/**
+ * [PaginatedFeedDemo] needs the `UserPosts_user` fragment in the store
+ * before it composes (usePaginationFragment throws on missing data, like
+ * Relay suspending). Fetch the initial page first, then render the demo.
+ */
+@Composable
+private fun PaginatedFeedDemoWithInitialLoad(environment: RelayEnvironment) {
+    var ready by remember(environment) { mutableStateOf(false) }
+    LaunchedEffect(environment) {
+        environment.execute(
+            UserPostsRefetchQuery.request,
+            mapOf("id" to "u1", "count" to 2),
+        )
+        ready = true
+    }
+    if (ready) {
+        PaginatedFeedDemo()
+    } else {
+        Text("Loading...")
     }
 }
 

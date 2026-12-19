@@ -25,7 +25,7 @@ android {
     defaultConfig {
         minSdk = 24
         targetSdk = 35
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "androidx.benchmark.junit4.AndroidBenchmarkRunner"
     }
 
     // App under test (loop2 L2-4): sample-app Android target,
