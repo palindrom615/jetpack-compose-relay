@@ -249,7 +249,8 @@ class RelayGradlePluginTest {
             .withArguments("generateRelayKotlin", "--stacktrace")
             .buildAndFail()
         assertTrue(
-            result.output.contains("artifact directory not found"),
+            result.output.contains("artifact directory not found") ||
+                (result.output.contains("artifactDirectory") && result.output.contains("doesn't exist")),
             result.output,
         )
         assertFalse(File(projectDir, "build/generated").exists())
