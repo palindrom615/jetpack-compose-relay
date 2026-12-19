@@ -761,21 +761,49 @@ Remaining-gaps follow-up. Work on `main`, commit per item, push to
 remote `main`. CI status at loop start: **failing since `21f90f4`**
 (items 04b/04c push); last green `533e055` (items 07-10).
 
-- [ ] L2-1 CI/Gradle: diagnose CI failure, run Gradle locally if
-      possible, fix root cause; CI runs check + TestKit +
-      publishToMavenLocal dry run
-- [ ] L2-2 Compose ui-test + sample FeedAppTest actually run
-      (headless locally or wired for CI with compile proof)
-- [ ] L2-3 Local-socket network tests: in-process fake equivalents
-      asserting same behavior; real socket tests kept for CI
-- [ ] L2-4 Android: sample-app Android target, real
-      android-benchmark wiring, library Android compile proof
-- [ ] L2-5 Deviations closer to Relay-JS: errors delivery option,
-      GC defaults + queryCacheExpirationTime, custom scalar codecs /
-      typed resolver returns, client edge / weak model minimal
-- [ ] L2-6 explicitApi()/apiCheck adoption or documented decision
-      with API dump
-- [ ] L2-7 Performance: JSON decode path, publish allocation;
-      re-run benchmarks and record
-- [ ] L2-8 Final: docs/checklist update, full available test run,
-      honest remaining-gaps rewrite
+- [x] L2-1 CI/Gradle: CI green again (external fixes `07f451a`..
+      `cf2b103`: benchmarks Java 17 alignment, runtime api deps,
+      compose waitUntil, Gradle 9 TestKit message, OkHttp short-chunk
+      read); loop2 push `918e59a` failed, isolation fix `c09113b`
+      green. Local Gradle: in-process launcher works, dependency
+      resolution blocked by VM proxy/TLS interception; local Maven
+      collection was wiped by a VM restart before completion, so CI
+      is the Gradle proof. Enhanced workflow (annotations, reports,
+      publish dry-run, API-dump diff) cannot be pushed through the
+      GitHub App integration (no workflows permission) — needs a
+      manual push.
+- [x] L2-2 Compose ui-test + sample FeedAppTest run in CI `check`
+      (green at `c09113b`); not run locally (no ui-test jars in VM).
+- [x] L2-3 FakeTransportParityTest: in-process fake equivalents of
+      the socket tests; real socket tests kept and run in CI.
+- [x] L2-4 sample-app Android target + MainActivity
+      (applicationId `io.relaykotlin.sample`, profileable manifest);
+      android-benchmark `targetProjectPath = ":sample-app"`;
+      Android variants compile in CI. Device/emulator run still
+      pending (no device in VM).
+- [x] L2-5 GraphQLErrorPolicy DELIVER option (THROW default),
+      gcReleaseBufferSize default 10, queryCacheExpirationTimeMillis,
+      scalar codecs (normalizer decode via codegen concreteType,
+      persistence round-trip), weak linked records (GC does not mark,
+      reads null). Typed resolver returns still `Any?`.
+- [x] L2-6 explicitApi measured at 512 errors (runtime alone) —
+      not adopted; `docs/api-surface.txt` dump pinned instead
+      (CI diff step is in the unpushed workflow enhancement).
+- [~] L2-7 Publish adopts internally-created delta records without
+      copyDeep (isolation preserved for caller sources). JSON decode
+      still tree-based; quick-mode shared-VM numbers too noisy to
+      record (json-decode median 68.8ms vs min 15.1ms); streaming
+      decode remains future work.
+- [x] L2-8 This update. Local evidence: runtime 194/194, compiler
+      45/45 before the isolation fix (golden replay mirrors JS
+      gcReleaseBufferSize 0); CI `check` green at `c09113b`.
+
+### Loop 2 remaining gaps
+
+- Enhanced CI workflow file not pushed (integration lacks workflows
+  permission); current CI is plain `./gradlew check`.
+- Android device/emulator runs and macrobenchmark numbers pending.
+- JSON streaming decode; typed resolver returns; `@live` directive
+  and JSResource/code-split remain deviations.
+- Local Gradle dependency resolution impossible in this VM
+  (proxy/TLS interception); CI is the only full-build proof.
