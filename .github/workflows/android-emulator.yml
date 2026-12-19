@@ -51,16 +51,13 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
+          # NOTE: the runner executes each script line in its own `sh -c`, so
+          # shell state (variables, pipes, line continuations) must stay on one line.
           script: |
             ./gradlew :sample-app:installDebug --no-configuration-cache
-            launch_output="$(adb shell am start -W -n io.relaykotlin.sample/.MainActivity)"
-            echo "$launch_output"
-            echo "$launch_output" | grep -q '^Status: ok' || { echo '::error::sample-app launch did not report Status: ok'; exit 1; }
-            sleep 2
-            adb shell pidof io.relaykotlin.sample >/dev/null || { echo '::error::sample-app process not alive after launch (crash on startup?)'; exit 1; }
-            RELAY_ANDROID_BENCHMARK=1 ./gradlew :android-benchmark:connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY,DEBUGGABLE \
-              --no-configuration-cache
+            launch_output="$(adb shell am start -W -n io.relaykotlin.sample/.MainActivity)"; echo "$launch_output"; echo "$launch_output" | grep -q '^Status: ok' || { echo '::error::sample-app launch did not report Status: ok'; exit 1; }
+            sleep 2; adb shell pidof io.relaykotlin.sample >/dev/null || { echo '::error::sample-app process not alive after launch (crash on startup?)'; exit 1; }
+            RELAY_ANDROID_BENCHMARK=1 ./gradlew :android-benchmark:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY,DEBUGGABLE --no-configuration-cache
 
       - name: Upload Android benchmark reports
         if: always()

@@ -50,13 +50,15 @@ jobs:
           retention-days: 14
 
       - name: Verify publishToMavenLocal dry-run
-        if: always()
+        if: '!cancelled()'
         run: ./gradlew publishToMavenLocal --no-configuration-cache
 
       - name: Check binary API compatibility (apiCheck)
-        if: always()
+        if: '!cancelled()'
         run: ./gradlew apiCheck --no-configuration-cache
 
-      - name: Check public API surface diff
-        if: always()
-        run: bash tools/api-dump.sh | diff -u docs/api-surface.txt -
+      - name: Check API dump ordering and public API surface diff
+        if: '!cancelled()'
+        run: |
+          python3 tools/check-api-order.py
+          bash tools/api-dump.sh | diff -u docs/api-surface.txt -
