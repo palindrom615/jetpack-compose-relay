@@ -815,7 +815,10 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
 
 - [x] L3-1 CI 강화 워크플로 적용: 실패 annotation (`mikepenz/action-junit-report@v5`), 테스트 리포트 업로드 (`actions/upload-artifact@v4`), `publishToMavenLocal` dry-run, `docs/api-surface.txt` diff 검사를 `.github/workflows/ci.yml`에 추가.
   - Verified: `./gradlew publishToMavenLocal --no-configuration-cache` (BUILD SUCCESSFUL, 123 tasks), `bash tools/api-dump.sh | diff -u docs/api-surface.txt -` (exit 0).
-- [ ] L3-2 Android 실기기/에뮬레이터 검증: `sample-app` 실행, `android-benchmark` micro/macrobenchmark 수치 기록, recomposition 횟수 및 프레임 시간 측정 (기기 없으면 에뮬레이터 CI job 대체)
+- [~] L3-2 Android 실기기/에뮬레이터 검증:
+  - `:sample-app:installDebug` 빌드 및 로컬 `emulator-5554` (API 35, `cam-api35`) 설치·실행(`am start -W -n io.relaykotlin.sample/.MainActivity`, `Status: ok`) 확인.
+  - `android-benchmark` 실실행 중 발견된 결함 2건 수정: (1) `com.android.test` 모듈 규격에 맞게 소스를 `src/androidTest/kotlin` → `src/main/kotlin`으로 이동(기존 `compileDebugKotlin NO-SOURCE`), (2) `experimentalProperties["android.experimental.self-instrumenting"] = true` 추가.
+  - 로컬 에뮬레이터는 `adb`/`PropertyFetcher` 타임아웃 및 `BenchmarkRule` 권한 부여 실패로 완전한 micro/macrobenchmark 수치·recomposition/프레임 시간 측정 미완료 → `.github/workflows/android-emulator.yml` (API 34 x86_64 에뮬레이터 CI job) 추가.
 - [ ] L3-3 JSON 스트리밍 디코딩: kotlinx 트리 디코딩 우회하여 정규화기에 직접 흘리는 경로 구현, 기존 벤치마크 fixture로 전후 수치 및 할당량 기록
 - [ ] L3-4 Typed resolver 반환: Relay Resolver/client extension의 객체 반환이 `Any?`가 아니라 생성된 타입으로 나오게 코드젠과 런타임 확장
 - [ ] L3-5 `@live`/`@client_polling` 디렉티브와 JSResource/code-split 편차: OSS `relay-compiler` 거부 부분 우회 설계 문서화 및 가능한 범위에서 디렉티브 형태 API 제공

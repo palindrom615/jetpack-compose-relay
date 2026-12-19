@@ -28,6 +28,7 @@ android {
     // TARGET_PACKAGE). Macrobenchmarks measure that app's process;
     // microbenchmarks only need this module's own code + :relay-runtime.
     targetProjectPath = ":sample-app"
+    experimentalProperties["android.experimental.self-instrumenting"] = true
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
