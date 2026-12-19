@@ -834,6 +834,7 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
   - 모듈별 단계 적용: `relay-network-okhttp`, `relay-gradle-plugin`, `relay-compose` (3/5 공개 모듈)에 `explicitApi()` strict mode 적용 완료(visibility/반환 타입 명시 일괄 처리). `relay-runtime`과 `relay-compiler-adapter`는 후속 단계로 남음.
   - `org.jetbrains.kotlinx.binary-compatibility-validator` 0.17.0 도입, 전체 5개 공개 모듈 `.api` 파일 생성(`apiDump`) 및 `.github/workflows/ci.yml`에 `./gradlew apiCheck --no-configuration-cache` 연결. (`relay-runtime`/`relay-compose` JVM 타깃 17 고정으로 ASM 버전 호환성 해결.)
   - Verified: `./gradlew apiDump --no-configuration-cache && ./gradlew apiCheck --no-configuration-cache` BUILD SUCCESSFUL, `docs/api-surface.txt` 갱신.
-- [ ] L3-7 벤치마크 재측정: 전용 하드웨어(로컬 macOS) 또는 CI 러너에서 JVM vs Node 재측정 및 `benchmarks/results.md` 갱신 (공유 VM 수치 폐기)
+- [x] L3-7 벤치마크 재측정: 전용 하드웨어(Mac OS X aarch64, 10코어, OpenJDK 27 vs Node v24.22.1 `relay-runtime@21.0.1` `NODE_ENV=production`)에서 JVM/Node 전체 벤치마크 재실행 및 `benchmarks/results.md`, `benchmarks/jvm-results.json`, `benchmarks/node-results.json` 갱신(공유 VM 수치 폐기).
+  - 주요 중앙값: `normalize-publish-flat-1000` 561.61 us vs 3.577 ms (0.16x), `json-decode-normalize-publish-1000` 2.687 ms vs 2.863 ms (0.94x) / `json-stream-normalize-publish-1000` 2.134 ms (alloc 3.19 MiB vs 5.02 MiB), `connection-merge-existing10000-page20` 1.831 ms vs 12.877 ms (0.14x), `gc-retained-10000` 469.32 us vs 1.058 ms (0.44x).
 - [ ] L3-8 릴리스 준비: 버전 정책, CHANGELOG, Maven Central publish dry-run, README 패리티 주장과 실제 상태 재대조
 
