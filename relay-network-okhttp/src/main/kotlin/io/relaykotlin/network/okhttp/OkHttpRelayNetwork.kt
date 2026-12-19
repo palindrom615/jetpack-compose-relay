@@ -90,9 +90,11 @@ class OkHttpTransport(
             try {
                 val source = resp.body?.source()
                 if (source != null) {
+                    val buf = ByteArray(8192)
                     while (true) {
                         val chunk = withContext(Dispatchers.IO) {
-                            if (source.exhausted()) null else source.readByteArray(8192)
+                            val n = source.read(buf)
+                            if (n < 0) null else buf.copyOf(n)
                         } ?: break
                         if (chunk.isNotEmpty()) emit(chunk)
                     }
