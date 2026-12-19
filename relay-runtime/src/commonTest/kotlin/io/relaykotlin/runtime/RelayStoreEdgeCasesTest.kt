@@ -111,7 +111,7 @@ class RelayStoreEdgeCasesTest {
             HandleFieldPayload(
                 dataID = ROOT_ID,
                 fieldKey = "posts(first:1,orderBy:\"NEW\")",
-                handleKey = "__Feed_posts(orderBy:\"NEW\")",
+                handleKey = "__Feed_posts_connection(orderBy:\"NEW\")",
                 handle = ConnectionHandler.HANDLE_NAME,
                 args = mapOf("first" to 1, "orderBy" to "NEW"),
                 filters = listOf("orderBy"),
@@ -122,7 +122,7 @@ class RelayStoreEdgeCasesTest {
             HandleFieldPayload(
                 dataID = ROOT_ID,
                 fieldKey = "posts(first:1,orderBy:\"TOP\")",
-                handleKey = "__Feed_posts(orderBy:\"TOP\")",
+                handleKey = "__Feed_posts_connection(orderBy:\"TOP\")",
                 handle = ConnectionHandler.HANDLE_NAME,
                 args = mapOf("first" to 1, "orderBy" to "TOP"),
                 filters = listOf("orderBy"),

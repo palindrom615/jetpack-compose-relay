@@ -7,13 +7,15 @@ import io.relaykotlin.runtime.handlers.DeleteEdgeHandler
 import io.relaykotlin.runtime.handlers.DeleteRecordHandler
 import io.relaykotlin.runtime.handlers.PrependEdgeHandler
 import io.relaykotlin.runtime.handlers.PrependNodeHandler
+import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.OperationKind
-import io.relaykotlin.runtime.store.CLIENT_ID_PREFIX
+import io.relaykotlin.runtime.store.generateClientID
+import io.relaykotlin.runtime.store.generateUniqueClientID
 import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.store.HandlerProvider
 import io.relaykotlin.runtime.store.OperationTracker
@@ -67,7 +69,7 @@ open class RelayEnvironment(
         if (request.params.operationKind != OperationKind.QUERY) {
             val response = network.execute(request.params, variables)
             if (response.data != null) {
-                publishResponse(request, variables, response.data)
+                publishResponse(request, variables, response.data, rootID = generateUniqueClientID(), errors = response.errors.orEmpty())
             }
             throwIfErrors(response)
             return response
@@ -86,7 +88,7 @@ open class RelayEnvironment(
             val response = network.execute(request.params, variables)
             if (response.data != null) {
                 withContext(normalizationDispatcher) {
-                    publishResponse(request, variables, response.data)
+                    publishResponse(request, variables, response.data, errors = response.errors.orEmpty())
                 }
             }
             throwIfErrors(response)
@@ -109,12 +111,18 @@ open class RelayEnvironment(
     ): Flow<GraphQLResponse> = flow {
         network.executeStream(request.params, variables).collect { chunk ->
             if (chunk.data != null) {
-                publishResponse(request, variables, chunk.data)
+                publishResponse(request, variables, chunk.data, errors = chunk.errors.orEmpty())
             }
             val incrementalList = chunk.incremental
             if (!incrementalList.isNullOrEmpty()) {
                 for (inc in incrementalList) {
                     applyIncrementalPayload(inc)
+                }
+            }
+            val incrementalErrors = incrementalList.orEmpty().flatMap { it.errors.orEmpty() }
+            if (incrementalErrors.isNotEmpty()) {
+                store.commitUpdate { proxy ->
+                    applyFieldErrors(proxy.source, ROOT_ID, incrementalErrors)
                 }
             }
             emit(chunk)
@@ -137,7 +145,7 @@ open class RelayEnvironment(
                 if (v is Map<*, *>) {
                     @Suppress("UNCHECKED_CAST")
                     val map = v as Map<String, Any?>
-                    val childId = (map["id"] as? String) ?: "$CLIENT_ID_PREFIX$targetId:$k"
+                    val childId = (map["id"] as? String) ?: generateClientID(targetId, k)
                     val childRec = working.get(childId) ?: Record(childId, (map["__typename"] as? String) ?: "Unknown").also {
                         working.set(childId, it)
                     }
@@ -165,7 +173,7 @@ open class RelayEnvironment(
                     existingIds.add(null)
                 } else {
                     val idx = existingIds.size
-                    val itemId = (item["id"] as? String) ?: "$CLIENT_ID_PREFIX$parentId:$listField:${idx + offset}"
+                    val itemId = (item["id"] as? String) ?: generateClientID(parentId, listField, idx + offset)
                     val itemRec = working.get(itemId) ?: Record(itemId, (item["__typename"] as? String) ?: "Unknown").also {
                         working.set(itemId, it)
                     }
@@ -218,11 +226,17 @@ open class RelayEnvironment(
         optimisticUpdater: ((RecordSourceProxy) -> Unit)? = null,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
     ): GraphQLResponse {
+        // Mutation payloads (optimistic and server) normalize under a fresh
+        // client:local root, mirroring relay-runtime; the query root
+        // (client:root) is not polluted with mutation fields.
+        val mutationRootID = generateUniqueClientID()
         val optimisticUpdate = if (optimisticResponse != null || optimisticUpdater != null) {
             OptimisticUpdate { proxy ->
                 if (optimisticResponse != null) {
                     val normalizer = RelayResponseNormalizer(proxy.source)
-                    val result = normalizer.normalize(request.operation, variables, optimisticResponse)
+                    val result = normalizer.normalize(
+                        request.operation, variables, optimisticResponse, rootID = mutationRootID,
+                    )
                     applyHandlers(proxy, result.handlePayloads)
                 }
                 optimisticUpdater?.invoke(proxy)
@@ -236,7 +250,7 @@ open class RelayEnvironment(
             val response = network.execute(request.params, variables)
             when {
                 response.data != null -> {
-                    val delta = normalizeToDelta(request, variables, response.data, updater)
+                    val delta = normalizeToDelta(request, variables, response.data, updater, rootID = mutationRootID, errors = response.errors.orEmpty())
                     if (optimisticUpdate != null) {
                         store.publishReplacingOptimistic(optimisticUpdate, delta)
                     } else {
@@ -269,7 +283,13 @@ open class RelayEnvironment(
     ): Flow<GraphQLResponse> = flow {
         network.subscribe(request.params, variables).collect { response ->
             if (response.data != null) {
-                publishResponse(request, variables, response.data, updater)
+                // Each subscription payload gets a fresh client:local root,
+                // mirroring relay-runtime's requestSubscription.
+                publishResponse(
+                    request, variables, response.data, updater,
+                    rootID = generateUniqueClientID(),
+                    errors = response.errors.orEmpty(),
+                )
             }
             emit(response)
             throwIfErrors(response)
@@ -296,8 +316,10 @@ open class RelayEnvironment(
         variables: Map<String, Any?>,
         data: Map<String, Any?>,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
+        rootID: DataID = ROOT_ID,
+        errors: List<GraphQLError> = emptyList(),
     ) {
-        store.publish(normalizeToDelta(request, variables, data, updater))
+        store.publish(normalizeToDelta(request, variables, data, updater, rootID = rootID, errors = errors))
     }
 
     /**
@@ -311,14 +333,92 @@ open class RelayEnvironment(
         variables: Map<String, Any?>,
         data: Map<String, Any?>,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
+        rootID: DataID = ROOT_ID,
+        errors: List<GraphQLError> = emptyList(),
     ): RecordSource {
         val overlay = OverlayRecordSource(store.getBaseRecordSourceSnapshot())
         val normalizer = RelayResponseNormalizer(overlay)
-        val result = normalizer.normalize(request.operation, variables, data)
+        val result = normalizer.normalize(request.operation, variables, data, rootID = rootID)
+        // Field errors are stored on the owning record as __errors before
+        // handlers/updaters run, mirroring relay-runtime normalization.
+        applyFieldErrors(overlay, rootID, errors)
         val proxy = RecordSourceProxy(overlay, invalidateStore = { store.invalidateStore() })
         applyHandlers(proxy, result.handlePayloads)
         updater?.invoke(proxy, data)
         return overlay.toDeltaRecordSource()
+    }
+
+    /**
+     * Stores GraphQL field errors on their owning records as
+     * `__errors: { <field>: [{message: ...}] }`, mirroring relay-runtime.
+     * Errors without a path, or whose path cannot be resolved to a record
+     * (e.g. the field's parent is null), are not stored; they still surface
+     * through [GraphQLResponseException] per the item-01 error policy.
+     */
+    private fun applyFieldErrors(source: RecordSource, rootID: DataID, errors: List<GraphQLError>) {
+        for (error in errors) {
+            val path = error.path?.takeIf { it.isNotEmpty() } ?: continue
+            val field = path.last() as? String ?: continue
+            val ownerID = resolveOwnerRecordId(source, rootID, path.dropLast(1)) ?: continue
+            val record = source.getForWrite(ownerID) ?: continue
+            // relay-runtime only stores field errors when the field value is
+            // null; an error accompanying non-null partial data is surfaced
+            // but not written to __errors. The __errors key is the storage key.
+            val fieldEntry = record.fields.entries.firstOrNull { (key, _) ->
+                key == field || key.startsWith("$field(")
+            } ?: continue
+            val fieldIsNull = when (val value = fieldEntry.value) {
+                is io.relaykotlin.runtime.store.RecordValue.ScalarValue -> value.value == null
+                is io.relaykotlin.runtime.store.RecordValue.LinkedRecordRef -> value.dataId == null
+                is io.relaykotlin.runtime.store.RecordValue.LinkedRecordListRef -> false
+            }
+            if (!fieldIsNull) continue
+            val errorsKey = fieldEntry.key
+            val existing = (record.getScalar("__errors") as? Map<*, *>)
+                ?.entries
+                ?.associate { (k, v) ->
+                    k.toString() to ((v as? List<*>)?.filterIsInstance<Map<*, *>>()
+                        ?.map { it.entries.associate { (ek, ev) -> ek.toString() to ev } }
+                        ?: emptyList())
+                }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            val fieldErrors = existing[errorsKey]?.toMutableList() ?: mutableListOf()
+            fieldErrors.add(mapOf("message" to error.message))
+            existing[errorsKey] = fieldErrors
+            record.setScalar("__errors", existing)
+        }
+    }
+
+    private fun resolveOwnerRecordId(source: RecordSource, rootID: DataID, path: List<Any>): DataID? {
+        var currentID = rootID
+        var currentList: List<DataID?>? = null
+        for (segment in path) {
+            when (segment) {
+                is Number -> {
+                    val list = currentList ?: return null
+                    currentID = list.getOrNull(segment.toInt()) ?: return null
+                    currentList = null
+                }
+                is String -> {
+                    val record = source.get(currentID) ?: return null
+                    val value = record.fields.entries.firstOrNull { (key, _) ->
+                        key == segment || key.startsWith("$segment(")
+                    }?.value ?: return null
+                    when (value) {
+                        is io.relaykotlin.runtime.store.RecordValue.LinkedRecordRef -> {
+                            currentID = value.dataId ?: return null
+                            currentList = null
+                        }
+                        is io.relaykotlin.runtime.store.RecordValue.LinkedRecordListRef ->
+                            currentList = value.dataIds
+                        is io.relaykotlin.runtime.store.RecordValue.ScalarValue -> return null
+                    }
+                }
+                else -> return null
+            }
+        }
+        return if (currentList == null) currentID else null
     }
 
     private fun applyHandlers(

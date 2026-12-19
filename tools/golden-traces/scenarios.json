@@ -1,0 +1,1241 @@
+{
+  "scenarios": [
+    {
+      "name": "query-basic",
+      "description": "Availability before/after, query execution, fragment subscription snapshots",
+      "steps": [
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "card-p1",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 5,
+            "cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "fragment-update",
+      "description": "Fragment subscribers notified by local update and by refetch with changed data; unrelated record update does not notify",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                },
+                {
+                  "__typename": "Post",
+                  "id": "p9",
+                  "title": "Search Post"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user-card",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "post-card",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p11",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u0",
+              "field": "name",
+              "value": "Renamed Viewer"
+            }
+          ]
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "p10",
+              "field": "title",
+              "value": "Featured Renamed"
+            }
+          ]
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Server Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                },
+                {
+                  "__typename": "Post",
+                  "id": "p9",
+                  "title": "Search Post"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post v2",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Server Viewer"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pagination-merge",
+      "description": "@connection forward merge, duplicate page dedupe, refetch replaces edges",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedPaginationQuery",
+          "variables": {
+            "count": 1,
+            "cursor": "c2"
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p3",
+                      "title": "Third",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c3"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "c3"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedPaginationQuery",
+          "variables": {
+            "count": 1,
+            "cursor": "c2"
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p3",
+                      "title": "Third",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c3"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "c3"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 1,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c1"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mutation-optimistic-rollback",
+      "description": "Optimistic @appendEdge then server success; optimistic then GraphQL errors rollback; @deleteRecord",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "beginMutation",
+          "id": "m1",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "Fourth",
+              "clientMutationId": "cm1"
+            },
+            "connections": [
+              "client:root:__FixturesFeed_feed_connection"
+            ]
+          },
+          "optimisticResponse": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "client:temp-post",
+                  "title": "Fourth (optimistic)",
+                  "status": "DRAFT"
+                },
+                "cursor": null
+              },
+              "post": {
+                "id": "client:temp-post",
+                "title": "Fourth (optimistic)"
+              },
+              "clientMutationId": "cm1"
+            }
+          }
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m1",
+          "payload": {
+            "data": {
+              "createPost": {
+                "postEdge": {
+                  "node": {
+                    "id": "p4",
+                    "title": "Fourth",
+                    "status": "PUBLISHED"
+                  },
+                  "cursor": "c4"
+                },
+                "post": {
+                  "id": "p4",
+                  "title": "Fourth"
+                },
+                "clientMutationId": "cm1"
+              }
+            }
+          }
+        },
+        {
+          "type": "beginMutation",
+          "id": "m2",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "Fifth",
+              "clientMutationId": "cm2"
+            },
+            "connections": [
+              "client:root:__FixturesFeed_feed_connection"
+            ]
+          },
+          "optimisticResponse": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "client:temp-post-2",
+                  "title": "Fifth (optimistic)",
+                  "status": "DRAFT"
+                },
+                "cursor": null
+              },
+              "post": {
+                "id": "client:temp-post-2",
+                "title": "Fifth (optimistic)"
+              },
+              "clientMutationId": "cm2"
+            }
+          }
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m2",
+          "payload": {
+            "data": {
+              "createPost": null
+            },
+            "errors": [
+              {
+                "message": "create failed"
+              }
+            ]
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesDeletePostMutation",
+          "variables": {
+            "input": {
+              "id": "p1",
+              "clientMutationId": "cm3"
+            }
+          },
+          "payload": {
+            "data": {
+              "deletePost": {
+                "deletedPostId": "p1",
+                "clientMutationId": "cm3"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "subscription",
+      "description": "Subscription payloads publish to store and notify fragment subscriber",
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "card-p20",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p20",
+          "variables": {}
+        },
+        {
+          "type": "subscription",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {},
+          "payloads": [
+            {
+              "data": {
+                "postAdded": {
+                  "__typename": "Post",
+                  "id": "p20",
+                  "title": "Sub One",
+                  "status": "PUBLISHED",
+                  "createdAt": null,
+                  "tags": [],
+                  "author": null
+                }
+              }
+            },
+            {
+              "data": {
+                "postAdded": {
+                  "__typename": "Post",
+                  "id": "p20",
+                  "title": "Sub One Updated",
+                  "status": "DRAFT",
+                  "createdAt": null,
+                  "tags": [],
+                  "author": null
+                }
+              }
+            },
+            {
+              "data": {
+                "postAdded": {
+                  "__typename": "Post",
+                  "id": "p21",
+                  "title": "Sub Two",
+                  "status": "PUBLISHED",
+                  "createdAt": null,
+                  "tags": [],
+                  "author": null
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "local-update",
+      "description": "commitLocalUpdate: setValue, createRecord + setLinkedRecord, deleteRecord",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                },
+                {
+                  "__typename": "Post",
+                  "id": "p9",
+                  "title": "Search Post"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "post-card",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p11",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "createRecord",
+              "recordId": "u9",
+              "recordType": "User",
+              "fields": {
+                "id": "u9",
+                "name": "Local Author"
+              }
+            },
+            {
+              "op": "setLinkedRecord",
+              "recordId": "p11",
+              "field": "author",
+              "targetId": "u9"
+            },
+            {
+              "op": "setValue",
+              "recordId": "p11",
+              "field": "title",
+              "value": "Locally Retitled"
+            }
+          ]
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "deleteRecord",
+              "recordId": "p11"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "gc-retain",
+      "description": "Retain protects only the retained operation records from GC (unretained query + subscription records collected); release + GC collects all",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                },
+                {
+                  "__typename": "Post",
+                  "id": "p9",
+                  "title": "Search Post"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "retain",
+          "id": "feed-retain",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "subscription",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {},
+          "payloads": [
+            {
+              "data": {
+                "postAdded": {
+                  "__typename": "Post",
+                  "id": "p20",
+                  "title": "Sub One",
+                  "status": "PUBLISHED",
+                  "createdAt": null,
+                  "tags": [],
+                  "author": null
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "release",
+          "id": "feed-retain"
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "graphql-errors",
+      "description": "GraphQL errors with partial data on query and mutation: partial data published, error messages surfaced",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                },
+                {
+                  "__typename": "Post",
+                  "id": "p9",
+                  "title": "Search Post"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            },
+            "errors": [
+              {
+                "message": "node unavailable",
+                "path": [
+                  "node"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user-card",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "Partial",
+              "clientMutationId": "cm9"
+            },
+            "connections": []
+          },
+          "payload": {
+            "data": {
+              "createPost": {
+                "postEdge": null,
+                "post": {
+                  "id": "p30",
+                  "title": "Partial Post"
+                },
+                "clientMutationId": "cm9"
+              }
+            },
+            "errors": [
+              {
+                "message": "edge append failed",
+                "path": [
+                  "createPost",
+                  "postEdge"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "include-skip",
+      "description": "@include/@skip Condition handling across variable values",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                },
+                {
+                  "__typename": "Post",
+                  "id": "p9",
+                  "title": "Search Post"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user-card-bio",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user-card-nobio",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": false,
+            "avatarSize": 64
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio v2",
+                "__isActor": "User"
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "connection-handlers",
+      "description": "ConnectionHandler createEdge/insertEdgeAfter/deleteNode via local update",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "createRecord",
+              "recordId": "p50",
+              "recordType": "Post",
+              "fields": {
+                "id": "p50",
+                "title": "Inserted",
+                "status": "PUBLISHED",
+                "createdAt": null,
+                "tags": []
+              }
+            }
+          ]
+        },
+        {
+          "type": "connectionOps",
+          "ops": [
+            {
+              "op": "insertEdgeAfter",
+              "parentId": "client:root",
+              "connectionKey": "FixturesFeed_feed",
+              "nodeId": "p50",
+              "edgeType": "PostEdge",
+              "cursor": "c1"
+            }
+          ]
+        },
+        {
+          "type": "connectionOps",
+          "ops": [
+            {
+              "op": "deleteNode",
+              "parentId": "client:root",
+              "connectionKey": "FixturesFeed_feed",
+              "nodeId": "p2"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

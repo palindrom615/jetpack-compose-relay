@@ -1,0 +1,37 @@
+# Official relay-compiler fixtures
+
+This directory pins the **official Meta `relay-compiler` 21.0.1** (matching the
+React Relay v21.0.1 parity baseline) and holds the real artifacts it generates
+for a representative schema + document set. The Kotlin adapter
+(`relay-compiler-adapter`) consumes these committed artifacts in tests instead
+of hand-crafted imitations of the artifact shape.
+
+## Layout
+
+- `package.json` / `package-lock.json` — exact pin `relay-compiler@21.0.1`
+  (`node_modules/` is gitignored, never committed).
+- `schema.graphql` — Node/Actor interfaces, `SearchResult` union, connection
+  types, mutation payloads, enum/input/custom scalar.
+- `relay.config.json` — `src: ./src`, `schema: ./schema.graphql`,
+  `language: javascript`, `artifactDirectory: ./__generated__`.
+- `src/*.js` — GraphQL documents as `graphql` literals (relay-compiler does
+  not accept bare `.graphql` documents; those are schema/extensions only).
+  Coverage: query/fragment/mutation/subscription, `@connection`, `@refetchable`,
+  `@arguments`/`@argumentDefinitions`, `@include`/`@skip`, `@required`,
+  `@catch`, declarative `@appendEdge`/`@deleteRecord`,
+  `@relay(plural: true)`, inline fragments on interface and union.
+- `__generated__/*.graphql.js` — **actual compiler output**, committed.
+  Includes SignedSource tokens, `node.hash`, `params.cacheID`, shared `vN`
+  IIFE variables with `(vN/*:: as any*/)` casts, and
+  `metadata.refetch.operation = require('./…PaginationQuery.graphql')`.
+- `regenerate.sh` — provenance: `npm ci` then
+  `./node_modules/.bin/relay-compiler` in this directory.
+
+## Regenerating
+
+```bash
+tools/relay-compiler-fixtures/regenerate.sh
+```
+
+Requires Node.js + npm and network access to the npm registry for `npm ci`.
+Re-running with unchanged inputs produces byte-identical artifacts.

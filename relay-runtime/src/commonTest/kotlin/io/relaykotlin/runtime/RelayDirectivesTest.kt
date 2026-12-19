@@ -122,7 +122,13 @@ class RelayDirectivesTest {
             HandleFieldPayload(ROOT_ID, "topEdge", "__topEdge", PrependEdgeHandler.HANDLE_NAME, mapOf("connections" to listOf("conn1")), null),
         )
 
-        val edgeIds = source.get("conn1")!!.getLinkedRecordIds("edges")
-        assertEquals(listOf("eTop", "e1", "eNew"), edgeIds)
+        // @appendEdge/@prependEdge clone server edges into the client
+        // connection (conn1:edges:<n>), preserving node order.
+        val edgeIds = source.get("conn1")!!.getLinkedRecordIds("edges")!!
+        assertEquals(
+            listOf("pTop", "p1", "pNew"),
+            edgeIds.map { source.get(it!!)?.getLinkedRecordId("node") },
+        )
+        assertTrue(edgeIds.none { it == "eTop" || it == "eNew" })
     }
 }

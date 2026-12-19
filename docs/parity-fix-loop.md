@@ -13,14 +13,92 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
 - [x] 02 Reader `Condition` so `@include/@skip` fields survive reading
 - [x] 03 Typed codegen fields for `@required/@catch/@client/@relay_resolver`
 - [x] 04 Real relay-compiler JS/TS artifact fixtures; unknown selections fail fast instead of silent drop
-  - Fixtures are hand-crafted to the relay-compiler artifact shape (shared `vN` IIFE vars,
-    `.hash` stamp, Flow/TS wrappers, `params.cacheID`/`metadata`, all selection kinds incl.
-    `TypeDiscriminator`/`abstractKey`/`handleArgs`); no real relay-compiler binary was
-    available, so exact hash/cacheID computation, SignedSource tokens, and shared-variable
-    factoring choices remain unverified against actual compiler output.
+  - Superseded by 04b: the original fixtures were hand-crafted imitations (no real
+    compiler binary had been run); they have been replaced with actual official
+    relay-compiler output. Fail-fast unknown selection/argument handling remains.
+- [x] 04b Official relay-compiler reuse (user-requested; replaces item 04 fixtures)
+  - Official Meta `relay-compiler` **21.0.1** pinned exactly in
+    `tools/relay-compiler-fixtures` (`package.json` + `package-lock.json`,
+    `node_modules/` gitignored). Inputs: `schema.graphql`, `relay.config.json`,
+    `src/*.js` graphql documents covering query/fragment/mutation, `@connection`,
+    `@refetchable`, `@arguments`/`@argumentDefinitions`, `@include`/`@skip`,
+    `@required`, `@catch`, `@appendEdge`/`@deleteRecord`, `@relay(plural: true)`,
+    inline fragments on interface/union. Committed `__generated__/*.graphql.js`
+    (13 artifacts, including the subscription document) is unmodified compiler output; provenance:
+    `tools/relay-compiler-fixtures/regenerate.sh` = `npm ci` +
+    `./node_modules/.bin/relay-compiler` (re-run is byte-identical; also asserted
+    through the runner in `RelayCompilerRunnerTest` when installed).
+  - Pipeline: `RelayCompilerRunner` default command is the version-pinned
+    `npx --yes relay-compiler@21.0.1`; `compileAndGenerate` is the primary path
+    (timeout, captured output, exit-code/error surfacing, working-dir/config
+    handling). Gradle plugin `runRelayCompiler` now defaults to true with
+    `compilerCommand`/`compilerConfigFile`/`compilerWorkingDirectory`/
+    `compilerTimeoutSeconds` properties; missing/empty artifacts fail loudly.
+  - Real output exposed and fixed: `metadata.refetch.operation = require(...)`,
+    refetch `metadata.connection` array with no `@connection` key (recovered from
+    reader `__<key>_connection` field), `params.cacheID` now parsed/emitted,
+    handle storage key is `__<key>_<handle>` (was `__<key>`), codegen `$`
+    escaping in operation text, typed list scalar parsing, sealed `__typename`
+    duplication, normalizer `__typename` intrinsic to records. Note: the real
+    compiler emits no `TypeDiscriminator` for these documents (discriminator is
+    a `__is<Interface>` ScalarField alias + `abstractKey` on InlineFragment).
+  - E2E proof (`OfficialCompilerEndToEndTest`): artifacts -> adapter -> generated
+    Kotlin compiles (K2JVMCompiler) -> runtime query/pagination/@appendEdge/
+    @deleteRecord/interface-union-@skip-@required execution vs fake network.
+  - What remains Kotlin-side and why (full table in `docs/relay-compiler.md`):
+    artifact extraction/parsing (compiler emits JS modules, not a Kotlin AST),
+    Kotlin code generation (compiler typegen targets JS/Flow/TS), and schema SDL
+    parsing only for typed fields/enum/input/possible-types that artifacts do
+    not carry. No GraphQL validation/transform reimplementation.
+  - Verified: verify-compiler 34/34, verify-runtime 116/116,
+    verify-compose-tests 7/7; Gradle plugin main+test sources compile-checked
+    with kotlinc against Gradle 8.14.3 jars (TestKit run unavailable here).
+- [x] 04c Cross-language golden-trace harness (official relay-runtime replay)
+  - `tools/golden-traces` pins official `relay-runtime` **21.0.1** exactly
+    (`package.json` + `package-lock.json`, `node_modules/` gitignored). The Node
+    generator executes scripted scenarios against the real relay-compiler
+    21.0.1 artifacts (no React rendering) and records committed JSON traces:
+    inputs (operation + variables + payload sequence) and per-step
+    canonicalized outputs (normalized store dump, reader/fragment snapshots,
+    subscriber notification set, availability status, surfaced GraphQL error
+    messages, operation result). Regeneration:
+    `tools/golden-traces/regenerate.sh` = `npm ci` + `node generate-traces.js`
+    (byte-identical on re-run). Deterministic IDs/clock: fixed payloads,
+    `gcReleaseBufferSize: 0`, GC held outside explicit `gc` steps, sorted keys,
+    `client:local:<n>` roots renumbered per step. React render/Suspense timing
+    and object identity are explicitly out of scope; semantic outputs only.
+  - Scenarios: `query-basic`, `fragment-update`, `pagination-merge`,
+    `mutation-optimistic-rollback`, `subscription`, `local-update`,
+    `gc-retain`, `graphql-errors`, `include-skip`, `connection-handlers`.
+    `GoldenTraceReplayTest` replays the same inputs through the Kotlin runtime
+    and diffs the same canonicalized outputs.
+  - Divergences found by the harness and fixed: mutation/subscription payloads
+    normalize under fresh `client:local:<n>` roots (not `client:root`);
+    initial `client:root` record; `client:__type:<Type>` type-schema records
+    for abstract inline fragments/`TypeDiscriminator`; reader `__typename`
+    derived from record type, no injected `__typename` for inline fragments,
+    missing fields omitted (JS `undefined`) instead of null; `@appendEdge`/
+    `@prependEdge` clone the server edge into the client connection
+    (`edges:<nextIndex>`, dedupe by node); operation-level availability check
+    (exact operation variables, e.g. `feed(first: 5)` is missing after
+    `feed(first: 2)`); operation-level retain/GC marking (unretained query and
+    subscription records collected while a retained feed operation survives);
+    stored `__errors` for null fields with GraphQL field errors (cleared when
+    the field is republished non-null); sealed `parseData` dispatch falls back
+    to branch-distinctive fields when `__typename` was not selected.
+  - Known canonicalized difference: GraphQL error delivery. JS delivers query
+    errors in the response and mutation errors via
+    `onCompleted(response, errors)`; Kotlin item-01 policy publishes partial
+    data then throws `GraphQLResponseException`. Traces compare surfaced
+    messages and store/snapshot state, not delivery mechanism.
+  - Verified: verify-runtime 116/116, verify-compiler 35/35 (including
+    `GoldenTraceReplayTest` replaying all 10 traces with no divergences),
+    verify-compose-tests 7/7. Gradle TestKit/Android not run in this
+    environment.
 - [x] 05 Abstract inline fragment possible-types handling
   - Match precedence: concrete typename, then `abstractKey` discriminator value
-    (`TypeDiscriminator` writes it during normalization), then AST-carried
+    (normalization writes it as a boolean on the `client:__type:<Type>`
+    type-schema record, matching relay-runtime; see 04c), then AST-carried
     `possibleTypes`, then `PossibleTypesRegistry`; the `"Node"` hardcode is gone.
     Schema parser derives possible types from `implements` (transitive) and `union`;
     codegen emits them onto the AST, generates a `RelayPossibleTypes` registry object,
@@ -103,7 +181,12 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
 - [ ] 15 GraphQL-WS: connectionParams, reconnect, multiplexing, ack timeout, Android connector
 - [ ] 16 Client extension/Relay Resolver parser+codegen+registration model; `@inline`; `useClientQuery`
 - [ ] 17 `@live` / polling equivalent and entrypoint preload equivalent
-- [ ] 18 GC/retention semantics: operation-level retain, dispose scheduling, subscriber/optimistic/in-flight protection
+- [ ] 18 GC/retention semantics: dispose scheduling, subscriber/optimistic/in-flight protection
+  - Operation-level retain/GC marking landed with 04c (retained operations mark
+    only normalization-selected records plus handler-created handle graphs;
+    hand-built operations with no selections fall back to root-graph marking).
+    Remaining: dispose scheduling and protecting subscriber/optimistic/
+    in-flight records from GC.
 - [ ] 19 Integrate or remove OperationTracker/RelayPublishQueue/QueryResponseCache; fix cache clock
 - [ ] 20 Thread safety and request dedup races; snapshot immutability
 - [ ] 21 Mock environment/payload generator gaps; logger events; sample app executable demo

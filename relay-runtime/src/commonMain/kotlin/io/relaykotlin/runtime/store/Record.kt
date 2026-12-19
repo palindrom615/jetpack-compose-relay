@@ -6,6 +6,28 @@ const val ROOT_ID: DataID = "client:root"
 const val ROOT_TYPE: String = "__Root"
 const val CLIENT_ID_PREFIX: String = "client:"
 
+/**
+ * Client record ID generation, mirroring relay-runtime's `generateClientID`:
+ * `<id>:<storageKey>[:<index>]`, prefixed with `client:` unless the ID
+ * already starts with it (so children of `client:root` are
+ * `client:root:feed(first:2)`, not `client:client:root:...`).
+ */
+fun generateClientID(id: DataID, storageKey: String, index: Int? = null): DataID {
+    var key = "$id:$storageKey"
+    if (index != null) key += ":$index"
+    if (!key.startsWith(CLIENT_ID_PREFIX)) key = CLIENT_ID_PREFIX + key
+    return key
+}
+
+private var localIDCounter = 0
+
+/**
+ * Unique client root ID (`client:local:<n>`), mirroring relay-runtime's
+ * `generateUniqueClientID`: mutation and subscription payloads are
+ * normalized under a fresh local root, not the query root `client:root`.
+ */
+fun generateUniqueClientID(): DataID = "${CLIENT_ID_PREFIX}local:${localIDCounter++}"
+
 sealed interface RecordValue {
     data class ScalarValue(val value: Any?) : RecordValue
     data class LinkedRecordRef(val dataId: DataID?) : RecordValue
@@ -143,8 +165,19 @@ object StorageKey {
         return "$fieldName($formattedArgs)"
     }
 
-    fun formatHandle(handleKey: String, filters: Map<String, Any?>? = null): String {
-        val base = "__$handleKey"
+    /**
+     * Handle-field storage key, matching relay-runtime's
+     * `getHandleStorageKey`: `__<key>_<handle>` (e.g. a `@connection(key:
+     * "Feed_feed")` field is read back as `__Feed_feed_connection`, which is
+     * exactly the reader LinkedField name relay-compiler emits), plus any
+     * filter arguments.
+     */
+    fun formatHandle(
+        key: String,
+        handle: String,
+        filters: Map<String, Any?>? = null,
+    ): String {
+        val base = "__${key}_$handle"
         if (filters.isNullOrEmpty()) return base
         val sorted = filters.entries
             .filter { it.value != null }

@@ -39,6 +39,7 @@ class RelayThreadSafetyTest {
             }
         }
         jobs.awaitAll()
-        assertEquals(801, store.getRecordSourceSnapshot().size())
+        // counter + initial client:root + 8 workers * 100 published records
+        assertEquals(802, store.getRecordSourceSnapshot().size())
     }
 }

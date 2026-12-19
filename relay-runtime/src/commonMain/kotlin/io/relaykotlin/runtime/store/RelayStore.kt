@@ -1,6 +1,9 @@
 package io.relaykotlin.runtime.store
 
 import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.query.NormalizationArgument
+import io.relaykotlin.runtime.query.NormalizationSelection
+import io.relaykotlin.runtime.query.matchesInlineFragmentType
 
 fun interface Disposable {
     fun dispose()
@@ -52,11 +55,25 @@ class RelayStore(
 ) {
     private val lock = StoreLock()
     private val baseSource: RecordSource = initialSource
+
+    init {
+        // relay-runtime's store always contains the query root record.
+        if (!baseSource.has(ROOT_ID)) {
+            baseSource.set(
+                ROOT_ID,
+                Record(
+                    ROOT_ID,
+                    ROOT_TYPE,
+                    mutableMapOf("__typename" to RecordValue.ScalarValue(ROOT_TYPE)),
+                ),
+            )
+        }
+    }
     private val optimisticUpdates = mutableListOf<OptimisticUpdate>()
     private val subscribers = mutableSetOf<Subscription>()
     private val subscribersByRecord = mutableMapOf<DataID, MutableSet<Subscription>>()
-    private val retainedRoots = mutableMapOf<DataID, Int>()
-    private val releaseBuffer = ArrayDeque<DataID>()
+    private val retainedOperations = mutableListOf<OperationDescriptor>()
+    private val releaseBuffer = ArrayDeque<OperationDescriptor>()
     private var globalEpoch: Long = 0L
     private var globalInvalidatedAt: Long = -1L
     private val recordPublishedEpoch = mutableMapOf<DataID, Long>()
@@ -179,6 +196,22 @@ class RelayStore(
                             existing.fields[fieldKey] = fieldValue
                             changed = true
                         }
+                        // A republished non-null field clears its stored
+                        // field errors, mirroring RelayModernRecord.merge.
+                        if (fieldKey != "__errors" && !fieldValue.isNullValue()) {
+                            val errors = existing.getScalar("__errors") as? Map<*, *>
+                            if (errors != null && errors.containsKey(fieldKey)) {
+                                val nextErrors = errors.entries
+                                    .filter { it.key.toString() != fieldKey }
+                                    .associate { it.key.toString() to it.value }
+                                if (nextErrors.isEmpty()) {
+                                    existing.fields.remove("__errors")
+                                } else {
+                                    existing.setScalar("__errors", nextErrors)
+                                }
+                                changed = true
+                            }
+                        }
                     }
                     if (changed) {
                         updatedIDs.add(id)
@@ -224,11 +257,27 @@ class RelayStore(
 
     fun check(operation: OperationDescriptor): Availability {
         val snapshot = lookup(operation.root)
-        if (snapshot.isMissingData || snapshot.data == null) {
+        val source = currentSource()
+        val seenRecords = snapshot.seenRecords.toMutableSet()
+        var missing = snapshot.isMissingData || snapshot.data == null
+        if (operation.request.operation.selections.isNotEmpty()) {
+            // relay-runtime DataChecker traverses the operation (normalization)
+            // selections, not only the reader fragment: a fragment spread such
+            // as a @connection pagination fragment can read present data while
+            // the operation field for these exact variables was never fetched
+            // (e.g. feed(first: 5) after feed(first: 2)).
+            missing = checkNormalizationSelections(
+                source = source,
+                dataID = operation.root.dataID,
+                selections = operation.request.operation.selections,
+                variables = resolveOperationVariables(operation),
+                seenRecords = seenRecords,
+            ) || missing
+        }
+        if (missing) {
             return Availability.MISSING
         }
-        val source = currentSource()
-        for (id in snapshot.seenRecords) {
+        for (id in seenRecords) {
             val rec = source.get(id)
             if (rec?.getScalar(INVALIDATED_AT_KEY) == true) {
                 return Availability.STALE
@@ -289,44 +338,325 @@ class RelayStore(
     }
 
     fun retain(operation: OperationDescriptor): Disposable {
-        val rootId = operation.root.dataID
-        releaseBuffer.remove(rootId)
-        retainedRoots[rootId] = (retainedRoots[rootId] ?: 0) + 1
+        releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
+        retainedOperations.add(operation)
         var disposed = false
         return Disposable {
             if (!disposed) {
                 disposed = true
-                val count = (retainedRoots[rootId] ?: 1) - 1
-                if (count <= 0) {
-                    retainedRoots.remove(rootId)
-                    if (gcReleaseBufferSize > 0) {
-                        releaseBuffer.remove(rootId)
-                        releaseBuffer.addLast(rootId)
-                        while (releaseBuffer.size > gcReleaseBufferSize) {
-                            releaseBuffer.removeFirst()
-                        }
+                retainedOperations.remove(operation)
+                if (gcReleaseBufferSize > 0 &&
+                    retainedOperations.none { it.sameRetainIdentityAs(operation) }
+                ) {
+                    releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
+                    releaseBuffer.addLast(operation)
+                    while (releaseBuffer.size > gcReleaseBufferSize) {
+                        releaseBuffer.removeFirst()
                     }
-                } else {
-                    retainedRoots[rootId] = count
                 }
             }
         }
     }
 
+    private fun OperationDescriptor.sameRetainIdentityAs(other: OperationDescriptor): Boolean =
+        root.dataID == other.root.dataID &&
+            request.params.name == other.request.params.name &&
+            variables == other.variables
+
     /**
-     * Mark-and-sweep garbage collection: keeps only records reachable from retained roots
-     * or roots currently protected by the [gcReleaseBufferSize] FIFO buffer.
+     * Mark-and-sweep garbage collection. Retained operations mark only the
+     * records their normalization selections reach (relay-runtime operation
+     * retention), plus handler-created records reachable from a handle field
+     * such as a client @connection record. Operations with no normalization
+     * selections (hand-built descriptors in tests/tools) fall back to marking
+     * the whole linked graph from their root record.
      */
     fun gc() {
         val reachable = mutableSetOf<DataID>()
-        val queue = ArrayDeque<DataID>()
-        for (rootId in retainedRoots.keys + releaseBuffer) {
-            if (baseSource.has(rootId) && !baseSource.isDeleted(rootId)) {
-                reachable.add(rootId)
-                queue.add(rootId)
+        for (operation in retainedOperations + releaseBuffer) {
+            if (operation.request.operation.selections.isEmpty()) {
+                markLinkedGraph(operation.root.dataID, reachable)
+            } else {
+                markNormalizationSelections(
+                    dataID = operation.root.dataID,
+                    selections = operation.request.operation.selections,
+                    variables = resolveOperationVariables(operation),
+                    reachable = reachable,
+                )
             }
         }
+        val toRemove = baseSource.getRecordIDs().filter { it !in reachable }
+        for (id in toRemove) {
+            baseSource.remove(id)
+        }
+    }
 
+    private fun resolveOperationVariables(operation: OperationDescriptor): Map<String, Any?> {
+        val resolved = (operation.root.variables + operation.variables).toMutableMap()
+        for (def in operation.request.operation.argumentDefinitions) {
+            if (!resolved.containsKey(def.name) && def.defaultValue != null) {
+                resolved[def.name] = def.defaultValue
+            }
+        }
+        return resolved
+    }
+
+    private fun resolveNormalizationArgs(
+        args: List<NormalizationArgument>,
+        variables: Map<String, Any?>,
+    ): Map<String, Any?> {
+        if (args.isEmpty()) return emptyMap()
+        return args.associate { arg ->
+            arg.name to when (arg) {
+                is NormalizationArgument.Literal -> arg.value
+                is NormalizationArgument.Variable -> variables[arg.variableName]
+            }
+        }
+    }
+
+    private fun typeRecordValue(source: RecordSource, record: Record, abstractKey: String): Any? =
+        source.get("client:__type:${record.typename}")?.getScalar(abstractKey)
+            ?: record.getScalar(abstractKey)
+
+    /** Returns true when any operation-selected field/record is missing. */
+    private fun checkNormalizationSelections(
+        source: RecordSource,
+        dataID: DataID,
+        selections: List<NormalizationSelection>,
+        variables: Map<String, Any?>,
+        seenRecords: MutableSet<DataID>,
+    ): Boolean {
+        seenRecords.add(dataID)
+        val record = source.get(dataID) ?: return !source.isDeleted(dataID)
+        var missing = false
+        for (selection in selections) {
+            when (selection) {
+                is NormalizationSelection.ScalarField -> {
+                    if (selection.name == "__typename") continue
+                    val args = resolveNormalizationArgs(selection.args, variables)
+                    val key = selection.storageKey ?: StorageKey.format(selection.name, args)
+                    if (!record.fields.containsKey(key)) {
+                        val handled = missingFieldHandlers.firstNotNullOfOrNull {
+                            it.handleScalar(selection.name, args, record, source)
+                        }
+                        if (handled == null) missing = true
+                    }
+                }
+                is NormalizationSelection.LinkedField -> {
+                    val args = resolveNormalizationArgs(selection.args, variables)
+                    val key = selection.storageKey ?: StorageKey.format(selection.name, args)
+                    if (!record.fields.containsKey(key)) {
+                        val handledId = if (!selection.plural) {
+                            missingFieldHandlers.firstNotNullOfOrNull {
+                                it.handleLinked(selection.name, args, record, source)
+                            }
+                        } else {
+                            null
+                        }
+                        if (handledId == null) {
+                            missing = true
+                        } else if (checkNormalizationSelections(
+                                source, handledId, selection.selections, variables, seenRecords,
+                            )
+                        ) {
+                            missing = true
+                        }
+                    } else if (selection.plural) {
+                        for (childId in record.getLinkedRecordIds(key).orEmpty()) {
+                            if (childId != null && checkNormalizationSelections(
+                                    source, childId, selection.selections, variables, seenRecords,
+                                )
+                            ) {
+                                missing = true
+                            }
+                        }
+                    } else {
+                        val childId = record.getLinkedRecordId(key)
+                        if (childId != null && checkNormalizationSelections(
+                                source, childId, selection.selections, variables, seenRecords,
+                            )
+                        ) {
+                            missing = true
+                        }
+                    }
+                }
+                is NormalizationSelection.LinkedHandle -> {
+                    if (selection.key.isNotEmpty()) {
+                        val args = resolveNormalizationArgs(selection.args, variables)
+                        val filterArgs = selection.filters?.associateWith { args[it] }
+                        val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
+                        if (!record.fields.containsKey(handleKey)) {
+                            missing = true
+                        } else {
+                            val sourceSelections = selections
+                                .filterIsInstance<NormalizationSelection.LinkedField>()
+                                .firstOrNull { it.name == selection.name && it.alias == selection.alias }
+                                ?.selections
+                                .orEmpty()
+                            val childId = record.getLinkedRecordId(handleKey)
+                            if (childId != null && checkNormalizationSelections(
+                                    source, childId, sourceSelections, variables, seenRecords,
+                                )
+                            ) {
+                                missing = true
+                            }
+                        }
+                    }
+                }
+                is NormalizationSelection.InlineFragment -> {
+                    val abstractKey = selection.abstractKey
+                    val abstractValue = abstractKey?.let { typeRecordValue(source, record, it) }
+                    if (abstractKey != null) {
+                        seenRecords.add("client:__type:${record.typename}")
+                    }
+                    if (matchesInlineFragmentType(
+                            type = selection.type,
+                            typename = record.typename,
+                            abstractKey = abstractKey,
+                            abstractKeyValue = abstractValue,
+                            possibleTypes = selection.possibleTypes,
+                        )
+                    ) {
+                        if (checkNormalizationSelections(
+                                source, dataID, selection.selections, variables, seenRecords,
+                            )
+                        ) {
+                            missing = true
+                        }
+                    } else if (abstractKey != null && abstractValue == null && record.typename != selection.type) {
+                        // DataChecker: unknown abstract-type membership is missing.
+                        missing = true
+                    }
+                }
+                is NormalizationSelection.TypeDiscriminator -> {
+                    val typeID = "client:__type:${record.typename}"
+                    seenRecords.add(typeID)
+                    if (source.get(typeID)?.fields?.containsKey(selection.abstractKey) != true &&
+                        !record.fields.containsKey(selection.abstractKey)
+                    ) {
+                        missing = true
+                    }
+                }
+                is NormalizationSelection.Condition -> {
+                    val conditionValue = variables[selection.condition] as? Boolean ?: false
+                    if (conditionValue == selection.passingValue &&
+                        checkNormalizationSelections(
+                            source, dataID, selection.selections, variables, seenRecords,
+                        )
+                    ) {
+                        missing = true
+                    }
+                }
+                is NormalizationSelection.ClientExtension -> Unit
+                is NormalizationSelection.ScalarHandle -> Unit
+                is NormalizationSelection.Defer -> {
+                    if (checkNormalizationSelections(
+                            source, dataID, selection.selections, variables, seenRecords,
+                        )
+                    ) {
+                        missing = true
+                    }
+                }
+                is NormalizationSelection.Stream -> {
+                    if (checkNormalizationSelections(
+                            source, dataID, selection.selections, variables, seenRecords,
+                        )
+                    ) {
+                        missing = true
+                    }
+                }
+            }
+        }
+        return missing
+    }
+
+    private fun markNormalizationSelections(
+        dataID: DataID,
+        selections: List<NormalizationSelection>,
+        variables: Map<String, Any?>,
+        reachable: MutableSet<DataID>,
+    ) {
+        val record = baseSource.get(dataID) ?: return
+        reachable.add(dataID)
+        for (selection in selections) {
+            when (selection) {
+                is NormalizationSelection.ScalarField -> Unit
+                is NormalizationSelection.LinkedField -> {
+                    val args = resolveNormalizationArgs(selection.args, variables)
+                    val key = selection.storageKey ?: StorageKey.format(selection.name, args)
+                    if (!record.fields.containsKey(key) && !selection.plural) {
+                        missingFieldHandlers.firstNotNullOfOrNull {
+                            it.handleLinked(selection.name, args, record, baseSource)
+                        }?.let { handledId ->
+                            markNormalizationSelections(handledId, selection.selections, variables, reachable)
+                        }
+                    } else if (selection.plural) {
+                        for (childId in record.getLinkedRecordIds(key).orEmpty()) {
+                            if (childId != null) {
+                                markNormalizationSelections(childId, selection.selections, variables, reachable)
+                            }
+                        }
+                    } else {
+                        record.getLinkedRecordId(key)?.let { childId ->
+                            markNormalizationSelections(childId, selection.selections, variables, reachable)
+                        }
+                    }
+                }
+                is NormalizationSelection.LinkedHandle -> {
+                    if (selection.key.isNotEmpty()) {
+                        val args = resolveNormalizationArgs(selection.args, variables)
+                        val filterArgs = selection.filters?.associateWith { args[it] }
+                        val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
+                        // Handler-created records (client connection, cloned
+                        // edges/pageInfo) are not normalization-selected;
+                        // mark their linked graph from the handle target.
+                        record.getLinkedRecordId(handleKey)?.let { markLinkedGraph(it, reachable) }
+                    }
+                }
+                is NormalizationSelection.InlineFragment -> {
+                    val abstractKey = selection.abstractKey
+                    if (abstractKey != null) {
+                        val typeID = "client:__type:${record.typename}"
+                        if (baseSource.get(typeID) != null) reachable.add(typeID)
+                    }
+                    val abstractValue = abstractKey?.let { typeRecordValue(baseSource, record, it) }
+                    if (matchesInlineFragmentType(
+                            type = selection.type,
+                            typename = record.typename,
+                            abstractKey = abstractKey,
+                            abstractKeyValue = abstractValue,
+                            possibleTypes = selection.possibleTypes,
+                        )
+                    ) {
+                        markNormalizationSelections(dataID, selection.selections, variables, reachable)
+                    }
+                }
+                is NormalizationSelection.TypeDiscriminator -> {
+                    val typeID = "client:__type:${record.typename}"
+                    if (baseSource.get(typeID) != null) reachable.add(typeID)
+                }
+                is NormalizationSelection.Condition -> {
+                    val conditionValue = variables[selection.condition] as? Boolean ?: false
+                    if (conditionValue == selection.passingValue) {
+                        markNormalizationSelections(dataID, selection.selections, variables, reachable)
+                    }
+                }
+                is NormalizationSelection.ClientExtension ->
+                    markNormalizationSelections(dataID, selection.selections, variables, reachable)
+                is NormalizationSelection.ScalarHandle -> Unit
+                is NormalizationSelection.Defer ->
+                    markNormalizationSelections(dataID, selection.selections, variables, reachable)
+                is NormalizationSelection.Stream ->
+                    markNormalizationSelections(dataID, selection.selections, variables, reachable)
+            }
+        }
+    }
+
+    private fun markLinkedGraph(rootId: DataID, reachable: MutableSet<DataID>) {
+        val queue = ArrayDeque<DataID>()
+        if (baseSource.has(rootId) && !baseSource.isDeleted(rootId) && reachable.add(rootId)) {
+            queue.add(rootId)
+        }
         while (queue.isNotEmpty()) {
             val id = queue.removeFirst()
             val record = baseSource.get(id) ?: continue
@@ -334,13 +664,13 @@ class RelayStore(
                 when (value) {
                     is RecordValue.LinkedRecordRef -> {
                         val refId = value.dataId
-                        if (refId != null && reachable.add(refId)) {
+                        if (refId != null && baseSource.get(refId) != null && reachable.add(refId)) {
                             queue.add(refId)
                         }
                     }
                     is RecordValue.LinkedRecordListRef -> {
                         for (refId in value.dataIds) {
-                            if (refId != null && reachable.add(refId)) {
+                            if (refId != null && baseSource.get(refId) != null && reachable.add(refId)) {
                                 queue.add(refId)
                             }
                         }
@@ -348,11 +678,6 @@ class RelayStore(
                     is RecordValue.ScalarValue -> Unit
                 }
             }
-        }
-
-        val toRemove = baseSource.getRecordIDs().filter { it !in reachable }
-        for (id in toRemove) {
-            baseSource.remove(id)
         }
     }
 
@@ -399,6 +724,12 @@ class RelayStore(
                 }
             }
         }
+    }
+
+    private fun RecordValue.isNullValue(): Boolean = when (this) {
+        is RecordValue.ScalarValue -> value == null
+        is RecordValue.LinkedRecordRef -> dataId == null
+        is RecordValue.LinkedRecordListRef -> false
     }
 
     private fun collectNotificationsLocked(updatedIDs: Set<DataID>): List<Pair<(Snapshot) -> Unit, Snapshot>> {

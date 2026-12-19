@@ -23,7 +23,7 @@ flowchart LR
 | --- | --- |
 | `:relay-runtime` | Normalized Store, Mark-and-Sweep GC, Data Masking (`RelayReader`), `RelayResponseNormalizer`, `ConnectionHandler`, `@required`, `@catch`, `@inline`, `ClientExtension`, `@defer`/`@stream`, `OperationTracker`, `MissingFieldHandler`, HTTP & `graphql-ws` transports, Offline Persistence |
 | `:relay-compose` | `RelayEnvironmentProvider`, `useLazyLoadQuery`, `useFragment`, `usePluralFragment`, `usePaginationFragment`, `useRefetchableFragment`, `loadQuery`/`usePreloadedQuery`, `useMutation`, `useSubscription` |
-| `:relay-compiler-adapter` | Parses Meta `relay-compiler` JS/JSON artifacts + GraphQL SDL schemas and generates type-safe Kotlin models with compile-time Data Masking (`FragmentRef`) |
+| `:relay-compiler-adapter` | Invokes the official Meta `relay-compiler` (pinned 21.0.1), parses its JS/TS/JSON artifacts + GraphQL SDL schemas, and generates type-safe Kotlin models with compile-time Data Masking (`FragmentRef`) |
 | `:relay-gradle-plugin` | Gradle plugin (`id("io.relaykotlin")`) with `@CacheableTask` (`generateRelayKotlin`) and automatic Kotlin source-set wiring |
 | `:sample-app` | Executable Compose sample app demonstrating `useLazyLoadQuery`, `useFragment`, and optimistic `useMutation` |
 
@@ -40,9 +40,25 @@ relay {
     packageName.set("com.example.graphql.generated")
     schemaFile.set(layout.projectDirectory.file("schema.graphql"))
     artifactDirectory.set(layout.projectDirectory.dir("__generated__"))
-    runRelayCompiler.set(false) // set true to invoke Meta relay-compiler automatically
+    // Primary path (default): invoke the official Meta relay-compiler,
+    // version-pinned as `npx --yes relay-compiler@21.0.1`, before Kotlin
+    // codegen. Requires Node.js and a relay.config.json (see below).
+    // Set runRelayCompiler.set(false) only for pre-generated artifacts,
+    // and compilerCommand to a project-local binary when you pin
+    // relay-compiler in your own package.json.
 }
 ```
+
+GraphQL documents, validation, and transforms (`@connection`, `@refetchable`,
+`@arguments`, `@required`, `@catch`, declarative mutation directives, …) are
+handled by the **official relay-compiler**, not reimplemented in Kotlin: write
+documents as `graphql` literals, add a `relay.config.json`
+(`src`, `schema`, `artifactDirectory` matching `relay.artifactDirectory`
+above), and `generateRelayKotlin` runs the compiler and translates its
+artifacts to Kotlin. What remains Kotlin-side is artifact parsing, Kotlin
+code generation, and schema SDL reading for typed fields / possible types
+(which artifacts do not carry). A pinned, runnable example lives in
+[`tools/relay-compiler-fixtures`](./tools/relay-compiler-fixtures).
 
 ### 2. Configure `RelayEnvironment`
 
@@ -133,6 +149,8 @@ println(env.store.dumpDebugString())
 
 ## Documentation
 
+- [Official relay-compiler reuse](docs/relay-compiler.md) — pinned compiler pipeline, fixtures, what remains Kotlin-side
+- [Cross-language golden traces](tools/golden-traces/README.md) — official relay-runtime 21.0.1 traces replayed against the Kotlin runtime
 - [Getting Started](docs/getting-started.md) — Maven Central (`io.github.palindrom615.relay:relay-compose:0.1.0`), Gradle Plugin & `RelayEnvironment` setup
 - [Compose Hooks Guide](docs/compose-hooks-guide.md) — `useLazyLoadQuery`, `useFragment`, `usePaginationFragment`, `useMutation`, `useSubscription`
 - [Testing, `@Preview` & Debugging](docs/testing-and-previews.md) — `RelayMockEnvironment`, `MockPayloadGenerator`, `dumpDebugString()`

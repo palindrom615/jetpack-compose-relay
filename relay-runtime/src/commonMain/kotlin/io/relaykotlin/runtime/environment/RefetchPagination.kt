@@ -1,5 +1,6 @@
 package io.relaykotlin.runtime.environment
 
+import io.relaykotlin.runtime.handlers.ConnectionHandler
 import io.relaykotlin.runtime.query.FragmentRef
 import io.relaykotlin.runtime.query.PaginationMetadata
 import io.relaykotlin.runtime.query.RelayPaginationFragment
@@ -133,8 +134,23 @@ fun paginationState(
 
     val endCursor = (pageInfo?.getScalar("endCursor") as? String) ?: lastEdgeCursor
     val startCursor = (pageInfo?.getScalar("startCursor") as? String) ?: firstEdgeCursor
-    val hasNext = (pageInfo?.getScalar("hasNextPage") as? Boolean) ?: (endCursor != null)
-    val hasPreviousRaw = (pageInfo?.getScalar("hasPreviousPage") as? Boolean) ?: (startCursor != null)
+    // The connection handler clones pageInfo with hasNextPage=false /
+    // endCursor=null defaults (relay-runtime behavior), so "pageInfo never
+    // fetched" is indistinguishable from those defaults except that edges
+    // exist while endCursor is still null; only then fall back to cursors.
+    val pageInfoFetched = pageInfo?.getScalar("endCursor") != null ||
+        pageInfo?.getScalar("startCursor") != null ||
+        edgeIds.isEmpty()
+    val hasNext = if (pageInfoFetched) {
+        (pageInfo?.getScalar("hasNextPage") as? Boolean) ?: (endCursor != null)
+    } else {
+        endCursor != null
+    }
+    val hasPreviousRaw = if (pageInfoFetched) {
+        (pageInfo?.getScalar("hasPreviousPage") as? Boolean) ?: (startCursor != null)
+    } else {
+        startCursor != null
+    }
     val hasPrevious = hasPreviousRaw &&
         meta.backwardCountVariable != null && meta.backwardCursorVariable != null
     return PaginationState(hasNext, hasPrevious, endCursor, startCursor)
@@ -147,7 +163,7 @@ private fun findConnectionRecord(
 ): Record? {
     // Client connection record written by ConnectionHandler under the handle key
     // (exact, or with filter arguments: "__key(filter:...)").
-    val handleBase = StorageKey.formatHandle(meta.connectionKey)
+    val handleBase = StorageKey.formatHandle(meta.connectionKey, ConnectionHandler.HANDLE_NAME)
     val handleKeys = listOf(handleBase) + parent.fields.keys.filter {
         it.startsWith("$handleBase(")
     }
@@ -158,7 +174,7 @@ private fun findConnectionRecord(
     var current: Record = parent
     for (segment in meta.connectionPath) {
         val nextId = current.getLinkedRecordId(segment)
-            ?: current.getLinkedRecordId(StorageKey.formatHandle(meta.connectionKey))
+            ?: current.getLinkedRecordId(StorageKey.formatHandle(meta.connectionKey, ConnectionHandler.HANDLE_NAME))
             ?: return null
         current = get(nextId) ?: return null
     }

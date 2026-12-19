@@ -43,8 +43,8 @@ class RelayRuntimeSpecTest {
             StorageKey.format("posts", mapOf("first" to 10, "after" to "c1", "ignored" to null)),
         )
         assertEquals(
-            "__Feed_posts(order:\"NEW\")",
-            StorageKey.formatHandle("Feed_posts", mapOf("order" to "NEW")),
+            "__Feed_posts_connection(order:\"NEW\")",
+            StorageKey.formatHandle("Feed_posts", "connection", mapOf("order" to "NEW")),
         )
     }
 
@@ -251,7 +251,7 @@ class RelayRuntimeSpecTest {
             selections = listOf(
                 ReaderSelection.LinkedField(
                     name = "posts",
-                    storageKey = "__Feed_posts",
+                    storageKey = "__Feed_posts_connection",
                     selections = listOf(
                         ReaderSelection.LinkedField(
                             name = "edges",

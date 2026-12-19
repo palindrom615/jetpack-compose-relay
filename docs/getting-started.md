@@ -22,7 +22,11 @@ relay {
     packageName.set("com.example.graphql.generated")
     schemaFile.set(layout.projectDirectory.file("schema.graphql"))
     artifactDirectory.set(layout.projectDirectory.dir("__generated__"))
-    runRelayCompiler.set(false) // set true to invoke Meta relay-compiler before codegen
+    // Default primary path: invoke the official Meta relay-compiler
+    // (`npx --yes relay-compiler@21.0.1`) before Kotlin codegen.
+    // Requires Node.js + relay.config.json. Set runRelayCompiler.set(false)
+    // only when artifacts are pre-generated/committed, or compilerCommand
+    // to listOf("./node_modules/.bin/relay-compiler") for a project-local pin.
 }
 ```
 

@@ -96,7 +96,11 @@ class RecordSourceProxy(
     }
 
     fun create(dataID: DataID, typename: String): RecordProxy {
-        val record = Record(dataID, typename)
+        val record = Record(
+            dataID,
+            typename,
+            mutableMapOf("__typename" to RecordValue.ScalarValue(typename)),
+        )
         source.set(dataID, record)
         return RecordProxy(source, record)
     }
@@ -167,13 +171,24 @@ class RelayResponseNormalizer(
         data: Map<String, Any?>,
         variables: Map<String, Any?>,
     ) {
+        // __typename is intrinsic to the record (relay-runtime stores it on
+        // every record): a payload that did not select it (e.g. a mutation
+        // returning a node a query fragment reads __typename on) must not
+        // leave it missing/null.
+        if (record.typename.isNotEmpty() && record.typename != "Unknown") {
+            record.setScalar("__typename", record.typename)
+        }
         for (selection in selections) {
             when (selection) {
                 is NormalizationSelection.ScalarField -> {
                     val value = data[selection.responseKey]
                     val storageKey = selection.storageKey
                         ?: StorageKey.format(selection.name, resolveArgs(selection.args, variables))
-                    record.setScalar(storageKey, value)
+                    if (selection.name == "__typename" && value == null) {
+                        record.setScalar(storageKey, record.typename)
+                    } else {
+                        record.setScalar(storageKey, value)
+                    }
                 }
 
                 is NormalizationSelection.LinkedField -> {
@@ -191,7 +206,7 @@ class RelayResponseNormalizer(
                                 if (item == null) {
                                     null
                                 } else {
-                                    val childId = resolveDataID(item, "${record.id}:$storageKey:$index")
+                                    val childId = resolveDataID(item, record.id, storageKey, index)
                                     val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
                                     val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
                                         recordSource.set(childId, it)
@@ -208,7 +223,7 @@ class RelayResponseNormalizer(
                         if (item == null) {
                             record.setLinkedRecordId(storageKey, null)
                         } else {
-                            val childId = resolveDataID(item, "${record.id}:$storageKey")
+                            val childId = resolveDataID(item, record.id, storageKey)
                             val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
                             val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
                                 recordSource.set(childId, it)
@@ -223,7 +238,7 @@ class RelayResponseNormalizer(
                     val args = resolveArgs(selection.args, variables)
                     val fieldKey = StorageKey.format(selection.name, args)
                     val filterArgs = selection.filters?.associateWith { args[it] }
-                    val handleKey = StorageKey.formatHandle(selection.key, filterArgs)
+                    val handleKey = StorageKey.formatHandle(selection.key, selection.handle, filterArgs)
                     handlePayloads.add(
                         HandleFieldPayload(
                             dataID = record.id,
@@ -241,6 +256,9 @@ class RelayResponseNormalizer(
 
                 is NormalizationSelection.InlineFragment -> {
                     val typename = (data["__typename"] as? String) ?: record.typename
+                    if (selection.abstractKey != null) {
+                        writeTypeRecord(typename, selection.abstractKey, data.containsKey(selection.abstractKey))
+                    }
                     if (matchesInlineFragmentType(
                             type = selection.type,
                             typename = typename,
@@ -254,12 +272,14 @@ class RelayResponseNormalizer(
                 }
 
                 is NormalizationSelection.TypeDiscriminator -> {
-                    // Abstract-type discriminator (e.g. __isNode): persist the
-                    // payload value so inline fragments on interfaces/unions
-                    // can match against it in the reader/normalizer.
-                    if (data.containsKey(selection.abstractKey)) {
-                        record.setScalar(selection.abstractKey, data[selection.abstractKey])
-                    }
+                    // relay-runtime: discriminator state lives on the type
+                    // record client:__type:<TypeName> as a boolean, not on
+                    // the data record.
+                    writeTypeRecord(
+                        record.typename,
+                        selection.abstractKey,
+                        data.containsKey(selection.abstractKey),
+                    )
                 }
 
                 is NormalizationSelection.Condition -> {
@@ -287,7 +307,7 @@ class RelayResponseNormalizer(
                         val value = data[selection.responseKey]
                         record.setScalar(fieldKey, value)
                         val filterArgs = selection.filters?.associateWith { args[it] }
-                        val handleKey = StorageKey.formatHandle(selection.key.ifEmpty { selection.name }, filterArgs)
+                        val handleKey = StorageKey.formatHandle(selection.key.ifEmpty { selection.name }, selection.handle, filterArgs)
                         handlePayloads.add(
                             HandleFieldPayload(
                                 dataID = record.id,
@@ -313,14 +333,28 @@ class RelayResponseNormalizer(
         }
     }
 
-    private fun resolveDataID(item: Map<String, Any?>, fallbackClientId: String): DataID {
+    private fun writeTypeRecord(typename: String, abstractKey: String, implementsInterface: Boolean) {
+        if (typename.isEmpty() || typename == "Unknown") return
+        val typeID = "client:__type:$typename"
+        val typeRecord = recordSource.getForWrite(typeID) ?: Record(
+            typeID,
+            "__TypeSchema",
+            mutableMapOf("__typename" to RecordValue.ScalarValue("__TypeSchema")),
+        ).also { recordSource.set(typeID, it) }
+        typeRecord.setScalar(abstractKey, implementsInterface)
+    }
+
+    private fun resolveDataID(
+        item: Map<String, Any?>,
+        parentID: DataID,
+        storageKey: String,
+        index: Int? = null,
+    ): DataID {
         val rawId = item["id"]
         return if (rawId is String && rawId.isNotEmpty()) {
             rawId
-        } else if (fallbackClientId.startsWith(CLIENT_ID_PREFIX)) {
-            fallbackClientId
         } else {
-            "$CLIENT_ID_PREFIX$fallbackClientId"
+            generateClientID(parentID, storageKey, index)
         }
     }
 

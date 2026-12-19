@@ -13,6 +13,8 @@ data class RequestParameters(
     val operationKind: OperationKind,
     val id: String? = null,
     val text: String? = null,
+    /** relay-compiler `params.cacheID` (md5 of the operation text); null for hand-built requests. */
+    val cacheID: String? = null,
 )
 
 data class ConcreteRequest(
@@ -375,6 +377,7 @@ fun matchesInlineFragmentType(
     possibleTypes: Set<String> = emptySet(),
 ): Boolean {
     if (typename == type) return true
+    if (abstractKey != null && abstractKeyValue is Boolean) return abstractKeyValue
     if (abstractKey != null && abstractKeyValue != null) return true
     if (typename in possibleTypes) return true
     if (typename in PossibleTypesRegistry.possibleTypesFor(type)) return true

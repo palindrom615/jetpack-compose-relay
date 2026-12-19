@@ -79,7 +79,9 @@ class RelayAbstractInlineFragmentTest {
         )
         val record = result.recordSource.get("u1")
         assertNotNull(record)
-        assertEquals("User", record.getScalar("__isNode"))
+        // Discriminator state lives on the type-schema record, not the data record.
+        assertEquals(null, record.getScalar("__isNode"))
+        assertEquals(true, result.recordSource.get("client:__type:User")?.getScalar("__isNode"))
         assertEquals("u1", record.getScalar("id"))
 
         val frag = nodeFragment(

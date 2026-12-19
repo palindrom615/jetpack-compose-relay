@@ -47,9 +47,16 @@ object AppendEdgeHandler : Handler {
         val edge = record.getLinkedRecordByStorageKey(payload.fieldKey) ?: return
         @Suppress("UNCHECKED_CAST")
         val connectionIDs = payload.args["connections"] as? List<DataID> ?: return
+        val serverNodeID = edge.getLinkedRecordId("node")
         for (connID in connectionIDs) {
             val connection = store.get(connID) ?: continue
-            ConnectionHandler.insertEdgeAfter(connection, edge)
+            // relay-runtime clones the server edge into the client
+            // connection (edges:<nextIndex>) and skips nodes already present.
+            val alreadyPresent = connection.getLinkedRecords("edges").orEmpty()
+                .any { it?.getLinkedRecordId("node") == serverNodeID && serverNodeID != null }
+            if (alreadyPresent) continue
+            val clientEdge = ConnectionHandler.buildConnectionEdge(store, connection, edge)
+            ConnectionHandler.insertEdgeAfter(connection, clientEdge)
         }
     }
 }
@@ -65,9 +72,16 @@ object PrependEdgeHandler : Handler {
         val edge = record.getLinkedRecordByStorageKey(payload.fieldKey) ?: return
         @Suppress("UNCHECKED_CAST")
         val connectionIDs = payload.args["connections"] as? List<DataID> ?: return
+        val serverNodeID = edge.getLinkedRecordId("node")
         for (connID in connectionIDs) {
             val connection = store.get(connID) ?: continue
-            ConnectionHandler.insertEdgeBefore(connection, edge)
+            // relay-runtime clones the server edge into the client
+            // connection (edges:<nextIndex>) and skips nodes already present.
+            val alreadyPresent = connection.getLinkedRecords("edges").orEmpty()
+                .any { it?.getLinkedRecordId("node") == serverNodeID && serverNodeID != null }
+            if (alreadyPresent) continue
+            val clientEdge = ConnectionHandler.buildConnectionEdge(store, connection, edge)
+            ConnectionHandler.insertEdgeBefore(connection, clientEdge)
         }
     }
 }

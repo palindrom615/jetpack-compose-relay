@@ -116,7 +116,7 @@ class PaginationRefetchTest {
                             ReaderSelection.ScalarField("id"),
                             ReaderSelection.LinkedField(
                                 name = "posts",
-                                storageKey = "__Feed_posts",
+                                storageKey = "__Feed_posts_connection",
                                 selections = listOf(
                                     ReaderSelection.LinkedField(
                                         name = "edges",
@@ -155,7 +155,7 @@ class PaginationRefetchTest {
             selections = listOf(
                 ReaderSelection.LinkedField(
                     name = "posts",
-                    storageKey = "__Feed_posts",
+                    storageKey = "__Feed_posts_connection",
                     selections = listOf(
                         ReaderSelection.LinkedField(
                             name = "edges",
@@ -181,7 +181,7 @@ class PaginationRefetchTest {
     }
 
     private val fragmentRef: FragmentRef<List<String>> =
-        DefaultFragmentRef("u1", mapOf("Feed_posts" to emptyMap()))
+        DefaultFragmentRef("u1", mapOf("Feed_posts" to mapOf("count" to 1)))
 
     private inner class Fixture(
         var includePageInfo: Boolean = true,

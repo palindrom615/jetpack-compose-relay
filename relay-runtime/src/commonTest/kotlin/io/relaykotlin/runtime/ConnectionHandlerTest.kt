@@ -51,7 +51,7 @@ class ConnectionHandlerTest {
             HandleFieldPayload(
                 dataID = ROOT_ID,
                 fieldKey = "friends(first:2)",
-                handleKey = "__Friends_friends",
+                handleKey = "__Friends_friends_connection",
                 handle = ConnectionHandler.HANDLE_NAME,
                 args = mapOf("first" to 2),
                 filters = null,
@@ -108,7 +108,7 @@ class ConnectionHandlerTest {
             HandleFieldPayload(
                 dataID = ROOT_ID,
                 fieldKey = "friends(before:\"c1\",last:2)",
-                handleKey = "__Friends_friends",
+                handleKey = "__Friends_friends_connection",
                 handle = ConnectionHandler.HANDLE_NAME,
                 args = mapOf("last" to 2, "before" to "c1"),
                 filters = null,

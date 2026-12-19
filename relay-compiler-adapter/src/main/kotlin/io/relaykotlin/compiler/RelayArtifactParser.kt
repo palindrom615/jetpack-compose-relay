@@ -67,9 +67,10 @@ object RelayArtifactParser {
             "Request" -> ParsedRelayArtifact.RequestArtifact(parseConcreteRequest(root))
             "Fragment" -> {
                 val meta = root["metadata"]?.takeUnless { it is JsonNull }?.jsonObject
+                val fragment = parseReaderFragment(root, "fragment artifact")
                 ParsedRelayArtifact.FragmentArtifact(
-                    fragment = parseReaderFragment(root, "fragment artifact"),
-                    refetchMetadata = parseRefetchMetadata(meta),
+                    fragment = fragment,
+                    refetchMetadata = parseRefetchMetadata(meta, fragment.selections),
                     isPlural = meta?.get("plural")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
                     isInline = meta?.get("inline")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
                 )
@@ -123,6 +124,7 @@ object RelayArtifactParser {
             operationKind = opKind,
             id = paramsObj.optString("id"),
             text = paramsObj.optString("text"),
+            cacheID = paramsObj.optString("cacheID"),
         )
         val operation = parseNormalizationOperation(obj.reqObject("operation", "Request '$name'"), "operation of Request '$name'")
         val fragment = parseReaderFragment(obj.reqObject("fragment", "Request '$name'"), "fragment of Request '$name'")
@@ -254,16 +256,53 @@ object RelayArtifactParser {
         }
     }
 
-    private fun parseRefetchMetadata(metadata: JsonObject?): ParsedRefetchMetadata? {
+    /**
+     * Real relay-compiler fragment metadata (21.0.1):
+     * ```
+     * "metadata": {
+     *   "connection": [{"count": "count", "cursor": "cursor",
+     *                   "direction": "forward", "path": ["feed"]}],
+     *   "refetch": {
+     *     "connection": {"forward": {"count": "count", "cursor": "cursor"},
+     *                    "backward": null, "path": ["feed"]},
+     *     "fragmentPathInResult": [],
+     *     "operation": require('./FeedPaginationQuery.graphql')
+     *   }
+     * }
+     * ```
+     * The extractor reduces the `require(...)` to the file name. The
+     * `@connection(key:)` value itself is not in the metadata; it is
+     * recovered from the reader selections, where the connection field is
+     * emitted as a LinkedField named `__<key>_connection` aliased to the
+     * last path segment.
+     */
+    private fun parseRefetchMetadata(
+        metadata: JsonObject?,
+        selections: List<ReaderSelection>,
+    ): ParsedRefetchMetadata? {
         val refetch = metadata?.get("refetch")?.takeUnless { it is JsonNull }?.jsonObject ?: return null
         val opName = refetch.optString("operation")?.removeSuffix(".graphql") ?: return null
         val connObj = refetch["connection"]?.takeUnless { it is JsonNull }?.jsonObject
-        val pagination = if (connObj != null) {
-            val path = connObj["path"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
-            val forward = connObj["forward"]?.takeUnless { it is JsonNull }?.jsonObject
-            val backward = connObj["backward"]?.takeUnless { it is JsonNull }?.jsonObject
+        // metadata.connection is an array in real output; tolerate an object too.
+        val connList = metadata["connection"]?.takeUnless { it is JsonNull }?.let { el ->
+            when (el) {
+                is JsonArray -> el.map { it.jsonObject }
+                is JsonObject -> listOf(el)
+                else -> emptyList()
+            }
+        }.orEmpty()
+        val pagination = if (connObj != null || connList.isNotEmpty()) {
+            val path = connObj?.get("path")?.jsonArray?.map { it.jsonPrimitive.content }
+                ?: connList.firstOrNull()?.get("path")?.jsonArray?.map { it.jsonPrimitive.content }
+                ?: emptyList()
+            val forward = connObj?.get("forward")?.takeUnless { it is JsonNull }?.jsonObject
+                ?: connList.firstOrNull { it.optString("direction") != "backward" }
+            val backward = connObj?.get("backward")?.takeUnless { it is JsonNull }?.jsonObject
+                ?: connList.firstOrNull { it.optString("direction") == "backward" }
             PaginationMetadata(
-                connectionKey = connObj.optString("key") ?: path.joinToString("_"),
+                connectionKey = connObj?.optString("key")
+                    ?: findConnectionKey(selections, path.lastOrNull())
+                    ?: path.joinToString("_"),
                 countVariable = forward?.optString("count") ?: "count",
                 cursorVariable = forward?.optString("cursor") ?: "cursor",
                 backwardCountVariable = backward?.optString("count"),
@@ -274,6 +313,34 @@ object RelayArtifactParser {
             null
         }
         return ParsedRefetchMetadata(refetchQueryName = opName, pagination = pagination)
+    }
+
+    /** `__<key>_connection` reader LinkedField (alias = response key) -> `<key>`. */
+    private fun findConnectionKey(selections: List<ReaderSelection>, alias: String?): String? {
+        for (sel in selections) {
+            when (sel) {
+                is ReaderSelection.LinkedField -> {
+                    if (sel.name.startsWith("__") && sel.name.endsWith("_connection") &&
+                        (alias == null || sel.alias == alias || sel.responseKey == alias)
+                    ) {
+                        return sel.name.removePrefix("__").removeSuffix("_connection")
+                    }
+                    findConnectionKey(sel.selections, alias)?.let { return it }
+                }
+                is ReaderSelection.InlineFragment ->
+                    findConnectionKey(sel.selections, alias)?.let { return it }
+                is ReaderSelection.Condition ->
+                    findConnectionKey(sel.selections, alias)?.let { return it }
+                is ReaderSelection.ClientExtension ->
+                    findConnectionKey(sel.selections, alias)?.let { return it }
+                is ReaderSelection.RequiredField ->
+                    findConnectionKey(listOf(sel.field), alias)?.let { return it }
+                is ReaderSelection.CatchField ->
+                    findConnectionKey(listOf(sel.field), alias)?.let { return it }
+                else -> Unit
+            }
+        }
+        return null
     }
 
     private fun parseReaderArg(obj: JsonObject, ctx: String): ReaderArgument {

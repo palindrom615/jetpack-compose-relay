@@ -18,6 +18,9 @@ class RelayGradlePlugin : Plugin<Project> {
             task.schemaFile.set(extension.schemaFile)
             task.runRelayCompiler.set(extension.runRelayCompiler)
             task.compilerCommand.set(extension.compilerCommand)
+            task.compilerConfigFile.set(extension.compilerConfigFile)
+            task.compilerWorkingDirectory.set(extension.compilerWorkingDirectory)
+            task.compilerTimeoutSeconds.set(extension.compilerTimeoutSeconds)
         }
 
         // Wire generated directory into Kotlin source sets (commonMain for KMP, main for Kotlin JVM)

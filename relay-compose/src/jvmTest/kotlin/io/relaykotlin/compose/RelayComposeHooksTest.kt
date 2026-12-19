@@ -173,7 +173,7 @@ class RelayComposeHooksTest {
                 selections = listOf(
                     ReaderSelection.LinkedField(
                         name = "posts",
-                        storageKey = "__Feed_posts",
+                        storageKey = "__Feed_posts_connection",
                         selections = listOf(
                             ReaderSelection.LinkedField(
                                 name = "edges",

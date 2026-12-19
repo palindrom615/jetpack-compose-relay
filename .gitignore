@@ -5,3 +5,8 @@ build/
 *.iml
 .DS_Store
 local.properties
+
+# Official relay-compiler fixture tooling (see tools/relay-compiler-fixtures)
+tools/relay-compiler-fixtures/node_modules/
+# Cross-language golden-trace tooling (see tools/golden-traces)
+tools/golden-traces/node_modules/

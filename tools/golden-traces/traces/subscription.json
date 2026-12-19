@@ -1,0 +1,166 @@
+{
+  "scenario": "subscription",
+  "description": "Subscription payloads publish to store and notify fragment subscriber",
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "card-p20",
+        "artifact": "FixturesPostCard_post",
+        "recordId": "p20",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "card-p20": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscription",
+        "artifact": "FixturesPostAddedSubscription",
+        "variables": {},
+        "payloads": [
+          {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p20",
+                "title": "Sub One",
+                "status": "PUBLISHED",
+                "createdAt": null,
+                "tags": [],
+                "author": null
+              }
+            }
+          },
+          {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p20",
+                "title": "Sub One Updated",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": null
+              }
+            }
+          },
+          {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p21",
+                "title": "Sub Two",
+                "status": "PUBLISHED",
+                "createdAt": null,
+                "tags": [],
+                "author": null
+              }
+            }
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p20"
+            }
+          },
+          "client:local:1": {
+            "__id": "client:local:1",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p20"
+            }
+          },
+          "client:local:2": {
+            "__id": "client:local:2",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p21"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          },
+          "p20": {
+            "__id": "p20",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p20",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Sub One Updated"
+          },
+          "p21": {
+            "__id": "p21",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p21",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Sub Two"
+          }
+        },
+        "snapshots": {
+          "card-p20": {
+            "data": {
+              "author": null,
+              "createdAt": null,
+              "id": "p20",
+              "status": "DRAFT",
+              "tags": [],
+              "title": "Sub One Updated"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "card-p20"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "postAdded": {
+              "__fragments": [
+                "FixturesPostCard_post"
+              ],
+              "__id": "p21",
+              "id": "p21",
+              "status": "PUBLISHED",
+              "title": "Sub Two"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": 3
+      }
+    }
+  ]
+}

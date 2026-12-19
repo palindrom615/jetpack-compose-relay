@@ -181,6 +181,7 @@ object KotlinCodeGenerator {
             appendLine("            operationKind = OperationKind.${request.params.operationKind.name},")
             appendLine("            id = ${quoteOrNull(request.params.id)},")
             appendLine("            text = ${quoteOrNull(request.params.text)},")
+            appendLine("            cacheID = ${quoteOrNull(request.params.cacheID)},")
             appendLine("        ),")
             appendLine("        operation = NormalizationOperation(")
             appendLine("            name = ${quote(request.operation.name)},")
@@ -205,6 +206,9 @@ object KotlinCodeGenerator {
         }
     }
 
+    private fun ReaderSelection.isTypenameScalar(): Boolean =
+        this is ReaderSelection.ScalarField && name == "__typename" && alias == null
+
     private fun nullableType(type: String): String =
         if (type.endsWith("?")) type else "$type?"
 
@@ -217,7 +221,7 @@ object KotlinCodeGenerator {
     }
 
     /** A generated typed property plus its `parseData` constructor argument. */
-    private data class TypedField(val prop: String, val parseArg: String)
+    private data class TypedField(val prop: String, val parseArg: String, val responseKey: String = "")
 
     /**
      * Collects typed fields for [selections], unwrapping the directive
@@ -389,6 +393,7 @@ object KotlinCodeGenerator {
         return TypedField(
             prop = "val $responseKey: $type",
             parseArg = "$responseKey = $parseExpr",
+            responseKey = responseKey,
         )
     }
 
@@ -434,7 +439,9 @@ object KotlinCodeGenerator {
         nestedClasses: MutableList<String>,
         schema: GraphQLSchema?,
     ): String {
-        val commonSelections = selections.filter { it !is ReaderSelection.InlineFragment }
+        val commonSelections = selections.filter {
+            it !is ReaderSelection.InlineFragment && !it.isTypenameScalar()
+        }
         val (commonFields, _) = collectTypedFields(
             className, parentType, commonSelections, rawVar = "raw",
             nestedClasses = nestedClasses, schema = schema,
@@ -447,7 +454,9 @@ object KotlinCodeGenerator {
         }
         for (inlineFrag in inlineFragments) {
             val (subFields, _) = collectTypedFields(
-                className, inlineFrag.type, inlineFrag.selections, rawVar = "raw",
+                className, inlineFrag.type,
+                inlineFrag.selections.filter { !it.isTypenameScalar() },
+                rawVar = "raw",
                 nestedClasses = nestedClasses, schema = schema,
             )
             val subProps = mutableListOf(
@@ -477,7 +486,9 @@ object KotlinCodeGenerator {
     ): String {
         val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
         if (inlineFragments.isNotEmpty()) {
-            val commonSelections = selections.filter { it !is ReaderSelection.InlineFragment }
+            val commonSelections = selections.filter {
+                it !is ReaderSelection.InlineFragment && !it.isTypenameScalar()
+            }
             val (commonFields, _) = collectTypedFields(
                 className, parentType, commonSelections, rawVar,
                 nestedClasses = null, schema = schema,
@@ -485,22 +496,45 @@ object KotlinCodeGenerator {
             // Concrete inline fragments first so they win over abstract
             // fragments whose possible types include them.
             val ordered = inlineFragments.sortedBy { isAbstractInlineFragment(it, schema) }
+            val branchFields = ordered.associateWith { inlineFrag ->
+                collectTypedFields(
+                    className, inlineFrag.type,
+                    inlineFrag.selections.filter { !it.isTypenameScalar() },
+                    rawVar,
+                    nestedClasses = null, schema = schema,
+                ).first
+            }
+            val commonKeys = commonFields.map { it.responseKey }.toSet()
             return buildString {
                 append("when { ")
                 for (inlineFrag in ordered) {
-                    val (subFields, _) = collectTypedFields(
-                        className, inlineFrag.type, inlineFrag.selections, rawVar,
-                        nestedClasses = null, schema = schema,
-                    )
+                    val subFields = branchFields.getValue(inlineFrag)
                     val abstract = isAbstractInlineFragment(inlineFrag, schema)
                     val possible = inlineFragmentPossibleTypes(inlineFrag, schema)
-                    val condition = when {
+                    val typenameCondition = when {
                         !abstract -> "$rawVar[\"__typename\"] == ${quote(inlineFrag.type)}"
                         possible.isNotEmpty() ->
                             "$rawVar[\"__typename\"] in setOf(${possible.sorted().joinToString(", ") { quote(it) }})"
                         inlineFrag.abstractKey != null ->
                             "$rawVar[${quote(inlineFrag.abstractKey!!)}] != null"
                         else -> "false"
+                    }
+                    // The reader only emits __typename when selected; when it
+                    // is absent, a field selected by exactly one branch is
+                    // still enough to dispatch to that branch.
+                    val otherKeys = branchFields.entries
+                        .filter { it.key !== inlineFrag }
+                        .flatMap { it.value.map { field -> field.responseKey } }
+                        .toSet()
+                    val distinctiveKeys = subFields.map { it.responseKey }
+                        .filter { it.isNotEmpty() && it !in commonKeys && it !in otherKeys }
+                    val condition = if (distinctiveKeys.isEmpty()) {
+                        typenameCondition
+                    } else {
+                        val presence = distinctiveKeys.joinToString(" || ") {
+                            "$rawVar.containsKey(${quote(it)})"
+                        }
+                        "($typenameCondition) || ($rawVar[\"__typename\"] == null && ($presence))"
                     }
                     val args = (
                         if (abstract) {
@@ -544,7 +578,11 @@ object KotlinCodeGenerator {
                     rawAccess
                 }
             }
-            is GraphQLTypeRef.ListType -> rawAccess
+            is GraphQLTypeRef.ListType -> {
+                val elementExpr = emitScalarParseExpr("item", typeRef.element, schema)
+                val mapped = "($rawAccess as? List<*>)?.map { item -> $elementExpr }"
+                if (typeRef.nonNull) "$mapped ?: emptyList()" else mapped
+            }
         }
     }
 
@@ -641,9 +679,19 @@ object KotlinCodeGenerator {
         null -> "null"
         is String -> quote(value)
         is Boolean, is Int, is Long, is Double -> value.toString()
+        is List<*> -> "listOf(${value.joinToString(", ") { emitLiteralValue(it) }})"
+        is Map<*, *> -> "mapOf(${value.entries.joinToString(", ") { (k, v) -> "${quote(k.toString())} to ${emitLiteralValue(v)}" }})"
         else -> quote(value.toString())
     }
 
-    private fun quote(s: String): String = "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
+    private fun quote(s: String): String = "\"" + s
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+        // Operation text contains $variables; an unescaped $ would start a
+        // Kotlin string template in the generated source.
+        .replace("$", "\\u0024") + "\""
     private fun quoteOrNull(s: String?): String = s?.let { quote(it) } ?: "null"
 }

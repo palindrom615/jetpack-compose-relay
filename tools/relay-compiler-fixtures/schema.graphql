@@ -1,0 +1,122 @@
+# Schema for the official relay-compiler fixture documents in src/.
+# Covers: Node interface, a second interface (Actor), a union (SearchResult),
+# connection types for @connection/@refetchable pagination, mutation payloads
+# for declarative @appendEdge/@deleteRecord, enums, input objects, custom scalar.
+
+scalar DateTime
+
+enum PostStatus {
+  PUBLISHED
+  DRAFT
+  ARCHIVED
+}
+
+input PostFilter {
+  status: PostStatus
+  search: String
+  limit: Int = 10
+}
+
+interface Node {
+  id: ID!
+}
+
+interface Actor {
+  id: ID!
+  name: String!
+}
+
+type User implements Node & Actor {
+  id: ID!
+  name: String!
+  bio: String
+  avatarUrl(size: Int): String
+  friends(first: Int, after: String): UserConnection
+  posts(first: Int, after: String, last: Int, before: String): PostConnection
+}
+
+type Post implements Node {
+  id: ID!
+  title: String!
+  body: String
+  status: PostStatus!
+  createdAt: DateTime
+  author: User
+  tags: [String!]!
+}
+
+type Comment implements Node {
+  id: ID!
+  body: String!
+  author: User
+}
+
+union SearchResult = User | Post | Comment
+
+type PageInfo {
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+  endCursor: String
+}
+
+type PostEdge {
+  node: Post
+  cursor: String
+}
+
+type PostConnection {
+  edges: [PostEdge]
+  pageInfo: PageInfo!
+}
+
+type UserEdge {
+  node: User
+  cursor: String
+}
+
+type UserConnection {
+  edges: [UserEdge]
+  pageInfo: PageInfo!
+}
+
+type Query {
+  node(id: ID!): Node
+  viewer: User
+  user(id: ID!): User
+  post(id: ID!): Post
+  search(text: String!): [SearchResult]
+  feed(first: Int, after: String, last: Int, before: String, filter: PostFilter): PostConnection
+  featuredPosts: [Post!]!
+}
+
+input CreatePostInput {
+  title: String!
+  body: String
+  clientMutationId: String
+}
+
+type CreatePostPayload {
+  postEdge: PostEdge
+  post: Post
+  clientMutationId: String
+}
+
+input DeletePostInput {
+  id: ID!
+  clientMutationId: String
+}
+
+type DeletePostPayload {
+  deletedPostId: ID
+  clientMutationId: String
+}
+
+type Mutation {
+  createPost(input: CreatePostInput!): CreatePostPayload
+  deletePost(input: DeletePostInput!): DeletePostPayload
+}
+
+type Subscription {
+  postAdded: Post
+}

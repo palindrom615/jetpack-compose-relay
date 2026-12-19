@@ -1,0 +1,12 @@
+{
+  "name": "relay-golden-traces",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Cross-language golden-trace harness: executes scripted scenarios against the official relay-runtime (pinned 21.0.1) using the real relay-compiler artifacts from ../relay-compiler-fixtures, recording canonicalized semantic outputs that the Kotlin runtime replays and diffs. Not published.",
+  "scripts": {
+    "generate": "node generate-traces.js"
+  },
+  "devDependencies": {
+    "relay-runtime": "21.0.1"
+  }
+}

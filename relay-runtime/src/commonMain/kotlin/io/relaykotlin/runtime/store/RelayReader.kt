@@ -77,15 +77,19 @@ class RelayReader(
                 is ReaderSelection.ScalarField -> {
                     val resolvedArgs = resolveArgs(selection.args, state.resolvedVariables)
                     val key = selection.storageKey ?: StorageKey.format(selection.name, resolvedArgs)
-                    if (!record.fields.containsKey(key)) {
+                    if (selection.name == "__typename") {
+                        // relay-runtime derives __typename from the record type.
+                        target[selection.responseKey] = record.typename
+                    } else if (!record.fields.containsKey(key)) {
                         val handled = missingFieldHandlers.firstNotNullOfOrNull {
                             it.handleScalar(selection.name, resolvedArgs, record, recordSource)
                         }
                         if (handled != null) {
                             target[selection.responseKey] = handled
                         } else {
+                            // JS reader leaves missing fields undefined; the
+                            // key is omitted rather than set to null.
                             state.isMissingData = true
-                            target[selection.responseKey] = null
                         }
                     } else {
                         target[selection.responseKey] = record.getScalar(key)
@@ -107,7 +111,6 @@ class RelayReader(
                             target[selection.responseKey] = readLinkedRecord(handledId, selection.selections, state)
                         } else {
                             state.isMissingData = true
-                            target[selection.responseKey] = null
                         }
                     } else if (selection.plural) {
                         val ids = record.getLinkedRecordIds(key)
@@ -138,12 +141,14 @@ class RelayReader(
                 }
 
                 is ReaderSelection.InlineFragment -> {
-                    target["__typename"] = record.typename
                     if (matchesInlineFragmentType(
                             type = selection.type,
                             typename = record.typename,
                             abstractKey = selection.abstractKey,
-                            abstractKeyValue = selection.abstractKey?.let { record.getScalar(it) },
+                            abstractKeyValue = selection.abstractKey?.let {
+                                recordSource.get("client:__type:${record.typename}")?.getScalar(it)
+                                    ?: record.getScalar(it)
+                            },
                             possibleTypes = selection.possibleTypes,
                         )
                     ) {

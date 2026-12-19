@@ -299,6 +299,20 @@ internal object JsArtifactExtractor {
                         "Bare function expression in Relay artifact; only an immediately " +
                             "invoked function returning the artifact is supported",
                     )
+                    "require" -> {
+                        // Real relay-compiler emits
+                        // `metadata.refetch.operation = require('./FooPaginationQuery.graphql')`.
+                        // The Kotlin adapter references the generated refetch
+                        // query object by name, so reduce the require to the
+                        // artifact file name ('FooPaginationQuery.graphql').
+                        expectPunct("(")
+                        val arg = next()
+                        require(arg is Token.Str) {
+                            "Expected string argument to require() in Relay artifact but found $arg"
+                        }
+                        expectPunct(")")
+                        arg.value.substringAfterLast('/')
+                    }
                     else -> {
                         if (peekPunct("=>")) error("Arrow function in Relay artifact must be parenthesized and invoked")
                         if (!scope.containsKey(t.name)) {

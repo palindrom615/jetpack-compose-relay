@@ -1,0 +1,549 @@
+{
+  "scenario": "local-update",
+  "description": "commitLocalUpdate: setValue, createRecord + setLinkedRecord, deleteRecord",
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": true,
+          "searchText": "x"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u0",
+              "name": "Viewer",
+              "bio": "hello",
+              "avatarUrl": "https://example.com/a128.png"
+            },
+            "node": {
+              "__typename": "User",
+              "id": "u1",
+              "name": "Node User",
+              "bio": "node bio",
+              "__isActor": "User"
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Search User"
+              },
+              {
+                "__typename": "Post",
+                "id": "p9",
+                "title": "Search Post"
+              }
+            ],
+            "featuredPosts": [
+              {
+                "id": "p10",
+                "title": "Featured"
+              }
+            ],
+            "post": {
+              "id": "p11",
+              "title": "Card Post",
+              "status": "DRAFT",
+              "createdAt": null,
+              "tags": [],
+              "author": {
+                "id": "u0",
+                "name": "Viewer"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2",
+                "p9"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p9": {
+            "__id": "p9",
+            "__typename": "Post",
+            "id": "p9",
+            "title": "Search Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": [
+              {
+                "__fragments": [
+                  "FixturesFeatured_posts"
+                ],
+                "__id": "p10"
+              }
+            ],
+            "node": {
+              "id": "u1",
+              "name": "Node User"
+            },
+            "post": {
+              "__fragments": [
+                "FixturesPostCard_post"
+              ],
+              "__id": "p11"
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Search User"
+              },
+              {
+                "__typename": "Post",
+                "id": "p9",
+                "title": "Search Post"
+              }
+            ],
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u0",
+              "id": "u0"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "post-card",
+        "artifact": "FixturesPostCard_post",
+        "recordId": "p11",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2",
+                "p9"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p9": {
+            "__id": "p9",
+            "__typename": "Post",
+            "id": "p9",
+            "title": "Search Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "post-card": {
+            "data": {
+              "author": {
+                "id": "u0",
+                "name": "Viewer"
+              },
+              "createdAt": null,
+              "id": "p11",
+              "status": "DRAFT",
+              "tags": [],
+              "title": "Card Post"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "createRecord",
+            "recordId": "u9",
+            "recordType": "User",
+            "fields": {
+              "id": "u9",
+              "name": "Local Author"
+            }
+          },
+          {
+            "op": "setLinkedRecord",
+            "recordId": "p11",
+            "field": "author",
+            "targetId": "u9"
+          },
+          {
+            "op": "setValue",
+            "recordId": "p11",
+            "field": "title",
+            "value": "Locally Retitled"
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2",
+                "p9"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u9"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Locally Retitled"
+          },
+          "p9": {
+            "__id": "p9",
+            "__typename": "Post",
+            "id": "p9",
+            "title": "Search Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          },
+          "u9": {
+            "__id": "u9",
+            "__typename": "User",
+            "id": "u9",
+            "name": "Local Author"
+          }
+        },
+        "snapshots": {
+          "post-card": {
+            "data": {
+              "author": {
+                "id": "u9",
+                "name": "Local Author"
+              },
+              "createdAt": null,
+              "id": "p11",
+              "status": "DRAFT",
+              "tags": [],
+              "title": "Locally Retitled"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "post-card"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "deleteRecord",
+            "recordId": "p11"
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2",
+                "p9"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p9": {
+            "__id": "p9",
+            "__typename": "Post",
+            "id": "p9",
+            "title": "Search Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          },
+          "u9": {
+            "__id": "u9",
+            "__typename": "User",
+            "id": "u9",
+            "name": "Local Author"
+          }
+        },
+        "snapshots": {
+          "post-card": {
+            "data": null,
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "post-card"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

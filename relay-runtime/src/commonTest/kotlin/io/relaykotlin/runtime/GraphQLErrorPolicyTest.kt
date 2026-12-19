@@ -22,6 +22,7 @@ import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.query.RelaySubscription
 import io.relaykotlin.runtime.query.RequestParameters
 import io.relaykotlin.runtime.store.OperationDescriptor
+import io.relaykotlin.runtime.store.SingularReaderSelector
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -47,6 +48,13 @@ class GraphQLErrorPolicyTest {
             selections = listOf(ReaderSelection.ScalarField(field)),
         ),
     )
+
+    /** Mutation/subscription payloads normalize under a fresh client:local root. */
+    private fun localRootSnapshot(env: RelayEnvironment, request: ConcreteRequest) =
+        env.store.getRecordSourceSnapshot().getRecordIDs()
+            .filter { it.matches(Regex("""client:local:\d+""")) }
+            .maxByOrNull { it.removePrefix("client:local:").toInt() }
+            ?.let { env.store.lookup(SingularReaderSelector(it, request.fragment)) }
 
     private val greetingQuery = object : RelayQuery<String?> {
         override val request = scalarRequest("GreetingQuery", OperationKind.QUERY, "greeting")
@@ -154,8 +162,8 @@ class GraphQLErrorPolicyTest {
             commitMutation(env, mutation, updater = { _, data -> updaterData = data })
         }
         assertEquals("Bob", updaterData)
-        val snapshot = env.store.lookup(OperationDescriptor(mutation.request).root)
-        assertEquals("Bob", snapshot.data?.get("renamed"))
+        val snapshot = localRootSnapshot(env, mutation.request)
+        assertEquals("Bob", snapshot?.data?.get("renamed"))
     }
 
     @Test
@@ -185,8 +193,8 @@ class GraphQLErrorPolicyTest {
         }
         assertEquals<List<String?>>(listOf("one", "two"), received)
         assertEquals("stream broke", ex.errors.single().message)
-        val snapshot = env.store.lookup(OperationDescriptor(subscription.request).root)
-        assertEquals("two", snapshot.data?.get("tick"))
+        val snapshot = localRootSnapshot(env, subscription.request)
+        assertEquals("two", snapshot?.data?.get("tick"))
     }
 
     @Test
