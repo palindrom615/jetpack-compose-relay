@@ -826,7 +826,10 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
     - After (`json-stream-normalize-publish-1000`): median **1.447 ms/op** (p95 2.063 ms, min 1.119 ms), alloc **3.17 MiB/op**, GC 2/2 (**1.76x faster**, **-36.9% allocation**)
 - [x] L3-4 Typed resolver 반환: `KotlinCodeGenerator`를 확장해 Relay Resolver/client extension의 GraphQL 객체 반환(단일/리스트)을 `Any?` 대신 `<Type>_ResolverData` 생성 데이터 클래스(`fromMap` 파서 포함)로 생성하고, `register<Field>Resolver` 등록 헬퍼 반환 타입과 `parseData` 파싱(타입드 인스턴스 직접 통과 또는 `Map` → `fromMap` 변환)을 연결.
   - Verified: `./gradlew :relay-compiler-adapter:test --no-configuration-cache` BUILD SUCCESSFUL (`TypedResolverReturnTest` + 기존 45개 테스트 및 `GoldenTraceReplayTest` 전체 통과).
-- [ ] L3-5 `@live`/`@client_polling` 디렉티브와 JSResource/code-split 편차: OSS `relay-compiler` 거부 부분 우회 설계 문서화 및 가능한 범위에서 디렉티브 형태 API 제공
+- [x] L3-5 `@live`/`@client_polling` 디렉티브와 JSResource/code-split 편차:
+  - OSS `relay-compiler@21.0.1` 거부 사유 및 JSResource/code-split 우회 설계를 `docs/live-polling-and-entrypoints.md`에 문서화.
+  - 디렉티브 형태 API (`QueryDirective.Live` / `QueryDirective.ClientPolling`, `RelayQuery.withLive()` / `RelayQuery.withClientPolling(intervalMs)`, `startDirectedQuery`) 및 `LazyEntryPointResource<T>`를 `relay-runtime`에 추가.
+  - Verified: `./gradlew :relay-runtime:jvmTest --tests "*DirectedQueryTest*" --no-configuration-cache` PASS, `docs/api-surface.txt` 갱신.
 - [ ] L3-6 `explicitApi()` 도입: 모듈별 단계 적용, visibility/타입 명시 일괄 처리, `apiCheck` CI 연결
 - [ ] L3-7 벤치마크 재측정: 전용 하드웨어(로컬 macOS) 또는 CI 러너에서 JVM vs Node 재측정 및 `benchmarks/results.md` 갱신 (공유 VM 수치 폐기)
 - [ ] L3-8 릴리스 준비: 버전 정책, CHANGELOG, Maven Central publish dry-run, README 패리티 주장과 실제 상태 재대조

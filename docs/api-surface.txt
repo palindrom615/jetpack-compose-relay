@@ -9,6 +9,12 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePolli
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:128:class RelayEntryPoint<TProps>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:142:class PreloadedEntryPoint<TProps>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:163:fun <TProps> preloadEntryPoint(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:181:sealed interface QueryDirective {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:194:class DirectedRelayQuery<TData>(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:200:fun <TData> RelayQuery<TData>.withLive(): DirectedRelayQuery<TData> =
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:204:fun <TData> RelayQuery<TData>.withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:208:fun <TData> startDirectedQuery(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:240:class LazyEntryPointResource<T>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:22:class PreloadedQuery<TData>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:53:fun <TData> loadQuery(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/RefetchPagination.kt:32:data class RefetchOptions(

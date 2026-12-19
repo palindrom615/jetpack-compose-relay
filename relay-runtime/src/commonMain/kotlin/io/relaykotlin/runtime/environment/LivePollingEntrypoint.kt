@@ -169,3 +169,92 @@ fun <TProps> preloadEntryPoint(
     val preloadProps = entryPoint.getPreloadProps(environment, scope, props)
     return PreloadedEntryPoint(props, preloadProps.queries, preloadProps.props)
 }
+
+/**
+ * Directive-style query execution modifiers (loop3 L3-5).
+ *
+ * Because OSS `relay-compiler@21.0.1` rejects `@live` and `@client_polling`
+ * in GraphQL documents as unknown directives, these Kotlin-side directive
+ * descriptors let callers attach equivalent semantics directly to a
+ * [RelayQuery] and execute it uniformly via [startDirectedQuery].
+ */
+sealed interface QueryDirective {
+    /** Equivalent of `@live`: initial fetch followed by subscription-transport pushes. */
+    data object Live : QueryDirective
+
+    /** Equivalent of `@client_polling(interval)`: periodic refetch every [intervalMs] ms. */
+    data class ClientPolling(val intervalMs: Long) : QueryDirective {
+        init {
+            require(intervalMs > 0) { "Polling interval must be positive, was $intervalMs" }
+        }
+    }
+}
+
+/** A [RelayQuery] paired with a client-side [QueryDirective]. */
+class DirectedRelayQuery<TData>(
+    val query: RelayQuery<TData>,
+    val directive: QueryDirective,
+)
+
+/** Attaches `@live` semantics to this query. */
+fun <TData> RelayQuery<TData>.withLive(): DirectedRelayQuery<TData> =
+    DirectedRelayQuery(this, QueryDirective.Live)
+
+/** Attaches `@client_polling(interval)` semantics to this query. */
+fun <TData> RelayQuery<TData>.withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
+    DirectedRelayQuery(this, QueryDirective.ClientPolling(intervalMs))
+
+/** Executes a [DirectedRelayQuery] according to its [QueryDirective]. */
+fun <TData> startDirectedQuery(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    directedQuery: DirectedRelayQuery<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onError: ((Throwable) -> Unit)? = null,
+): Disposable = when (val dir = directedQuery.directive) {
+    is QueryDirective.Live -> startLiveQuery(
+        environment = environment,
+        scope = scope,
+        query = directedQuery.query,
+        variables = variables,
+        fetchPolicy = fetchPolicy,
+        onError = onError,
+    )
+    is QueryDirective.ClientPolling -> startPollingQuery(
+        environment = environment,
+        scope = scope,
+        query = directedQuery.query,
+        variables = variables,
+        intervalMs = dir.intervalMs,
+        onError = onError,
+    )
+}
+
+/**
+ * Lightweight KMP/JVM/Android counterpart to Relay JS's `JSResource` for
+ * lazy entrypoint/screen resolution (loop3 L3-5). Caches the loaded value
+ * after first [load] call; actual code-splitting (e.g. Play Feature
+ * Delivery or DI-managed lazy modules) remains app-level.
+ */
+class LazyEntryPointResource<T>(
+    private val loader: suspend () -> T,
+) {
+    @kotlin.concurrent.Volatile
+    private var cached: T? = null
+    @kotlin.concurrent.Volatile
+    private var loaded: Boolean = false
+
+    fun getIfLoaded(): T? = if (loaded) cached else null
+
+    suspend fun load(): T {
+        if (loaded) {
+            @Suppress("UNCHECKED_CAST")
+            return cached as T
+        }
+        val value = loader()
+        cached = value
+        loaded = true
+        return value
+    }
+}
