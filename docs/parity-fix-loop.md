@@ -297,15 +297,108 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     tests over a fake transport, no TCP); OkHttp module main+test and
     Android transport compile-checked against okhttp-4.12.0 jars.
     Local-HTTP-server tests remain excluded (VM TCP) / unrun.
-- [ ] 15 GraphQL-WS: connectionParams, reconnect, multiplexing, ack timeout, Android connector
-- [ ] 16 Client extension/Relay Resolver parser+codegen+registration model; `@inline`; `useClientQuery`
-- [ ] 17 `@live` / polling equivalent and entrypoint preload equivalent
-- [ ] 18 GC/retention semantics: dispose scheduling, subscriber/optimistic/in-flight protection
+- [x] 15 GraphQL-WS: connectionParams, reconnect, multiplexing, ack timeout, Android connector
+  - `GraphQLWsSubscriptionClient` rewritten as a multiplexing client: one
+    lazily-opened socket for all concurrent subscriptions, closes when the
+    last ends, collector cancellation sends client `complete` for that op
+    only. `connectionParams` + per-(re)connect `connectionParamsProvider`
+    form the `connection_init` payload. Ack timeout (default 10s, 0
+    disables) and socket drops/failed connects reconnect with exponential
+    backoff (1s x2^attempt capped 30s, no jitter; `maxReconnectAttempts`
+    default 5 like graphql-ws, 0 disables; counter resets on ack) and
+    resubscribe active ops under their original ids. Operation `error`
+    frames throw `GraphQLWsException` (that op only, no reconnect);
+    exhausted reconnects throw `GraphQLWsConnectionException`. Server
+    `ping` -> `pong` echoing payload; no client keep-alive. Connection
+    loop scope injectable (tests use `backgroundScope` virtual time);
+    `close()` tears down permanently. `OkHttpRelayNetwork.create` forwards
+    the new options; OkHttp connector send-failure now throws instead of
+    silently dropping frames, peer close is echoed.
+  - Android connector: `AndroidOkHttpWebSocketConnector` in `androidMain`
+    (OkHttp dep scoped to `androidMain` in relay-runtime build; the
+    relay-network-okhttp module is a JVM artifact and java.net.http does
+    not exist on Android).
+  - Verified: verify-runtime 128/128 (5 new multiplex/reconnect/ack-timeout/
+    backoff-timing/error-terminal tests). OkHttp module + Android connector
+    compile-checked with kotlinc against okhttp-4.12.0; no Android SDK /
+    device / live-server run available here.
+- [x] 16 Client extension/Relay Resolver parser+codegen+registration model; `@inline`; `useClientQuery`
+  - Fixtures extended via official relay-compiler 21.0.1 (`clientSchema.graphql`
+    + `schemaExtensions` config + `FixturesClient.js`: client fields
+    `User.isSelected/draftNote`, `Query.localCounter`, Relay Resolver
+    `@relayField User.greeting`/`@rootFragment`, `@inline` fragment;
+    15 -> 20 artifacts, existing byte-identical). Parser now handles real
+    shapes: reader `RelayResolver` (fragment spread name + `resolverModule`
+    require-member access reduced to `FixturesClient.greeting`),
+    normalization `RelayResolver` (root-fragment inline selections),
+    `InlineDataFragment` artifact (name only), `InlineDataFragmentSpread`.
+  - Registration model: `RelayResolverRegistry` (by parent type+field, or
+    resolver-module string) on `RelayStore`/`RelayEnvironment`; unregistered
+    resolver throws `MissingRelayResolverException` (no null stub). Dep arg
+    is the root fragment's typed Data via generated
+    `register<Field>Resolver` helpers (JS passes an opaque ref +
+    readFragment; documented difference). Values computed at read, no
+    live-resolver memo records; object/output return types typed `Any?`
+    (client edges/weak models not modeled). See
+    docs/client-extensions-and-resolvers.md.
+  - Typed codegen: client-extension fields typed from client SDL merged
+    into schema (`--client-schema` CLI / `clientSchemaFiles` runner+Gradle);
+    resolver fields typed from `@relayField` docblock return types parsed by
+    `RelayResolverDocblocks` (`--resolver-sources` / `resolverSourceFiles`;
+    malformed docblocks fail fast). `@inline` definitions synthesized from
+    spread sites when generating a directory; parent Data implements the
+    inline Key without carrying fields (JS snapshot shape), `readInlineData`
+    reads synchronously.
+  - `useClientQuery` Compose hook + imperative `readClientQuery`: store-only,
+    unwritten client fields null, missing server fields throw.
+  - Golden traces: new `client-extension-resolver-inline` scenario (11 total)
+    executed against official relay-runtime; resolver memo records
+    canonicalized out of the store dump (semantic greeting value compared).
+  - Verified: verify-runtime 134/134, verify-compiler 45/45 (incl. generated
+    typed code compiles + client query executes), verify-compose-tests 8/8;
+    Gradle plugin compile-checked against Gradle 8.14.3 jars (TestKit unrun).
+- [x] 17 `@live` / polling equivalent and entrypoint preload equivalent
+  - Verified against pinned relay-compiler 21.0.1: OSS compiler rejects
+    `@live` and `@client_polling` as unknown directives (`@live_query`
+    removed in v21), so these are runtime APIs with equivalent semantics,
+    not document directives. `startPollingQuery` (interval refetch, error
+    callback + continue, retain + dispose stops) and `startLiveQuery`
+    (initial fetch + subscription-transport pushes published under the
+    query root via new `RelayEnvironment.executeLiveQuery`; errors
+    terminate). Compose `usePollingQuery`/`useLiveQuery` wrap
+    `useLazyLoadQuery` with dispose-on-unmount.
+  - Entrypoint: `RelayEntryPoint(getPreloadProps)` bundle +
+    `preloadEntryPoint` -> `PreloadedEntryPoint` owning every preloaded
+    query's retain; dispose is idempotent and disposes all queries.
+    `PreloadedQuery`/`loadQuery` moved from relay-compose to runtime
+    (compose keeps typealias + delegate) so preloading needs no Compose.
+    Compose `useEntryPointLoader` (load/dispose, dispose previous on
+    reload and active on unmount) + `EntryPointContainer` (render only;
+    loader owns disposal). No JSResource/code-split module loading —
+    lazy modules stay with app DI/navigation (documented).
+  - Verified: verify-runtime 137/137 (polling interval/error/dispose,
+    live push/dispose, entrypoint retain/GC/dispose), verify-compose
+    compile OK, verify-compose-tests 9/9 (entrypoint loader e2e).
+- [x] 18 GC/retention semantics: dispose scheduling, subscriber/optimistic/in-flight protection
   - Operation-level retain/GC marking landed with 04c (retained operations mark
     only normalization-selected records plus handler-created handle graphs;
     hand-built operations with no selections fall back to root-graph marking).
-    Remaining: dispose scheduling and protecting subscriber/optimistic/
-    in-flight records from GC.
+  - Dispose scheduling: `GcScheduler` fun-interface + `RelayStore(gcScheduler)`;
+    last-retain dispose schedules GC (immediately when release buffer is 0,
+    on buffer overflow otherwise; buffered operations stay marked until
+    evicted). `holdGC()` defers scheduled runs until all holds release;
+    `scheduleGC()` public, coalesced. Defaults stay manual-GC + buffer 0
+    for determinism (relay-runtime defaults: immediate-async scheduler,
+    buffer 10 — documented deviation). Recently-executed queries enter the
+    release buffer when configured (temporary query roots).
+  - Protection: active subscribers' seen records are marked (beyond
+    relay-runtime, which relies on React-layer retain); GC defers while
+    optimistic updates are active and runs when they drain (dispose or
+    publish-replacing); `RelayEnvironment` retains operations in flight
+    (query/mutation/incremental/subscription/live) for their duration.
+  - Verified: verify-runtime 142/142 (5 new scheduling/buffer/subscriber/
+    optimistic/in-flight tests), verify-compiler 45/45 (golden traces incl.
+    gc-retain unchanged), verify-compose-tests 9/9.
 - [ ] 19 Integrate or remove OperationTracker/RelayPublishQueue/QueryResponseCache; fix cache clock
 - [ ] 20 Thread safety and request dedup races; snapshot immutability
 - [ ] 21 Mock environment/payload generator gaps; logger events; sample app executable demo

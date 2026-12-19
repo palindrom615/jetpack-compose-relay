@@ -1,0 +1,12 @@
+# Client schema extension (parity item 16): fields that exist only in the
+# client store, declared via relay.config.json "schemaExtensions". The
+# official relay-compiler lowers selections of these fields to
+# ClientExtension selections in both reader and normalization ASTs.
+extend type User {
+  isSelected: Boolean
+  draftNote: String
+}
+
+extend type Query {
+  localCounter: Int
+}

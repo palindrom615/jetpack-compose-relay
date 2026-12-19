@@ -21,6 +21,19 @@ abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
     val schemaFile: RegularFileProperty = objects.fileProperty()
 
     /**
+     * Client schema extension SDL files (the same files passed to
+     * relay-compiler via `schemaExtensions`); merged with [schemaFile] so
+     * client-extension fields are typed in generated Kotlin.
+     */
+    val clientSchemaFiles: ConfigurableFileCollection = objects.fileCollection()
+
+    /**
+     * JS/TS files/directories carrying `@relayField` Relay Resolver
+     * docblocks; return types are merged so resolver fields are typed.
+     */
+    val resolverSourceFiles: ConfigurableFileCollection = objects.fileCollection()
+
+    /**
      * Primary path (default): invoke the official Meta relay-compiler before
      * Kotlin codegen, so GraphQL validation/transforms are the compiler's.
      * Set to false only when artifacts are committed/pre-generated elsewhere.

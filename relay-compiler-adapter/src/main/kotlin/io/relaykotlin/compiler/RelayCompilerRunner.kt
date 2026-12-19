@@ -132,9 +132,14 @@ class RelayCompilerRunner(
         packageName: String,
         configFile: File? = null,
         schemaFile: File? = null,
+        clientSchemaFiles: List<File> = emptyList(),
+        resolverSourceFiles: List<File> = emptyList(),
     ): List<File> {
         runCompiler(workingDir, configFile)
-        return generateKotlinFromArtifacts(artifactDir, outputDir, packageName, schemaFile)
+        return generateKotlinFromArtifacts(
+            artifactDir, outputDir, packageName, schemaFile,
+            clientSchemaFiles, resolverSourceFiles,
+        )
     }
 
     /**
@@ -148,33 +153,131 @@ class RelayCompilerRunner(
         outputDir: File,
         packageName: String,
         schemaFile: File? = null,
+        /**
+         * Client schema extension SDL files (the same files passed to
+         * relay-compiler via `schemaExtensions`): merged with the server
+         * schema so client-extension fields are typed in generated Kotlin.
+         */
+        clientSchemaFiles: List<File> = emptyList(),
+        /**
+         * JS/TS source files (or directories scanned recursively) carrying
+         * `@relayField` Relay Resolver docblocks: their return types are
+         * merged into the schema so resolver fields are typed.
+         */
+        resolverSourceFiles: List<File> = emptyList(),
     ): List<File> {
         val generated = mutableListOf<File>()
         val packageDir = File(outputDir, packageName.replace('.', File.separatorChar))
         packageDir.mkdirs()
 
-        val schema = schemaFile?.takeIf { it.exists() }?.let { GraphQLSchemaParser.parse(it.readText()) }
+        val sdl = listOfNotNull(schemaFile?.takeIf { it.exists() }) +
+            clientSchemaFiles.filter { it.exists() }
+        var schema = if (sdl.isEmpty()) {
+            null
+        } else {
+            GraphQLSchemaParser.parse(sdl.joinToString("\n") { it.readText() })
+        }
+        val resolverDefs = resolverSourceFiles.flatMap { file ->
+            val sources = if (file.isDirectory) {
+                file.walkTopDown().filter {
+                    it.isFile && (it.name.endsWith(".js") || it.name.endsWith(".ts") ||
+                        it.name.endsWith(".tsx") || it.name.endsWith(".jsx"))
+                }.sortedBy { it.path }.toList()
+            } else {
+                listOf(file).filter { it.exists() }
+            }
+            sources.flatMap { RelayResolverDocblocks.parse(it.readText()) }
+        }
+        if (resolverDefs.isNotEmpty()) {
+            schema = (schema ?: GraphQLSchema()).withResolverFields(resolverDefs)
+        }
         if (schema != null && (schema.enums.isNotEmpty() || schema.inputs.isNotEmpty() || schema.possibleTypes.isNotEmpty())) {
             val schemaTypesFile = File(packageDir, "RelaySchemaTypes.kt")
             schemaTypesFile.writeText(KotlinCodeGenerator.generateSchemaTypes(schema, packageName))
             generated.add(schemaTypesFile)
         }
 
-        artifactDir.walkTopDown()
+        val artifactFiles = artifactDir.walkTopDown()
             .filter { it.isFile && ARTIFACT_SUFFIXES.any { suffix -> it.name.endsWith(suffix) } }
             .sortedBy { it.path }
-            .forEach { file ->
-                val artifact = RelayArtifactParser.parse(file.readText())
-                val kotlinCode = KotlinCodeGenerator.generate(artifact, packageName, schema)
-                val outName = ARTIFACT_SUFFIXES.fold(file.name) { name, suffix ->
-                    name.removeSuffix(suffix)
-                } + ".kt"
-                val outFile = File(packageDir, outName)
-                outFile.writeText(kotlinCode)
-                generated.add(outFile)
-            }
+            .toList()
+        val artifacts = artifactFiles.map { RelayArtifactParser.parse(it.readText()) }
+        val inlineFragments = synthesizeInlineFragments(artifacts, schema)
+
+        artifactFiles.zip(artifacts).forEach { (file, artifact) ->
+            val kotlinCode = KotlinCodeGenerator.generate(artifact, packageName, schema, inlineFragments)
+            val outName = ARTIFACT_SUFFIXES.fold(file.name) { name, suffix ->
+                name.removeSuffix(suffix)
+            } + ".kt"
+            val outFile = File(packageDir, outName)
+            outFile.writeText(kotlinCode)
+            generated.add(outFile)
+        }
 
         return generated
+    }
+
+    /**
+     * `@inline` fragment artifacts carry only a name; their selections and
+     * type are recovered from `InlineDataFragmentSpread`s in the artifacts
+     * that spread them (first spread wins; the compiler emits identical
+     * selections at every spread site).
+     */
+    private fun synthesizeInlineFragments(
+        artifacts: List<ParsedRelayArtifact>,
+        schema: GraphQLSchema?,
+    ): Map<String, io.relaykotlin.runtime.query.ReaderFragment> {
+        val result = mutableMapOf<String, io.relaykotlin.runtime.query.ReaderFragment>()
+        fun walk(
+            selections: List<io.relaykotlin.runtime.query.ReaderSelection>,
+            parentType: String,
+        ) {
+            for (sel in selections) {
+                when (sel) {
+                    is io.relaykotlin.runtime.query.ReaderSelection.InlineDataFragmentSpread -> {
+                        result.getOrPut(sel.name) {
+                            io.relaykotlin.runtime.query.ReaderFragment(
+                                name = sel.name,
+                                type = parentType,
+                                argumentDefinitions = sel.argumentDefinitions,
+                                selections = sel.selections,
+                            )
+                        }
+                        walk(sel.selections, parentType)
+                    }
+                    is io.relaykotlin.runtime.query.ReaderSelection.LinkedField -> {
+                        val child = sel.concreteType
+                            ?: (schema?.resolveFieldType(parentType, sel.name)
+                                as? GraphQLTypeRef.Named)?.name
+                            ?: ((schema?.resolveFieldType(parentType, sel.name)
+                                as? GraphQLTypeRef.ListType)?.element as? GraphQLTypeRef.Named)?.name
+                            ?: parentType
+                        walk(sel.selections, child)
+                    }
+                    is io.relaykotlin.runtime.query.ReaderSelection.InlineFragment ->
+                        walk(sel.selections, sel.type)
+                    is io.relaykotlin.runtime.query.ReaderSelection.Condition ->
+                        walk(sel.selections, parentType)
+                    is io.relaykotlin.runtime.query.ReaderSelection.ClientExtension ->
+                        walk(sel.selections, parentType)
+                    is io.relaykotlin.runtime.query.ReaderSelection.RequiredField ->
+                        walk(listOf(sel.field), parentType)
+                    is io.relaykotlin.runtime.query.ReaderSelection.CatchField ->
+                        walk(listOf(sel.field), parentType)
+                    else -> Unit
+                }
+            }
+        }
+        for (artifact in artifacts) {
+            when (artifact) {
+                is ParsedRelayArtifact.RequestArtifact ->
+                    walk(artifact.request.fragment.selections, artifact.request.fragment.type)
+                is ParsedRelayArtifact.FragmentArtifact ->
+                    walk(artifact.fragment.selections, artifact.fragment.type)
+                else -> Unit
+            }
+        }
+        return result
     }
 
     companion object {

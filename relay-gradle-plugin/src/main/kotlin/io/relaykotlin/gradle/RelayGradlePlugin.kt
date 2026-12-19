@@ -46,6 +46,8 @@ class RelayGradlePlugin : Plugin<Project> {
             task.artifactDirectory.set(extension.artifactDirectory)
             task.outputDirectory.set(extension.outputDirectory)
             task.schemaFile.set(extension.schemaFile)
+            task.clientSchemaFiles.from(extension.clientSchemaFiles)
+            task.resolverSourceFiles.from(extension.resolverSourceFiles)
         }
 
         // Wire the generated directory into Kotlin source sets:

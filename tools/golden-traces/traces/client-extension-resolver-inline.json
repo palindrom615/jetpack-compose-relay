@@ -1,0 +1,255 @@
+{
+  "scenario": "client-extension-resolver-inline",
+  "description": "Client schema extension fields, Relay Resolver greeting, @inline fragment spread",
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesClientQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Ada"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Ada"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesClientUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "client-user",
+        "artifact": "FixturesClientUser_user",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Ada"
+          }
+        },
+        "snapshots": {
+          "client-user": {
+            "data": {
+              "greeting": "Hello, Ada",
+              "id": "u1",
+              "name": "Ada"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "isSelected",
+            "value": true
+          },
+          {
+            "op": "setValue",
+            "recordId": "client:root",
+            "field": "localCounter",
+            "value": 7
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "localCounter": 7,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "isSelected": true,
+            "name": "Ada"
+          }
+        },
+        "snapshots": {
+          "client-user": {
+            "data": {
+              "greeting": "Hello, Ada",
+              "id": "u1",
+              "isSelected": true,
+              "name": "Ada"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "client-user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "localCounter": 7,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "isSelected": true,
+            "name": "Ada"
+          }
+        },
+        "snapshots": {
+          "client-user": {
+            "data": {
+              "greeting": "Hello, Ada",
+              "id": "u1",
+              "isSelected": true,
+              "name": "Ada"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesInlineQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Ada"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "localCounter": 7,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "isSelected": true,
+            "name": "Ada"
+          }
+        },
+        "snapshots": {
+          "client-user": {
+            "data": {
+              "greeting": "Hello, Ada",
+              "id": "u1",
+              "isSelected": true,
+              "name": "Ada"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesInlineUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

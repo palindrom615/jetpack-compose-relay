@@ -10,35 +10,15 @@ import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.store.Availability
-import io.relaykotlin.runtime.store.Disposable
-import io.relaykotlin.runtime.store.OperationDescriptor
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 
 /**
- * Handle returned by [loadQuery] for Relay Render-as-You-Fetch (`usePreloadedQuery`).
+ * Handle returned by [loadQuery] for Relay Render-as-You-Fetch
+ * (`usePreloadedQuery`). The implementation lives in the runtime
+ * (`io.relaykotlin.runtime.environment.PreloadedQuery`, parity item 17) so
+ * entrypoint preloading needs no Compose dependency.
  */
-class PreloadedQuery<TData>(
-    val environment: RelayEnvironment,
-    val query: RelayQuery<TData>,
-    val variables: Map<String, Any?>,
-    val fetchPolicy: FetchPolicy,
-    val operation: OperationDescriptor,
-    internal val deferred: Deferred<Unit>?,
-    private val retainDisposable: Disposable,
-) : Disposable {
-    var isDisposed: Boolean = false
-        private set
-
-    override fun dispose() {
-        if (isDisposed) return
-        isDisposed = true
-        deferred?.cancel()
-        retainDisposable.dispose()
-    }
-}
+typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.PreloadedQuery<TData>
 
 /**
  * Starts fetching a [RelayQuery] outside of composition (Render-as-You-Fetch).
@@ -49,33 +29,8 @@ fun <TData> loadQuery(
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
     fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
-): PreloadedQuery<TData> {
-    val operation = OperationDescriptor(query.request, variables)
-    val retain = environment.store.retain(operation)
-    val shouldFetch = when (fetchPolicy) {
-        FetchPolicy.STORE_OR_NETWORK -> environment.store.check(operation) != Availability.AVAILABLE // missing or stale
-        FetchPolicy.STORE_AND_NETWORK -> true
-        FetchPolicy.NETWORK_ONLY -> true
-        FetchPolicy.STORE_ONLY -> false
-    }
-    val deferred = if (shouldFetch) {
-        scope.async {
-            environment.execute(query.request, variables)
-            Unit
-        }
-    } else {
-        null
-    }
-    return PreloadedQuery(
-        environment = environment,
-        query = query,
-        variables = variables,
-        fetchPolicy = fetchPolicy,
-        operation = operation,
-        deferred = deferred,
-        retainDisposable = retain,
-    )
-}
+): PreloadedQuery<TData> =
+    io.relaykotlin.runtime.environment.loadQuery(environment, scope, query, variables, fetchPolicy)
 
 /**
  * Consumes a [PreloadedQuery] started by [loadQuery] and subscribes to store updates.
@@ -123,10 +78,9 @@ fun <TData> usePreloadedQuery(
     }
 
     LaunchedEffect(preloadedQuery) {
-        val deferred = preloadedQuery.deferred
-        if (deferred != null) {
+        run {
             try {
-                deferred.await()
+                preloadedQuery.awaitFetch()
                 val snap = env.store.lookup(op.root)
                 val snapData = snap.data
                 if (snapData != null) {

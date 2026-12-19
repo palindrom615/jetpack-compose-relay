@@ -409,4 +409,103 @@ class ComposeLifecycleTest {
         assertFalse(mutationResult!!.isInFlight)
         headless.dispose()
     }
+
+    @Test
+    fun useClientQueryReadsClientFieldsAndReactsToLocalUpdate() = runTest {
+        val query = object : RelayQuery<Int?> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("ClientCounterQuery", OperationKind.QUERY),
+                operation = NormalizationOperation("ClientCounterQuery"),
+                fragment = ReaderFragment(
+                    "ClientCounterQuery",
+                    "Query",
+                    selections = listOf(
+                        ReaderSelection.ClientExtension(
+                            listOf(ReaderSelection.ScalarField("localCounter")),
+                        ),
+                    ),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): Int? =
+                (raw["localCounter"] as? Number)?.toInt()
+        }
+        var networkCalls = 0
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                networkCalls++
+                GraphQLResponse(data = emptyMap())
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var observed: Int? = -1
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                observed = useClientQuery(query)
+            }
+        }
+        assertNull(observed)
+        env.store.commitUpdate { proxy ->
+            proxy.get(io.relaykotlin.runtime.store.ROOT_ID)?.setValue(42, "localCounter")
+        }
+        headless.pump()
+        assertEquals(42, observed)
+        assertEquals(0, networkCalls)
+        headless.dispose()
+    }
+
+    @Test
+    fun entryPointLoaderPreloadsAndDisposesOnUnmount() = runTest {
+        val query = object : RelayQuery<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("EntryQuery", OperationKind.QUERY),
+                operation = NormalizationOperation(
+                    "EntryQuery",
+                    selections = listOf(NormalizationSelection.ScalarField("title")),
+                ),
+                fragment = ReaderFragment(
+                    "EntryQuery", "Query",
+                    selections = listOf(ReaderSelection.ScalarField("title")),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): String = raw["title"] as String
+        }
+        val entryPoint = io.relaykotlin.runtime.environment.RelayEntryPoint<String> { env, scope, _ ->
+            io.relaykotlin.runtime.environment.EntryPointPreloadProps(
+                queries = mapOf("entry" to loadQuery(env, scope, query)),
+            )
+        }
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                GraphQLResponse(data = mapOf("title" to "Hello"))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var loader: EntryPointLoader<String>? = null
+        var rendered: String? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                loader = useEntryPointLoader(entryPoint)
+                loader!!.preloadedEntryPoint?.let { preloaded ->
+                    EntryPointContainer(preloaded) { queries, _ ->
+                        @Suppress("UNCHECKED_CAST")
+                        val result = usePreloadedQuery(
+                            query,
+                            queries.getValue("entry") as PreloadedQuery<String>,
+                        )
+                        rendered = (result as? QueryResult.Success)?.data
+                    }
+                }
+            }
+        }
+        loader!!.loadEntryPoint("home")
+        headless.pump()
+        assertEquals("Hello", rendered)
+        val preloaded = loader!!.preloadedEntryPoint!!
+        headless.dispose()
+        assertTrue(preloaded.isDisposed)
+    }
 }

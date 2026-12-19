@@ -119,6 +119,11 @@ object MockPayloadGenerator {
                     // the field value in the mock payload to fire end-to-end.
                     map[sel.responseKey] = defaultScalar(sel.name, parentType)
                 }
+                is NormalizationSelection.RelayResolver -> {
+                    // Mock the root fragment's server fields; the resolver
+                    // value itself is computed by the registered resolver.
+                    sel.fragment?.let { map.putAll(generateSelections(it.selections, it.type, mockResolvers)) }
+                }
                 is NormalizationSelection.LinkedHandle,
                 is NormalizationSelection.ClientExtension,
                 -> Unit

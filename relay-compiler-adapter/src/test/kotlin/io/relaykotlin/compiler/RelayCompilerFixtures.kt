@@ -35,6 +35,8 @@ object RelayCompilerFixtures {
 
     val generatedDir: File get() = File(dir, "__generated__")
     val schemaFile: File get() = File(dir, "schema.graphql")
+    val clientSchemaFile: File get() = File(dir, "clientSchema.graphql")
+    val srcDir: File get() = File(dir, "src")
 
     fun artifactNames(): List<String> =
         generatedDir.listFiles { f -> f.name.endsWith(".graphql.js") }

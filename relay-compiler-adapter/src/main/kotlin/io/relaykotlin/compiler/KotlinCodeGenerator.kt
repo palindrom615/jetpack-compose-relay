@@ -21,10 +21,31 @@ object KotlinCodeGenerator {
         artifact: ParsedRelayArtifact,
         packageName: String,
         schema: GraphQLSchema? = null,
+        /**
+         * `@inline` fragment definitions synthesized from
+         * `InlineDataFragmentSpread`s across the artifact set (the
+         * InlineDataFragment artifact itself carries only a name).
+         * [RelayCompilerRunner] builds this map automatically.
+         */
+        inlineFragments: Map<String, ReaderFragment> = emptyMap(),
     ): String = when (artifact) {
         is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, schema)
         is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, schema)
         is ParsedRelayArtifact.SplitOperationArtifact -> generateSplitOperation(artifact.operation, packageName, schema)
+        is ParsedRelayArtifact.InlineDataFragmentArtifact -> generateFragment(
+            inlineFragments[artifact.name] ?: ReaderFragment(
+                name = artifact.name,
+                // No spread found in the generated set: the definition
+                // cannot be recovered from this artifact alone. Generate an
+                // empty fragment rather than failing the whole build; the
+                // runner path (whole directory) always synthesizes it.
+                type = "Query",
+                selections = emptyList(),
+            ),
+            refetchMetadata = null,
+            packageName = packageName,
+            schema = schema,
+        )
     }
 
     private fun generateSplitOperation(operation: io.relaykotlin.runtime.query.NormalizationOperation, packageName: String, schema: GraphQLSchema?): String =
@@ -161,6 +182,8 @@ object KotlinCodeGenerator {
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
             appendLine("    override fun parseData(raw: Map<String, Any?>): $dataClassName =")
             appendLine("        ${emitParseExpression(dataClassName, fragment.type, fragment.selections, "raw", schema)}")
+            emitResolverRegistrationHelpers(fragment.selections, fragment.type, schema)
+                .forEach { appendLine(it) }
             appendLine("}")
         }
     }
@@ -219,7 +242,82 @@ object KotlinCodeGenerator {
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
             appendLine("    override fun parseData(raw: Map<String, Any?>): Data =")
             appendLine("        ${emitParseExpression("Data", request.fragment.type, request.fragment.selections, "raw", schema)}")
+            emitResolverRegistrationHelpers(request.fragment.selections, request.fragment.type, schema)
+                .forEach { appendLine(it) }
             appendLine("}")
+        }
+    }
+
+    /**
+     * Typed `register<Field>Resolver` helpers for every Relay Resolver
+     * selection reachable from [selections] (parity item 16). The dep
+     * parameter is the root fragment's typed Data (parsed via the generated
+     * fragment object in the same package) and the return type comes from
+     * the `@relayField` docblock type merged into [schema]; both degrade to
+     * untyped maps/`Any?` when unknown.
+     */
+    private fun emitResolverRegistrationHelpers(
+        selections: List<ReaderSelection>,
+        parentType: String,
+        schema: GraphQLSchema?,
+    ): List<String> {
+        data class Found(val parent: String, val sel: ReaderSelection.RelayResolver)
+        val found = mutableListOf<Found>()
+        fun walk(sels: List<ReaderSelection>, parent: String) {
+            for (sel in sels) {
+                when (sel) {
+                    is ReaderSelection.RelayResolver -> found.add(Found(parent, sel))
+                    is ReaderSelection.LinkedField -> {
+                        val child = sel.concreteType
+                            ?: (schema?.resolveFieldType(parent, sel.name) as? GraphQLTypeRef.Named)?.name
+                            ?: ((schema?.resolveFieldType(parent, sel.name) as? GraphQLTypeRef.ListType)
+                                ?.element as? GraphQLTypeRef.Named)?.name
+                            ?: parent
+                        walk(sel.selections, child)
+                    }
+                    is ReaderSelection.InlineFragment -> walk(sel.selections, sel.type)
+                    is ReaderSelection.Condition -> walk(sel.selections, parent)
+                    is ReaderSelection.ClientExtension -> walk(sel.selections, parent)
+                    is ReaderSelection.InlineDataFragmentSpread -> walk(sel.selections, parent)
+                    is ReaderSelection.RequiredField -> walk(listOf(sel.field), parent)
+                    is ReaderSelection.CatchField -> walk(listOf(sel.field), parent)
+                    else -> Unit
+                }
+            }
+        }
+        walk(selections, parentType)
+        if (found.isEmpty()) return emptyList()
+        val distinct = found.distinctBy { it.parent to it.sel.name }
+        val nameCounts = distinct.groupingBy { it.sel.name }.eachCount()
+        return distinct.flatMap { (parent, sel) ->
+            val suffix = if ((nameCounts[sel.name] ?: 0) > 1) {
+                parent.replaceFirstChar { it.uppercase() }
+            } else {
+                ""
+            }
+            val fnName = "register${sel.name.replaceFirstChar { it.uppercase() }}${suffix}Resolver"
+            val resolved = schema?.resolveFieldType(parent, sel.name)
+            val returnType = if (resolved != null && schema != null) {
+                resolved.toKotlinType(schema)
+            } else {
+                "Any?"
+            }
+            val depType = sel.fragmentName?.let { "${it}_Data?" } ?: "Map<String, Any?>?"
+            val depExpr = sel.fragmentName?.let {
+                "dep?.let { raw -> ${kotlinIdentifier(it)}.parseData(raw) }"
+            } ?: "dep"
+            listOf(
+                "",
+                "    /** Registers the `$parent.${sel.name}` Relay Resolver implementation. */",
+                "    fun $fnName(",
+                "        registry: io.relaykotlin.runtime.store.RelayResolverRegistry,",
+                "        resolver: (dep: $depType, args: Map<String, Any?>) -> $returnType,",
+                "    ) {",
+                "        registry.register(${quote(parent)}, ${quote(sel.name)}) { dep, args ->",
+                "            resolver($depExpr, args)",
+                "        }",
+                "    }",
+            )
         }
     }
 
@@ -255,8 +353,11 @@ object KotlinCodeGenerator {
      * - `@client` ([ReaderSelection.ClientExtension]): inner fields are
      *   ordinary typed fields (schema lookup may miss client-only fields,
      *   which then fall back to `Any?` / the linked concrete type).
-     * - `@relay_resolver` ([ReaderSelection.RelayResolver]): `Any?` property
-     *   (no resolver return-type model yet; see parity item 16).
+     * - Relay Resolver ([ReaderSelection.RelayResolver]): typed from the
+     *   `@relayField` docblock return type merged into the schema
+     *   ([RelayResolverDocblocks]); object return types / unknown fields
+     *   degrade to `Any?`. Client-extension fields are typed from the
+     *   client schema SDL merged into the schema the same way.
      * - `@include`/`@skip` ([ReaderSelection.Condition]): nullable property,
      *   absent key parses as null.
      *
@@ -309,6 +410,12 @@ object KotlinCodeGenerator {
                     inCondition = inCondition, required = required, catchTo = catchTo,
                     fields = fields, spreadNames = spreadNames,
                 )
+                is ReaderSelection.InlineDataFragmentSpread -> {
+                    // @inline: parent Data implements the inline fragment's
+                    // Key (for readInlineData) but does not carry its fields,
+                    // matching the relay-runtime snapshot shape.
+                    spreadNames.add(sel.name)
+                }
             }
         }
         // The compiler normally merges duplicate selections, but a field
@@ -405,8 +512,27 @@ object KotlinCodeGenerator {
             }
             is ReaderSelection.RelayResolver -> {
                 responseKey = sel.responseKey
-                baseType = "Any?"
-                parseValue = { access -> access }
+                // Typed from the @relayField docblock return type merged
+                // into the schema (see RelayResolverDocblocks), exactly
+                // like a scalar field. Object (output) return types and
+                // unknown fields degrade to Any?: linked resolver results
+                // are not modeled yet.
+                val resolved = schema?.resolveFieldType(parentType, sel.name)
+                val named = when (resolved) {
+                    is GraphQLTypeRef.Named -> resolved
+                    is GraphQLTypeRef.ListType -> resolved.element as? GraphQLTypeRef.Named
+                    null -> null
+                }
+                val isObjectType = named != null && schema != null &&
+                    schema.types.containsKey(named.name) && !schema.enums.containsKey(named.name)
+                if (resolved == null || schema == null || isObjectType) {
+                    baseType = "Any?"
+                    parseValue = { access -> access }
+                } else {
+                    baseType = resolved.toKotlinType(schema)
+                    val parseTypeRef = if (required) nullableTypeRef(resolved) else resolved
+                    parseValue = { access -> emitScalarParseExpr(access, parseTypeRef, schema) }
+                }
             }
             else -> error("typedLeafField called with non-leaf selection: $sel")
         }
@@ -707,8 +833,17 @@ object KotlinCodeGenerator {
             "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
         is ReaderSelection.Condition ->
             "ReaderSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
-        is ReaderSelection.RelayResolver ->
-            "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, fragment = ${sel.fragment?.let { emitReaderFragment(it, indent = "", schema = schema) } ?: "null"}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), resolverFunction = { null })"
+        is ReaderSelection.RelayResolver -> {
+            // fragmentName resolves to the generated root-fragment object in
+            // the same package (artifacts are generated as a set); the
+            // implementation is registered in RelayResolverRegistry.
+            val fragmentExpr = sel.fragment?.let { emitReaderFragment(it, indent = "", schema = schema) }
+                ?: sel.fragmentName?.let { "${kotlinIdentifier(it)}.fragment" }
+                ?: "null"
+            "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, fragment = $fragmentExpr, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), fragmentName = ${quoteOrNull(sel.fragmentName)}, resolverModule = ${quoteOrNull(sel.resolverModule)}, path = ${quoteOrNull(sel.path)})"
+        }
+        is ReaderSelection.InlineDataFragmentSpread ->
+            "ReaderSelection.InlineDataFragmentSpread(name = ${quote(sel.name)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}), args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), argumentDefinitions = listOf(${sel.argumentDefinitions.joinToString(", ") { def -> when (def) { is ReaderArgumentDefinition.LocalArgument -> "ReaderArgumentDefinition.LocalArgument(${quote(def.name)}, ${emitLiteralValue(def.defaultValue)})"; is ReaderArgumentDefinition.RootArgument -> "ReaderArgumentDefinition.RootArgument(${quote(def.name)})" } }}))"
     }
 
     private fun emitReaderArg(arg: ReaderArgument): String = when (arg) {
@@ -737,6 +872,8 @@ object KotlinCodeGenerator {
             "NormalizationSelection.Defer(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
         is NormalizationSelection.Stream ->
             "NormalizationSelection.Stream(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
+        is NormalizationSelection.RelayResolver ->
+            "NormalizationSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, fragment = ${sel.fragment?.let { emitNormSelection(it, schema) } ?: "null"}, isOutputType = ${sel.isOutputType})"
     }
 
     private fun emitNormArg(arg: NormalizationArgument): String = when (arg) {

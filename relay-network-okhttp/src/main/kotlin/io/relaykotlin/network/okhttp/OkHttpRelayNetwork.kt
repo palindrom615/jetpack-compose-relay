@@ -92,6 +92,7 @@ class OkHttpWebSocketConnector(
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
                     incomingChannel.close()
                 }
 
@@ -103,7 +104,7 @@ class OkHttpWebSocketConnector(
         return object : WebSocketSession {
             override val incoming: Flow<String> = incomingChannel.receiveAsFlow()
             override suspend fun send(text: String) {
-                socket.send(text)
+                check(socket.send(text)) { "WebSocket send failed (socket closing/closed)" }
             }
             override suspend fun close() {
                 socket.close(1000, "done")
@@ -134,6 +135,12 @@ object OkHttpRelayNetwork {
         getForQueries: Boolean = false,
         batchWindowMs: Long = 0,
         maxBatchSize: Int = 10,
+        connectionParams: Map<String, Any?> = emptyMap(),
+        connectionParamsProvider: (suspend () -> Map<String, Any?>)? = null,
+        connectionAckTimeoutMs: Long = 10_000,
+        maxReconnectAttempts: Int = 5,
+        initialReconnectDelayMs: Long = 1_000,
+        maxReconnectDelayMs: Long = 30_000,
     ): Network {
         val transport = OkHttpTransport(client)
         val httpNet = HttpGraphQLNetwork.create(
@@ -154,6 +161,12 @@ object OkHttpRelayNetwork {
                 headers = headers,
                 headerProvider = headerProvider,
                 persistedQueryMode = persistedQueryMode,
+                connectionParams = connectionParams,
+                connectionParamsProvider = connectionParamsProvider,
+                connectionAckTimeoutMs = connectionAckTimeoutMs,
+                maxReconnectAttempts = maxReconnectAttempts,
+                initialReconnectDelayMs = initialReconnectDelayMs,
+                maxReconnectDelayMs = maxReconnectDelayMs,
             ).asSubscribeFunction()
         }
         return Network.create(

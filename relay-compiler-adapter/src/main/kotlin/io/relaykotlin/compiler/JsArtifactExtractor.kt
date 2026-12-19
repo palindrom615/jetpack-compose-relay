@@ -279,6 +279,16 @@ internal object JsArtifactExtractor {
 
         private fun parseExpression(scope: Map<String, Any?>): Any? {
             var value = parsePrimary(scope)
+            // Member access on a require(): `require('../src/Client').greeting`
+            // (Relay Resolver resolverModule) reduces to "Client.greeting".
+            while (peekPunct(".")) {
+                pos++
+                val member = next()
+                require(member is Token.Ident) {
+                    "Expected member name after '.' in Relay artifact but found $member"
+                }
+                value = "$value.${member.name}"
+            }
             // TS `expr as Type` cast.
             if (peekIdent("as")) {
                 pos++

@@ -12,7 +12,10 @@ of hand-crafted imitations of the artifact shape.
   (`node_modules/` is gitignored, never committed).
 - `schema.graphql` — Node/Actor interfaces, `SearchResult` union, connection
   types, mutation payloads, enum/input/custom scalar.
+- `clientSchema.graphql` — client schema extension (parity item 16):
+  `User.isSelected/draftNote`, `Query.localCounter`.
 - `relay.config.json` — `src: ./src`, `schema: ./schema.graphql`,
+  `schemaExtensions: [./clientSchema.graphql]`,
   `language: javascript`, `artifactDirectory: ./__generated__`.
 - `src/*.js` — GraphQL documents as `graphql` literals (relay-compiler does
   not accept bare `.graphql` documents; those are schema/extensions only).
@@ -23,7 +26,10 @@ of hand-crafted imitations of the artifact shape.
   (parity item 11, `FixturesHardening.js`) keyword fields/aliases/enum
   values/input fields, nullable vs non-null enums, custom scalars,
   list/singular nullability, object/list/enum/string variable defaults
-  containing `$` and quotes, and literal field arguments.
+  containing `$` and quotes, and literal field arguments. (Parity item 16,
+  `FixturesClient.js`) client-extension fields, a Relay Resolver
+  (`@relayField User.greeting` + `@rootFragment`, executed by the
+  golden-trace harness), and `@inline` fragments.
 - `__generated__/*.graphql.js` — **actual compiler output**, committed.
   Includes SignedSource tokens, `node.hash`, `params.cacheID`, shared `vN`
   IIFE variables with `(vN/*:: as any*/)` casts, and

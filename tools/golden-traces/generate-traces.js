@@ -117,7 +117,17 @@ function canonicalStore(store) {
   const out = {};
   for (const id of Object.keys(raw).sort()) {
     if (raw[id] === null) continue; // deleted tombstone
-    out[id] = canonicalize(raw[id]);
+    // Relay Resolver memoization records (__RELAY_RESOLVER__ + $r:<field>
+    // refs) are an implementation detail of the JS live-resolver cache;
+    // the Kotlin runtime computes resolver values at read time without
+    // memo records. The semantic output (the resolver field value in
+    // snapshots) is still compared.
+    if (raw[id].__typename === '__RELAY_RESOLVER__') continue;
+    const record = {...raw[id]};
+    for (const key of Object.keys(record)) {
+      if (key.startsWith('$r:')) delete record[key];
+    }
+    out[id] = canonicalize(record);
   }
   return out;
 }

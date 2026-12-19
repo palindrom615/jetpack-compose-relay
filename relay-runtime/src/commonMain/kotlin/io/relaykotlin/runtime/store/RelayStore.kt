@@ -10,6 +10,20 @@ fun interface Disposable {
 }
 
 /**
+ * Schedules a GC run (parity item 18), mirroring relay-runtime's
+ * `gcScheduler` option. The store calls [schedule] with a task that runs
+ * one mark-and-sweep; implementations decide when (e.g. immediately, on a
+ * coroutine scope after a delay, or on an idle callback). Without a
+ * scheduler (the default) GC is manual via [RelayStore.gc] only, which
+ * keeps tests deterministic; relay-runtime defaults to an immediate-async
+ * scheduler and a release buffer of 10, this store defaults to manual GC
+ * and a release buffer of 0.
+ */
+fun interface GcScheduler {
+    fun schedule(task: () -> Unit)
+}
+
+/**
  * Result of [RelayStore.check], mirroring relay-runtime's `Availability`:
  * - [AVAILABLE]: all data is present and fresh.
  * - [STALE]: all data is present but at least one seen record was invalidated
@@ -51,7 +65,11 @@ const val INVALIDATED_AT_KEY: String = "__invalidated_at"
 class RelayStore(
     initialSource: RecordSource = RecordSource(),
     private val missingFieldHandlers: List<MissingFieldHandler> = listOf(NodeMissingFieldHandler),
-    private val gcReleaseBufferSize: Int = 0,
+    val gcReleaseBufferSize: Int = 0,
+    /** Relay Resolver implementations read by [RelayReader]; see [RelayResolverRegistry]. */
+    val relayResolvers: RelayResolverRegistry = RelayResolverRegistry(),
+    /** When set, retain disposal schedules GC; see [GcScheduler]. */
+    private val gcScheduler: GcScheduler? = null,
 ) {
     private val lock = StoreLock()
     private val baseSource: RecordSource = initialSource
@@ -74,6 +92,9 @@ class RelayStore(
     private val subscribersByRecord = mutableMapOf<DataID, MutableSet<Subscription>>()
     private val retainedOperations = mutableListOf<OperationDescriptor>()
     private val releaseBuffer = ArrayDeque<OperationDescriptor>()
+    private var gcHoldCounter = 0
+    private var gcPending = false
+    private var gcScheduled = false
     private var globalEpoch: Long = 0L
     private var globalInvalidatedAt: Long = -1L
     private val recordPublishedEpoch = mutableMapOf<DataID, Long>()
@@ -143,6 +164,7 @@ class RelayStore(
             collectNotificationsLocked(updatedIDs + source.entries().keys)
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        runPendingGcIfDrained()
     }
 
     /**
@@ -252,7 +274,7 @@ class RelayStore(
     }
 
     fun lookup(selector: SingularReaderSelector): Snapshot = lock.withLock {
-        RelayReader(currentSource(), missingFieldHandlers).read(selector)
+        RelayReader(currentSource(), missingFieldHandlers, relayResolvers).read(selector)
     }
 
     fun check(operation: OperationDescriptor): Availability {
@@ -345,13 +367,20 @@ class RelayStore(
             if (!disposed) {
                 disposed = true
                 retainedOperations.remove(operation)
-                if (gcReleaseBufferSize > 0 &&
-                    retainedOperations.none { it.sameRetainIdentityAs(operation) }
-                ) {
-                    releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
-                    releaseBuffer.addLast(operation)
-                    while (releaseBuffer.size > gcReleaseBufferSize) {
-                        releaseBuffer.removeFirst()
+                if (retainedOperations.none { it.sameRetainIdentityAs(operation) }) {
+                    if (gcReleaseBufferSize > 0) {
+                        releaseBuffer.removeAll { it.sameRetainIdentityAs(operation) }
+                        releaseBuffer.addLast(operation)
+                        if (releaseBuffer.size > gcReleaseBufferSize) {
+                            // Oldest released operation leaves the buffer:
+                            // its records are now collectable.
+                            while (releaseBuffer.size > gcReleaseBufferSize) {
+                                releaseBuffer.removeFirst()
+                            }
+                            scheduleGC()
+                        }
+                    } else {
+                        scheduleGC()
                     }
                 }
             }
@@ -364,30 +393,99 @@ class RelayStore(
             variables == other.variables
 
     /**
-     * Mark-and-sweep garbage collection. Retained operations mark only the
-     * records their normalization selections reach (relay-runtime operation
-     * retention), plus handler-created records reachable from a handle field
-     * such as a client @connection record. Operations with no normalization
-     * selections (hand-built descriptors in tests/tools) fall back to marking
-     * the whole linked graph from their root record.
+     * Holds GC: scheduled runs are deferred until every hold is disposed
+     * (relay-runtime `holdGC`). Manual [gc] still runs immediately.
      */
-    fun gc() {
-        val reachable = mutableSetOf<DataID>()
-        for (operation in retainedOperations + releaseBuffer) {
-            if (operation.request.operation.selections.isEmpty()) {
-                markLinkedGraph(operation.root.dataID, reachable)
-            } else {
-                markNormalizationSelections(
-                    dataID = operation.root.dataID,
-                    selections = operation.request.operation.selections,
-                    variables = resolveOperationVariables(operation),
-                    reachable = reachable,
-                )
+    fun holdGC(): Disposable {
+        gcHoldCounter++
+        var disposed = false
+        return Disposable {
+            if (!disposed) {
+                disposed = true
+                if (gcHoldCounter > 0) gcHoldCounter--
+                if (gcHoldCounter == 0 && gcPending) {
+                    gcPending = false
+                    scheduleGC()
+                }
             }
         }
-        val toRemove = baseSource.getRecordIDs().filter { it !in reachable }
-        for (id in toRemove) {
-            baseSource.remove(id)
+    }
+
+    /**
+     * Schedules a GC run through the configured [GcScheduler]. No-op
+     * without a scheduler (manual [gc] only), while held (deferred to
+     * hold release), or while a run is already scheduled.
+     */
+    fun scheduleGC() {
+        val scheduler = gcScheduler ?: return
+        if (gcHoldCounter > 0 || optimisticUpdates.isNotEmpty()) {
+            gcPending = true
+            return
+        }
+        if (gcScheduled) return
+        gcScheduled = true
+        scheduler.schedule {
+            gcScheduled = false
+            gc()
+        }
+    }
+
+    /**
+     * Mark-and-sweep garbage collection. Retained operations (and the
+     * release buffer) mark only the records their normalization selections
+     * reach (relay-runtime operation retention), plus handler-created
+     * records reachable from a handle field such as a client @connection
+     * record. Operations with no normalization selections (hand-built
+     * descriptors in tests/tools) fall back to marking the whole linked
+     * graph from their root record.
+     *
+     * Protection beyond relay-runtime (parity item 18): active subscribers'
+     * seen records are marked, so a mounted
+     * fragment/query snapshot never loses its records to GC even without an
+     * explicit retain; in-flight operations are retained by
+     * `RelayEnvironment` for their duration. While optimistic updates are
+     * active GC is deferred (relay-runtime skips GC with an optimistic
+     * source) and runs when the last optimistic update ends, if a
+     * scheduler is configured or [gc] is called again.
+     */
+    fun gc() {
+        if (optimisticUpdates.isNotEmpty()) {
+            gcPending = true
+            return
+        }
+        gcPending = false
+        lock.withLock {
+            val reachable = mutableSetOf<DataID>()
+            for (operation in retainedOperations + releaseBuffer) {
+                if (operation.request.operation.selections.isEmpty()) {
+                    markLinkedGraph(operation.root.dataID, reachable)
+                } else {
+                    markNormalizationSelections(
+                        dataID = operation.root.dataID,
+                        selections = operation.request.operation.selections,
+                        variables = resolveOperationVariables(operation),
+                        reachable = reachable,
+                    )
+                }
+            }
+            for (sub in subscribers) {
+                // Seen records only: the reader already traversed linked
+                // records into seenRecords, and marking the linked graph
+                // from client:root would protect the whole store.
+                reachable.addAll(sub.snapshot.seenRecords)
+            }
+            val toRemove = baseSource.getRecordIDs().filter { it !in reachable }
+            for (id in toRemove) {
+                baseSource.remove(id)
+            }
+        }
+    }
+
+    /** Runs a deferred GC after optimistic updates drain, if one is pending. */
+    private fun runPendingGcIfDrained() {
+        if (optimisticUpdates.isEmpty() && gcPending) {
+            gcPending = false
+            if (gcScheduler != null) scheduleGC() else gc()
         }
     }
 
@@ -548,6 +646,17 @@ class RelayStore(
                     }
                 }
                 is NormalizationSelection.ClientExtension -> Unit
+                is NormalizationSelection.RelayResolver -> {
+                    // Resolver value is computed at read; only its root
+                    // fragment selections can be missing.
+                    val frag = selection.fragment
+                    if (frag != null && checkNormalizationSelections(
+                            source, dataID, frag.selections, variables, seenRecords,
+                        )
+                    ) {
+                        missing = true
+                    }
+                }
                 is NormalizationSelection.ScalarHandle -> Unit
                 is NormalizationSelection.Defer -> {
                     if (checkNormalizationSelections(
@@ -643,6 +752,10 @@ class RelayStore(
                 }
                 is NormalizationSelection.ClientExtension ->
                     markNormalizationSelections(dataID, selection.selections, variables, reachable)
+                is NormalizationSelection.RelayResolver ->
+                    selection.fragment?.let {
+                        markNormalizationSelections(dataID, it.selections, variables, reachable)
+                    }
                 is NormalizationSelection.ScalarHandle -> Unit
                 is NormalizationSelection.Defer ->
                     markNormalizationSelections(dataID, selection.selections, variables, reachable)
@@ -695,6 +808,7 @@ class RelayStore(
                 disposed = true
                 optimisticUpdates.remove(update)
                 notifyAllSubscribers()
+                runPendingGcIfDrained()
             }
         }
     }
@@ -740,7 +854,7 @@ class RelayStore(
         }
         if (affected.isEmpty()) return emptyList()
         val source = currentSource()
-        val reader = RelayReader(source, missingFieldHandlers)
+        val reader = RelayReader(source, missingFieldHandlers, relayResolvers)
         val pending = mutableListOf<Pair<(Snapshot) -> Unit, Snapshot>>()
         for (sub in affected) {
             val rawNext = reader.read(sub.snapshot.selector)
@@ -764,7 +878,7 @@ class RelayStore(
     private fun notifyAllSubscribers() {
         if (subscribers.isEmpty()) return
         val source = currentSource()
-        val reader = RelayReader(source, missingFieldHandlers)
+        val reader = RelayReader(source, missingFieldHandlers, relayResolvers)
         for (sub in subscribers.toList()) {
             val rawNext = reader.read(sub.snapshot.selector)
             @Suppress("UNCHECKED_CAST")

@@ -126,6 +126,7 @@ class RelayCompilerRunnerTest {
 
         val project = File(tempDir, "project").apply { mkdirs() }
         File(fixtures, "schema.graphql").copyTo(File(project, "schema.graphql"))
+        File(fixtures, "clientSchema.graphql").copyTo(File(project, "clientSchema.graphql"))
         File(fixtures, "relay.config.json").copyTo(File(project, "relay.config.json"))
         File(fixtures, "src").copyRecursively(File(project, "src"))
         File(project, "__generated__").mkdirs()

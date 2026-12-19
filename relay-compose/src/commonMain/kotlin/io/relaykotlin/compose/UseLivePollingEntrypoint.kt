@@ -1,0 +1,130 @@
+package io.relaykotlin.compose
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.environment.PreloadedEntryPoint
+import io.relaykotlin.runtime.environment.RelayEntryPoint
+import io.relaykotlin.runtime.environment.preloadEntryPoint
+import io.relaykotlin.runtime.environment.startLiveQuery
+import io.relaykotlin.runtime.environment.startPollingQuery
+import io.relaykotlin.runtime.query.RelayQuery
+
+/**
+ * `@client_polling(interval)` equivalent (parity item 17): loads [query]
+ * like [useLazyLoadQuery] and refetches it every [intervalMs] while
+ * composed. Poll failures keep the last data and report to [onPollError];
+ * polling stops on unmount / variables / interval change.
+ */
+@Composable
+fun <TData> usePollingQuery(
+    query: RelayQuery<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+    intervalMs: Long,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onPollError: ((Throwable) -> Unit)? = null,
+): QueryResult<TData> {
+    val environment = useRelayEnvironment()
+    val scope = rememberCoroutineScope()
+    val currentOnPollError by rememberUpdatedState(onPollError)
+    DisposableEffect(environment, query, variables, intervalMs) {
+        val disposable = startPollingQuery(
+            environment, scope, query, variables, intervalMs,
+        ) { currentOnPollError?.invoke(it) }
+        onDispose { disposable.dispose() }
+    }
+    return useLazyLoadQuery(query, variables, fetchPolicy)
+}
+
+/**
+ * `@live` equivalent (parity item 17): loads [query] like
+ * [useLazyLoadQuery] and applies server-pushed live updates over the
+ * subscription transport while composed. The server must support live
+ * queries on its subscription endpoint. Stream errors keep the last data
+ * and report to [onLiveError]; the stream stops on unmount.
+ */
+@Composable
+fun <TData> useLiveQuery(
+    query: RelayQuery<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onLiveError: ((Throwable) -> Unit)? = null,
+): QueryResult<TData> {
+    val environment = useRelayEnvironment()
+    val scope = rememberCoroutineScope()
+    val currentOnLiveError by rememberUpdatedState(onLiveError)
+    DisposableEffect(environment, query, variables) {
+        // STORE_ONLY here: useLazyLoadQuery owns the initial fetch; the
+        // live handle only opens the update stream (and retains).
+        val disposable = startLiveQuery(
+            environment, scope, query, variables, FetchPolicy.STORE_ONLY,
+        ) { currentOnLiveError?.invoke(it) }
+        onDispose { disposable.dispose() }
+    }
+    return useLazyLoadQuery(query, variables, fetchPolicy)
+}
+
+/** Loader returned by [useEntryPointLoader]. */
+class EntryPointLoader<TProps>(
+    val preloadedEntryPoint: PreloadedEntryPoint<TProps>?,
+    val loadEntryPoint: (props: TProps) -> Unit,
+    val disposeEntryPoint: () -> Unit,
+)
+
+/**
+ * `useEntryPointLoader` equivalent (parity item 17): preloads a
+ * [RelayEntryPoint]'s queries on demand (e.g. on navigation intent),
+ * disposing the previous preload when loading again and the active preload
+ * on unmount.
+ */
+@Composable
+fun <TProps> useEntryPointLoader(
+    entryPoint: RelayEntryPoint<TProps>,
+): EntryPointLoader<TProps> {
+    val environment = useRelayEnvironment()
+    val scope = rememberCoroutineScope()
+    var preloaded by remember(entryPoint) {
+        mutableStateOf<PreloadedEntryPoint<TProps>?>(null)
+    }
+    val holder = remember(entryPoint) { object { var ref: PreloadedEntryPoint<TProps>? = null } }
+    DisposableEffect(entryPoint) {
+        onDispose { holder.ref?.dispose() }
+    }
+    val load: (TProps) -> Unit = remember(environment, entryPoint) {
+        { props ->
+            holder.ref?.dispose()
+            val next = preloadEntryPoint(environment, scope, entryPoint, props)
+            holder.ref = next
+            preloaded = next
+        }
+    }
+    val dispose: () -> Unit = remember(entryPoint) {
+        {
+            holder.ref?.dispose()
+            holder.ref = null
+            preloaded = null
+        }
+    }
+    return EntryPointLoader(preloaded, load, dispose)
+}
+
+/**
+ * `EntryPointContainer` equivalent: renders [content] with the preloaded
+ * entrypoint's queries/props. The root composable is supplied by the app
+ * (no JSResource module loading). Disposal is owned by whoever preloaded
+ * ([useEntryPointLoader] disposes on unmount / reload), not by the
+ * container, so conditional rendering does not kill the preload.
+ */
+@Composable
+fun <TProps> EntryPointContainer(
+    preloadedEntryPoint: PreloadedEntryPoint<TProps>,
+    content: @Composable (queries: Map<String, PreloadedQuery<*>>, props: TProps) -> Unit,
+) {
+    content(preloadedEntryPoint.queries, preloadedEntryPoint.props)
+}

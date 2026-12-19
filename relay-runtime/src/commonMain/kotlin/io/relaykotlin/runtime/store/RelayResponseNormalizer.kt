@@ -293,6 +293,15 @@ class RelayResponseNormalizer(
                     // Never overwrite client-only state from server payloads
                 }
 
+                is NormalizationSelection.RelayResolver -> {
+                    // Normalize the root fragment's selections from the
+                    // payload; the resolver field itself is computed at
+                    // read time and is never written from the payload.
+                    selection.fragment?.let { frag ->
+                        traverseSelections(frag.selections, record, data, variables)
+                    }
+                }
+
                 is NormalizationSelection.ScalarHandle -> {
                     // The handle field's value must be delivered even when the
                     // field has no separate ScalarField selection (the usual

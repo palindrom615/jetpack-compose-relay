@@ -37,6 +37,11 @@ Required:
 Options:
   --schema <file>          GraphQL SDL schema (typed fields, enums, inputs,
                            possible types); without it fields degrade to Any?
+  --client-schema <file>   Client schema extension SDL (repeatable); merged
+                           with --schema so client-extension fields are typed
+  --resolver-sources <path> JS/TS file or directory with @relayField Relay
+                           Resolver docblocks (repeatable); return types are
+                           merged so resolver fields are typed
   --run-compiler           Run the official relay-compiler before generating
   --working-dir <dir>      Compiler working directory (default: current dir;
                            only with --run-compiler)
@@ -59,6 +64,8 @@ Options:
         var output: File? = null
         var packageName: String? = null
         var schema: File? = null
+        val clientSchemas = mutableListOf<File>()
+        val resolverSources = mutableListOf<File>()
         var runCompiler = false
         var workingDir: File? = null
         var config: File? = null
@@ -84,6 +91,8 @@ Options:
                 "--output" -> output = value(arg)?.let(::File) ?: return 2
                 "--package" -> packageName = value(arg) ?: return 2
                 "--schema" -> schema = value(arg)?.let(::File) ?: return 2
+                "--client-schema" -> clientSchemas.add(value(arg)?.let(::File) ?: return 2)
+                "--resolver-sources" -> resolverSources.add(value(arg)?.let(::File) ?: return 2)
                 "--run-compiler" -> runCompiler = true
                 "--working-dir" -> workingDir = value(arg)?.let(::File) ?: return 2
                 "--config" -> config = value(arg)?.let(::File) ?: return 2
@@ -129,6 +138,18 @@ Options:
             err.println("Schema file does not exist: ${schema.path}")
             return 2
         }
+        for (file in clientSchemas) {
+            if (!file.isFile) {
+                err.println("Client schema file does not exist: ${file.path}")
+                return 2
+            }
+        }
+        for (file in resolverSources) {
+            if (!file.exists()) {
+                err.println("Resolver sources path does not exist: ${file.path}")
+                return 2
+            }
+        }
 
         val runner = RelayCompilerRunner(
             compilerCommand = compilerCommand ?: RelayCompilerRunner.DEFAULT_COMMAND,
@@ -143,6 +164,8 @@ Options:
                     packageName = packageName!!,
                     configFile = config,
                     schemaFile = schema,
+                    clientSchemaFiles = clientSchemas,
+                    resolverSourceFiles = resolverSources,
                 )
             } else {
                 if (!artifacts!!.isDirectory) {
@@ -154,6 +177,8 @@ Options:
                     outputDir = output!!,
                     packageName = packageName!!,
                     schemaFile = schema,
+                    clientSchemaFiles = clientSchemas,
+                    resolverSourceFiles = resolverSources,
                 )
             }
             if (generated.isEmpty()) {

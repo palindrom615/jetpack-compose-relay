@@ -99,7 +99,14 @@ class GoldenTraceReplayTest {
                 flow { for (payload in payloads) emit(payload) }
             },
         )
-        val env = RelayEnvironment(network = network)
+        val env = RelayEnvironment(
+            network = network,
+            relayResolvers = io.relaykotlin.runtime.store.RelayResolverRegistry()
+                .register("User", "greeting", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    // Mirrors the JS fixture resolver in FixturesClient.js.
+                    (dep?.get("name") as? String)?.let { "Hello, $it" }
+                }),
+        )
         val snapshots = linkedMapOf<String, SingularReaderSelector>()
         val notifications = mutableSetOf<String>()
         val retained = mutableMapOf<String, Disposable>()
@@ -320,6 +327,8 @@ class GoldenTraceReplayTest {
             is ParsedRelayArtifact.RequestArtifact -> parsed.request.fragment
             is ParsedRelayArtifact.SplitOperationArtifact ->
                 error("split operation has no reader fragment: $name")
+            is ParsedRelayArtifact.InlineDataFragmentArtifact ->
+                error("inline data fragment has no standalone reader fragment: $name")
         }
 
     private fun resultSnapshot(

@@ -26,6 +26,8 @@ import io.relaykotlin.runtime.store.Record
 import io.relaykotlin.runtime.store.RecordSource
 import io.relaykotlin.runtime.store.RecordSourceProxy
 import io.relaykotlin.runtime.store.RelayResponseNormalizer
+import io.relaykotlin.runtime.store.RelayResolverRegistry
+import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.RelayStore
 import io.relaykotlin.runtime.store.StorageKey
 import kotlinx.coroutines.CompletableDeferred
@@ -59,12 +61,43 @@ open class RelayEnvironment(
     val operationTracker: OperationTracker = OperationTracker(),
     val logger: RelayLogger? = null,
     val normalizationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Relay Resolver implementations; merged into [store]'s registry. */
+    relayResolvers: RelayResolverRegistry? = null,
 ) {
+    init {
+        if (relayResolvers != null) store.relayResolvers.registerAll(relayResolvers)
+    }
+
     private val inFlightQueries = mutableMapOf<String, CompletableDeferred<GraphQLResponse>>()
 
     suspend fun execute(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
+    ): GraphQLResponse {
+        // In-flight protection (parity item 18): retain the operation for
+        // the duration of the fetch so GC cannot collect records this
+        // operation is about to publish/read.
+        val operation = OperationDescriptor(request, variables)
+        val inFlightRetain = store.retain(operation)
+        try {
+            return executeRetained(request, variables, operation)
+        } finally {
+            inFlightRetain.dispose()
+            // Recently-executed queries enter the release buffer (when
+            // configured), mirroring relay-runtime's temporary query roots:
+            // they survive GC until pushed out of the buffer.
+            if (request.params.operationKind == OperationKind.QUERY &&
+                store.gcReleaseBufferSize > 0
+            ) {
+                store.retain(operation).dispose()
+            }
+        }
+    }
+
+    private suspend fun executeRetained(
+        request: ConcreteRequest,
+        variables: Map<String, Any?>,
+        operation: OperationDescriptor,
     ): GraphQLResponse {
         if (request.params.operationKind != OperationKind.QUERY) {
             val response = network.execute(request.params, variables)
@@ -109,6 +142,8 @@ open class RelayEnvironment(
         request: ConcreteRequest,
         variables: Map<String, Any?> = emptyMap(),
     ): Flow<GraphQLResponse> = flow {
+        val inFlightRetain = store.retain(OperationDescriptor(request, variables))
+        try {
         network.executeStream(request.params, variables).collect { chunk ->
             if (chunk.data != null) {
                 publishResponse(request, variables, chunk.data, errors = chunk.errors.orEmpty())
@@ -131,6 +166,9 @@ open class RelayEnvironment(
             if (errors.isNotEmpty()) {
                 throw GraphQLResponseException(errors, chunk.data)
             }
+        }
+        } finally {
+            inFlightRetain.dispose()
         }
     }
 
@@ -245,6 +283,16 @@ open class RelayEnvironment(
             null
         }
         val optimisticDisposable = optimisticUpdate?.let { store.applyOptimisticUpdate(it) }
+        // In-flight protection: retain under the mutation root for the
+        // duration (optimistic GC deferral also applies when present).
+        val inFlightRetain = store.retain(
+            OperationDescriptor(
+                request, variables,
+                root = io.relaykotlin.runtime.store.SingularReaderSelector(
+                    mutationRootID, request.fragment, variables,
+                ),
+            ),
+        )
 
         return try {
             val response = network.execute(request.params, variables)
@@ -273,6 +321,8 @@ open class RelayEnvironment(
         } catch (t: Throwable) {
             optimisticDisposable?.dispose()
             throw t
+        } finally {
+            inFlightRetain.dispose()
         }
     }
 
@@ -281,6 +331,8 @@ open class RelayEnvironment(
         variables: Map<String, Any?> = emptyMap(),
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
     ): Flow<GraphQLResponse> = flow {
+        val inFlightRetain = store.retain(OperationDescriptor(request, variables))
+        try {
         network.subscribe(request.params, variables).collect { response ->
             if (response.data != null) {
                 // Each subscription payload gets a fresh client:local root,
@@ -293,6 +345,39 @@ open class RelayEnvironment(
             }
             emit(response)
             throwIfErrors(response)
+        }
+        } finally {
+            inFlightRetain.dispose()
+        }
+    }
+
+    /**
+     * Live-query stream (`@live` equivalent, parity item 17): subscribes
+     * with the query's own parameters and publishes each pushed payload
+     * under the query root ([ROOT_ID]), unlike [executeSubscription] whose
+     * payloads normalize under fresh `client:local:<n>` roots. GraphQL
+     * `errors` publish partial data, then terminate the flow (item-01
+     * policy).
+     */
+    fun executeLiveQuery(
+        request: ConcreteRequest,
+        variables: Map<String, Any?> = emptyMap(),
+    ): Flow<GraphQLResponse> = flow {
+        val inFlightRetain = store.retain(OperationDescriptor(request, variables))
+        try {
+        network.subscribe(request.params, variables).collect { response ->
+            if (response.data != null) {
+                publishResponse(
+                    request, variables, response.data,
+                    rootID = ROOT_ID,
+                    errors = response.errors.orEmpty(),
+                )
+            }
+            emit(response)
+            throwIfErrors(response)
+        }
+        } finally {
+            inFlightRetain.dispose()
         }
     }
 

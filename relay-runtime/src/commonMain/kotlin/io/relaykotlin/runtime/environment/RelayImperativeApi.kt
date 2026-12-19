@@ -256,3 +256,25 @@ fun <TData> requestSubscriptionDisposable(
     }
     return RefetchDisposable(job)
 }
+
+/**
+ * Imperative `useClientQuery` equivalent (parity item 16): reads a
+ * client-only query (client schema extension fields and/or Relay Resolvers,
+ * possibly mixed with already-fetched server fields) directly from the
+ * store. Never touches the network. Client-extension fields that were never
+ * written read as null and do not make the result missing; server fields
+ * that are missing throw, since there is no fetch to suspend on.
+ */
+fun <TData> readClientQuery(
+    environment: RelayEnvironment,
+    query: RelayQuery<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+): TData {
+    val operation = OperationDescriptor(query.request, variables)
+    val snapshot = environment.store.lookup(operation.root)
+    check(!snapshot.isMissingData) {
+        "Client query ${query.request.params.name} is missing server data in the store; " +
+            "fetch it first or select only client fields"
+    }
+    return query.parseData(snapshot.data ?: emptyMap())
+}

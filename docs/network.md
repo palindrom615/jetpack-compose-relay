@@ -65,3 +65,25 @@ it).
 `Accept: multipart/mixed; deferSpec=20220824, application/json` on the
 stream fetch and parses `@defer`/`@stream` chunks. The body is still
 buffered whole before parsing (true streaming is parity item 23).
+
+## GraphQL-WS subscriptions
+
+`GraphQLWsSubscriptionClient` (parity item 15) multiplexes every concurrent
+subscription over **one** socket: it opens lazily on the first subscription,
+closes when the last one ends, and cancelling one collector sends a client
+`complete` for that operation only. `connectionParams` plus
+`connectionParamsProvider` (evaluated per (re)connect, for rotating tokens)
+form the `connection_init` payload. If `connection_ack` does not arrive
+within `connectionAckTimeoutMs` (default 10s, 0 disables), the socket is
+treated as dropped. Drops, failed connects, and ack timeouts reconnect with
+exponential backoff (`initialReconnectDelayMs` × multiplier^attempt, capped
+at `maxReconnectDelayMs`, no jitter) up to `maxReconnectAttempts` (default
+5, 0 disables), re-subscribing all still-active operations; the counter
+resets on ack. Operation `error` frames throw `GraphQLWsException` for that
+operation only and never reconnect; exhausted reconnects throw
+`GraphQLWsConnectionException`. Server `ping` is answered with `pong`
+(payload echoed); there is no client keep-alive ping. `OkHttpRelayNetwork.create`
+forwards these options. Connectors: `JdkWebSocketConnector` (JVM),
+`OkHttpWebSocketConnector` (`relay-network-okhttp`, JVM artifact), and
+`AndroidOkHttpWebSocketConnector` (`androidMain`, OkHttp dependency scoped
+to `androidMain` only).

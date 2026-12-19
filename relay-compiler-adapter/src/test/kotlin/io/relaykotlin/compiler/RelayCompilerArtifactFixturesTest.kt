@@ -31,6 +31,8 @@ class RelayCompilerArtifactFixturesTest {
         val names = RelayCompilerFixtures.artifactNames()
         assertEquals(
             listOf(
+                "FixturesClientQuery.graphql.js",
+                "FixturesClientUser_user.graphql.js",
                 "FixturesCreatePostMutation.graphql.js",
                 "FixturesDeletePostMutation.graphql.js",
                 "FixturesFeatured_posts.graphql.js",
@@ -39,10 +41,13 @@ class RelayCompilerArtifactFixturesTest {
                 "FixturesFeed_query.graphql.js",
                 "FixturesHardeningQuery.graphql.js",
                 "FixturesHardening_hardening.graphql.js",
+                "FixturesInlineQuery.graphql.js",
+                "FixturesInlineUser_user.graphql.js",
                 "FixturesPostAddedSubscription.graphql.js",
                 "FixturesPostCard_post.graphql.js",
                 "FixturesQuery.graphql.js",
                 "FixturesUserCard_user.graphql.js",
+                "FixturesUserGreeting_user.graphql.js",
                 "FixturesUserPostsPaginationQuery.graphql.js",
                 "FixturesUserPostsQuery.graphql.js",
                 "FixturesUserPosts_user.graphql.js",

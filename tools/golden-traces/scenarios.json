@@ -1236,6 +1236,67 @@
           ]
         }
       ]
+    },
+    {
+      "name": "client-extension-resolver-inline",
+      "description": "Client schema extension fields, Relay Resolver greeting, @inline fragment spread",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Ada"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "client-user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "isSelected",
+              "value": true
+            },
+            {
+              "op": "setValue",
+              "recordId": "client:root",
+              "field": "localCounter",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesInlineQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Ada"
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

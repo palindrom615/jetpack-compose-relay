@@ -43,6 +43,15 @@ sealed interface ParsedRelayArtifact {
         val isInline: Boolean = false,
     ) : ParsedRelayArtifact
     data class SplitOperationArtifact(val operation: NormalizationOperation) : ParsedRelayArtifact
+
+    /**
+     * `@inline` fragment artifact: the compiler emits only
+     * `{kind: "InlineDataFragment", name}` — selections and type live on the
+     * `InlineDataFragmentSpread`s in artifacts that spread it. The runner
+     * synthesizes the fragment definition from those spreads when generating
+     * a whole artifact directory.
+     */
+    data class InlineDataFragmentArtifact(val name: String) : ParsedRelayArtifact
 }
 
 /**
@@ -79,9 +88,12 @@ object RelayArtifactParser {
             "SplitOperation" -> ParsedRelayArtifact.SplitOperationArtifact(
                 parseNormalizationOperation(root, "split operation artifact"),
             )
+            "InlineDataFragment" -> ParsedRelayArtifact.InlineDataFragmentArtifact(
+                root.reqString("name", "InlineDataFragment artifact"),
+            )
             else -> error(
                 "Unsupported Relay artifact kind: '$kind' " +
-                    "(supported: Request, Fragment, SplitOperation)",
+                    "(supported: Request, Fragment, SplitOperation, InlineDataFragment)",
             )
         }
     }
@@ -230,16 +242,52 @@ object RelayArtifactParser {
                     parseReaderSelection(it, "$ctx > ClientExtension")
                 },
             )
-            "RelayResolver" -> ReaderSelection.RelayResolver(
-                name = obj.reqString("name", "RelayResolver in $ctx"),
-                alias = obj.optString("alias"),
-                fragment = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject
-                    ?.let { parseReaderFragment(it, "RelayResolver fragment in $ctx") },
+            "RelayResolver" -> {
+                // Real compiler shape: fragment is a FragmentSpread naming
+                // the root fragment; resolverModule is
+                // require('<module>').<export>, reduced by the extractor to
+                // "<Module>.<export>". Hand-written artifacts may inline a
+                // full Fragment instead.
+                val fragObj = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject
+                val fragKind = fragObj?.optString("kind")
+                ReaderSelection.RelayResolver(
+                    name = obj.reqString("name", "RelayResolver in $ctx"),
+                    alias = obj.optString("alias"),
+                    fragment = if (fragKind == "Fragment") {
+                        parseReaderFragment(fragObj, "RelayResolver fragment in $ctx")
+                    } else {
+                        null
+                    },
+                    fragmentName = if (fragKind == "FragmentSpread") {
+                        fragObj.reqString("name", "RelayResolver fragment spread in $ctx")
+                    } else {
+                        null
+                    },
+                    args = obj.optArray("args").map { parseReaderArg(it, ctx) },
+                    resolverModule = obj.optString("resolverModule"),
+                    path = obj.optString("path"),
+                )
+            }
+            "InlineDataFragmentSpread" -> ReaderSelection.InlineDataFragmentSpread(
+                name = obj.reqString("name", "InlineDataFragmentSpread in $ctx"),
+                selections = obj.optArray("selections").map {
+                    parseReaderSelection(it, "$ctx > InlineDataFragmentSpread")
+                },
                 args = obj.optArray("args").map { parseReaderArg(it, ctx) },
-                // No resolver registration model yet (parity item 16): the
-                // selection and its typed field are preserved, the function
-                // is a stub returning null until registration lands.
-                resolverFunction = { null },
+                argumentDefinitions = obj.optArray("argumentDefinitions").map { a ->
+                    val argName = a.reqString("name", "InlineDataFragmentSpread argument definition in $ctx")
+                    when (val argKind = a.optString("kind")) {
+                        "LocalArgument" -> ReaderArgumentDefinition.LocalArgument(
+                            name = argName,
+                            defaultValue = a["defaultValue"]?.toKotlinValue(),
+                        )
+                        "RootArgument" -> ReaderArgumentDefinition.RootArgument(name = argName)
+                        else -> error(
+                            "Unknown argument definition kind '$argKind' for '$argName' " +
+                                "in InlineDataFragmentSpread in $ctx",
+                        )
+                    }
+                },
             )
             "Condition" -> ReaderSelection.Condition(
                 condition = obj.reqString("condition", "Condition in $ctx"),
@@ -252,7 +300,8 @@ object RelayArtifactParser {
             else -> error(
                 "Unknown reader selection kind '$kind' in $ctx; refusing to silently drop it. " +
                     "Supported kinds: ScalarField, LinkedField, FragmentSpread, InlineFragment, " +
-                    "Condition, RequiredField, CatchField, ClientExtension, RelayResolver",
+                    "Condition, RequiredField, CatchField, ClientExtension, RelayResolver, " +
+                    "InlineDataFragmentSpread",
             )
         }
     }
@@ -452,6 +501,23 @@ object RelayArtifactParser {
                     parseNormSelection(it, "$ctx > ClientExtension")
                 },
             )
+            "RelayResolver" -> NormalizationSelection.RelayResolver(
+                name = obj.reqString("name", "RelayResolver in $ctx"),
+                alias = obj.optString("alias"),
+                args = obj.optArray("args").map { parseNormArg(it, ctx) },
+                storageKey = obj.optString("storageKey"),
+                fragment = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject?.let { frag ->
+                    val type = frag.reqString("type", "RelayResolver fragment in $ctx")
+                    NormalizationSelection.InlineFragment(
+                        type = type,
+                        selections = frag.optArray("selections").map {
+                            parseNormSelection(it, "$ctx > RelayResolver fragment")
+                        },
+                        abstractKey = frag.optString("abstractKey"),
+                    )
+                },
+                isOutputType = obj["isOutputType"]?.jsonPrimitive?.booleanOrNull ?: false,
+            )
             "ScalarHandle" -> NormalizationSelection.ScalarHandle(
                 name = obj.reqString("name", "ScalarHandle in $ctx"),
                 alias = obj.optString("alias"),
@@ -477,7 +543,8 @@ object RelayArtifactParser {
             else -> error(
                 "Unknown normalization selection kind '$kind' in $ctx; refusing to silently drop it. " +
                     "Supported kinds: ScalarField, LinkedField, LinkedHandle, ScalarHandle, " +
-                    "InlineFragment, TypeDiscriminator, Condition, ClientExtension, Defer, Stream",
+                    "InlineFragment, TypeDiscriminator, Condition, ClientExtension, RelayResolver, " +
+                    "Defer, Stream",
             )
         }
     }

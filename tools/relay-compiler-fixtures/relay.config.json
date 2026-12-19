@@ -1,1 +1,1 @@
-{"artifactDirectory":"./__generated__","eagerEsModules":false,"language":"javascript","schema":"./schema.graphql","src":"./src"}
+{"artifactDirectory": "./__generated__", "eagerEsModules": false, "language": "javascript", "schema": "./schema.graphql", "src": "./src", "schemaExtensions": ["./clientSchema.graphql"]}

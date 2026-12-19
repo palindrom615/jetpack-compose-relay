@@ -1,0 +1,46 @@
+package io.relaykotlin.compose
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.store.OperationDescriptor
+import io.relaykotlin.runtime.store.Snapshot
+
+/**
+ * `useClientQuery` (parity item 16): reads a client-only query — client
+ * schema extension fields and/or Relay Resolvers, possibly mixed with
+ * already-fetched server fields — directly from the store and re-renders
+ * when the records it depends on change. Never touches the network and
+ * never suspends: unwritten client-extension fields read as null.
+ *
+ * Throws [IllegalStateException] if the query selects server data that is
+ * missing from the store (React Relay would suspend/fetch; a client query
+ * by definition has nothing to fetch, so missing server fields are a
+ * programming error — fetch them first or select only client fields).
+ */
+@Composable
+fun <TData> useClientQuery(
+    query: RelayQuery<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+): TData {
+    val environment = useRelayEnvironment()
+    val operation = remember(query, variables) { OperationDescriptor(query.request, variables) }
+    var snapshot by remember(environment, operation) {
+        mutableStateOf<Snapshot>(environment.store.lookup(operation.root))
+    }
+    DisposableEffect(environment, operation) {
+        val current = environment.store.lookup(operation.root)
+        snapshot = current
+        val sub = environment.store.subscribe(current) { next -> snapshot = next }
+        onDispose { sub.dispose() }
+    }
+    check(!snapshot.isMissingData) {
+        "useClientQuery ${query.request.params.name} is missing server data in the store; " +
+            "fetch it first or select only client fields"
+    }
+    return query.parseData(snapshot.data ?: emptyMap())
+}

@@ -46,6 +46,7 @@ data class Snapshot(
 class RelayReader(
     private val recordSource: RecordSource,
     private val missingFieldHandlers: List<MissingFieldHandler> = emptyList(),
+    private val relayResolvers: RelayResolverRegistry? = null,
 ) {
     fun read(selector: SingularReaderSelector): Snapshot {
         val state = ReadState(
@@ -216,13 +217,42 @@ class RelayReader(
 
                 is ReaderSelection.RelayResolver -> {
                     val depData = selection.fragment?.let { depFrag ->
-                        val depSnap = RelayReader(recordSource, missingFieldHandlers).read(
+                        val depSnap = RelayReader(recordSource, missingFieldHandlers, relayResolvers).read(
                             SingularReaderSelector(record.id, depFrag, state.resolvedVariables),
                         )
                         state.seenRecords.addAll(depSnap.seenRecords)
                         depSnap.data
+                    } ?: record.fields.mapValues { (_, v) ->
+                        (v as? RecordValue.ScalarValue)?.value
                     }
-                    target[selection.responseKey] = selection.resolverFunction(depData)
+                    val explicit = selection.resolverFunction
+                    target[selection.responseKey] = if (explicit != null) {
+                        explicit(depData)
+                    } else {
+                        val fn = relayResolvers?.resolve(
+                            record.typename, selection.name, selection.resolverModule,
+                        ) ?: throw MissingRelayResolverException(
+                            record.typename, selection.name, selection.resolverModule,
+                        )
+                        fn(depData, resolveArgs(selection.args, state.resolvedVariables))
+                    }
+                }
+
+                is ReaderSelection.InlineDataFragmentSpread -> {
+                    // @inline: like a fragment spread, fields are NOT merged
+                    // into the parent snapshot (matching relay-runtime);
+                    // they are read synchronously via readInlineData. The
+                    // selections are still walked into a throwaway map so
+                    // seenRecords/missing-data tracking covers them.
+                    target["__id"] = record.id
+                    @Suppress("UNCHECKED_CAST")
+                    val fragments = (target["__fragments"] as? MutableMap<String, Map<String, Any?>>)
+                        ?: mutableMapOf<String, Map<String, Any?>>().also { target["__fragments"] = it }
+                    fragments[selection.name] = resolveArgs(selection.args, state.resolvedVariables)
+                    val inlineData = mutableMapOf<String, Any?>()
+                    if (!readSelections(record, selection.selections, inlineData, state)) {
+                        return false
+                    }
                 }
             }
         }
@@ -235,6 +265,7 @@ class RelayReader(
         is ReaderSelection.RequiredField -> extractResponseKey(sel.field)
         is ReaderSelection.CatchField -> extractResponseKey(sel.field)
         is ReaderSelection.Condition -> sel.selections.firstNotNullOfOrNull { extractResponseKey(it) }
+        is ReaderSelection.RelayResolver -> sel.responseKey
         else -> null
     }
 

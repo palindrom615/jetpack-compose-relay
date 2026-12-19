@@ -137,15 +137,49 @@ sealed interface ReaderSelection {
         val selections: List<ReaderSelection> = emptyList(),
     ) : ReaderSelection
 
+    /**
+     * Relay Resolver field. The official compiler emits
+     * `{kind: "RelayResolver", name, alias, args,
+     * fragment: {kind: "FragmentSpread", name: <rootFragment>},
+     * resolverModule: require('<module>').<export>, path}`.
+     * [fragmentName] is that root fragment; generated Kotlin resolves it to
+     * the generated fragment object so [fragment] carries the dependency
+     * selections. The resolver implementation itself is Kotlin code
+     * registered in
+     * [io.relaykotlin.runtime.store.RelayResolverRegistry] (by parent type +
+     * field name, or by [resolverModule]); [resolverFunction] is the
+     * hand-built-AST shortcut and wins over the registry when set.
+     */
     data class RelayResolver(
         val name: String,
         val alias: String? = null,
         val fragment: ReaderFragment? = null,
         val args: List<ReaderArgument> = emptyList(),
-        val resolverFunction: (Map<String, Any?>?) -> Any?,
+        val resolverFunction: ((Map<String, Any?>?) -> Any?)? = null,
+        val fragmentName: String? = null,
+        /** e.g. `FixturesClient.greeting` from `require('../src/FixturesClient').greeting`. */
+        val resolverModule: String? = null,
+        val path: String? = null,
     ) : ReaderSelection {
         val responseKey: String get() = alias ?: name
     }
+
+    /**
+     * `@inline` fragment spread. Fields are not merged into the parent
+     * snapshot (matching relay-runtime); the spread is recorded under
+     * `__fragments[name]` so
+     * [io.relaykotlin.runtime.store.readInlineData] can read them
+     * synchronously without subscribing. The compiler emits this kind in
+     * reader ASTs; the
+     * `@inline` fragment artifact itself is `{kind: "InlineDataFragment",
+     * name}` with no selections.
+     */
+    data class InlineDataFragmentSpread(
+        val name: String,
+        val selections: List<ReaderSelection> = emptyList(),
+        val args: List<ReaderArgument> = emptyList(),
+        val argumentDefinitions: List<ReaderArgumentDefinition> = emptyList(),
+    ) : ReaderSelection
 }
 
 data class ReaderFragment(
@@ -241,6 +275,26 @@ sealed interface NormalizationSelection {
         val filters: List<String>? = null,
         /** Directive arguments for the handler (e.g. `connections` for `@deleteEdge`). */
         val handleArgs: List<NormalizationArgument> = emptyList(),
+    ) : NormalizationSelection {
+        val responseKey: String get() = alias ?: name
+    }
+
+    /**
+     * Normalization side of a Relay Resolver: [fragment] is the inline
+     * fragment carrying the root fragment's selections, which normalize
+     * from the server payload like ordinary selections. The resolver field
+     * itself is computed at read time and never written from the payload
+     * (the compiler strips it from the operation text). [isOutputType]
+     * marks resolvers whose return type is an object type; those are not
+     * modeled yet (see docs/client-extensions-and-resolvers.md).
+     */
+    data class RelayResolver(
+        val name: String,
+        val alias: String? = null,
+        val args: List<NormalizationArgument> = emptyList(),
+        val storageKey: String? = null,
+        val fragment: InlineFragment? = null,
+        val isOutputType: Boolean = false,
     ) : NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }
