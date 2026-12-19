@@ -10,6 +10,14 @@ plugins {
     id("com.android.test") version "8.10.0" apply false
     kotlin("android") version "2.1.20" apply false
     id("com.vanniktech.maven.publish") version "0.31.0" apply false
+    id("org.jetbrains.kotlinx.binary-compatibility-validator") version "0.17.0"
+}
+
+apiValidation {
+    ignoredProjects += listOf("sample-app", "benchmarks")
+    if (System.getenv("RELAY_ANDROID_BENCHMARK") == "1") {
+        ignoredProjects += "android-benchmark"
+    }
 }
 
 allprojects {

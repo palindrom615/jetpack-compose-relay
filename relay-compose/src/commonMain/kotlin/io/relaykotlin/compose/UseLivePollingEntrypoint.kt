@@ -23,7 +23,7 @@ import io.relaykotlin.runtime.query.RelayQuery
  * polling stops on unmount / variables / interval change.
  */
 @Composable
-fun <TData> usePollingQuery(
+public fun <TData> usePollingQuery(
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
     intervalMs: Long,
@@ -50,7 +50,7 @@ fun <TData> usePollingQuery(
  * and report to [onLiveError]; the stream stops on unmount.
  */
 @Composable
-fun <TData> useLiveQuery(
+public fun <TData> useLiveQuery(
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
     fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
@@ -71,10 +71,10 @@ fun <TData> useLiveQuery(
 }
 
 /** Loader returned by [useEntryPointLoader]. */
-class EntryPointLoader<TProps>(
-    val preloadedEntryPoint: PreloadedEntryPoint<TProps>?,
-    val loadEntryPoint: (props: TProps) -> Unit,
-    val disposeEntryPoint: () -> Unit,
+public class EntryPointLoader<TProps>(
+    public val preloadedEntryPoint: PreloadedEntryPoint<TProps>?,
+    public val loadEntryPoint: (props: TProps) -> Unit,
+    public val disposeEntryPoint: () -> Unit,
 )
 
 /**
@@ -84,7 +84,7 @@ class EntryPointLoader<TProps>(
  * on unmount.
  */
 @Composable
-fun <TProps> useEntryPointLoader(
+public fun <TProps> useEntryPointLoader(
     entryPoint: RelayEntryPoint<TProps>,
 ): EntryPointLoader<TProps> {
     val environment = useRelayEnvironment()
@@ -122,7 +122,7 @@ fun <TProps> useEntryPointLoader(
  * container, so conditional rendering does not kill the preload.
  */
 @Composable
-fun <TProps> EntryPointContainer(
+public fun <TProps> EntryPointContainer(
     preloadedEntryPoint: PreloadedEntryPoint<TProps>,
     content: @Composable (queries: Map<String, PreloadedQuery<*>>, props: TProps) -> Unit,
 ) {

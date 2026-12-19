@@ -27,36 +27,36 @@ import java.io.File
  * artifacts.
  */
 @CacheableTask
-abstract class GenerateRelayKotlinTask : DefaultTask() {
+public abstract class GenerateRelayKotlinTask : DefaultTask() {
 
     @get:Input
-    abstract val packageName: Property<String>
+    public abstract val packageName: Property<String>
 
     @get:InputDirectory
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val artifactDirectory: DirectoryProperty
+    public abstract val artifactDirectory: DirectoryProperty
 
     @get:InputFile
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val schemaFile: RegularFileProperty
+    public abstract val schemaFile: RegularFileProperty
 
     @get:InputFiles
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val clientSchemaFiles: ConfigurableFileCollection
+    public abstract val clientSchemaFiles: ConfigurableFileCollection
 
     @get:InputFiles
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val resolverSourceFiles: ConfigurableFileCollection
+    public abstract val resolverSourceFiles: ConfigurableFileCollection
 
     @get:OutputDirectory
-    abstract val outputDirectory: DirectoryProperty
+    public abstract val outputDirectory: DirectoryProperty
 
     @TaskAction
-    fun generate() {
+    public fun generate() {
         val artifacts = artifactDirectory.orNull?.asFile
         if (artifacts == null || !artifacts.exists()) {
             throw GradleException(

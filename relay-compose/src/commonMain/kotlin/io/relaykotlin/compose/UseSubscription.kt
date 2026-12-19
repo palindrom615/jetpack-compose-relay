@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  * disposal.
  */
 @Composable
-fun <TData> useSubscription(
+public fun <TData> useSubscription(
     subscription: RelaySubscription<TData>,
     variables: Map<String, Any?> = emptyMap(),
     updater: ((RecordSourceProxy, TData?) -> Unit)? = null,

@@ -21,7 +21,7 @@ import io.relaykotlin.runtime.store.Snapshot
  * see [usePluralFragmentOrNull] for nullable items.
  */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> usePluralFragment(
+public fun <TKey : FragmentRef<TData>, TData> usePluralFragment(
     fragment: RelayFragment<TKey, TData>,
     fragmentRefs: List<TKey>,
 ): List<TData> = usePluralFragmentInternal(fragment, fragmentRefs).mapIndexed { index, data ->
@@ -30,7 +30,7 @@ fun <TKey : FragmentRef<TData>, TData> usePluralFragment(
 
 /** Nullable-item variant: null refs (or deleted records) map to null data. */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> usePluralFragmentOrNull(
+public fun <TKey : FragmentRef<TData>, TData> usePluralFragmentOrNull(
     fragment: RelayFragment<TKey, TData>,
     fragmentRefs: List<TKey?>,
 ): List<TData?> = usePluralFragmentInternal(fragment, fragmentRefs)

@@ -14,10 +14,10 @@ import io.relaykotlin.runtime.query.FragmentRef
 import io.relaykotlin.runtime.query.RelayRefetchableFragment
 import io.relaykotlin.runtime.store.Disposable
 
-typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
+public typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
 
 @Stable
-data class RefetchableResult<out TData>(
+public data class RefetchableResult<out TData>(
     val data: TData,
     val refetch: RefetchFn,
     val isRefetching: Boolean,
@@ -42,7 +42,7 @@ data class RefetchableResult<out TData>(
  * refetches are cancelled on unmount or fragment-ref change.
  */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
+public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
     fragment: RelayRefetchableFragment<TKey, TData>,
     fragmentRef: TKey,
 ): RefetchableResult<TData> {
@@ -65,7 +65,7 @@ fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
  * refetch that completes with `null`, mirroring React Relay.
  */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
+public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
     fragment: RelayRefetchableFragment<TKey, TData>,
     fragmentRef: TKey?,
 ): RefetchableResult<TData?> {
@@ -103,7 +103,7 @@ fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
 
 /** Pair-returning variant kept for compatibility; see [useRefetchableFragmentState]. */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
+public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
     fragment: RelayRefetchableFragment<TKey, TData>,
     fragmentRef: TKey,
 ): Pair<TData, RefetchFn> {

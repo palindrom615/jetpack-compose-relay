@@ -18,12 +18,12 @@ import kotlinx.coroutines.CoroutineScope
  * (`io.relaykotlin.runtime.environment.PreloadedQuery`, parity item 17) so
  * entrypoint preloading needs no Compose dependency.
  */
-typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.PreloadedQuery<TData>
+public typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.PreloadedQuery<TData>
 
 /**
  * Starts fetching a [RelayQuery] outside of composition (Render-as-You-Fetch).
  */
-fun <TData> loadQuery(
+public fun <TData> loadQuery(
     environment: RelayEnvironment,
     scope: CoroutineScope,
     query: RelayQuery<TData>,
@@ -36,7 +36,7 @@ fun <TData> loadQuery(
  * Consumes a [PreloadedQuery] started by [loadQuery] and subscribes to store updates.
  */
 @Composable
-fun <TData> usePreloadedQuery(
+public fun <TData> usePreloadedQuery(
     query: RelayQuery<TData>,
     preloadedQuery: PreloadedQuery<TData>,
 ): QueryResult<TData> {

@@ -25,7 +25,7 @@ import io.relaykotlin.runtime.store.Snapshot
  * [useFragmentOrNull] for a nullable fragment ref.
  */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> useFragment(
+public fun <TKey : FragmentRef<TData>, TData> useFragment(
     fragment: RelayFragment<TKey, TData>,
     fragmentRef: TKey,
 ): TData = useFragmentInternal(fragment, fragmentRef)
@@ -38,7 +38,7 @@ fun <TKey : FragmentRef<TData>, TData> useFragment(
  * [MissingFragmentDataException] when data was never fetched.
  */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> useFragmentOrNull(
+public fun <TKey : FragmentRef<TData>, TData> useFragmentOrNull(
     fragment: RelayFragment<TKey, TData>,
     fragmentRef: TKey?,
 ): TData? = useFragmentInternal(fragment, fragmentRef)

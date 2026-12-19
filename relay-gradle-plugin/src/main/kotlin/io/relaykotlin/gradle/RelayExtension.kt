@@ -9,36 +9,36 @@ import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import javax.inject.Inject
 
-abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
-    val packageName: Property<String> = objects.property(String::class.java)
+public abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
+    public val packageName: Property<String> = objects.property(String::class.java)
         .convention("io.relaykotlin.generated")
 
     /** Directory relay-compiler writes artifacts to (`artifactDirectory` in relay.config). */
-    val artifactDirectory: DirectoryProperty = objects.directoryProperty()
+    public val artifactDirectory: DirectoryProperty = objects.directoryProperty()
 
-    val outputDirectory: DirectoryProperty = objects.directoryProperty()
+    public val outputDirectory: DirectoryProperty = objects.directoryProperty()
 
-    val schemaFile: RegularFileProperty = objects.fileProperty()
+    public val schemaFile: RegularFileProperty = objects.fileProperty()
 
     /**
      * Client schema extension SDL files (the same files passed to
      * relay-compiler via `schemaExtensions`); merged with [schemaFile] so
      * client-extension fields are typed in generated Kotlin.
      */
-    val clientSchemaFiles: ConfigurableFileCollection = objects.fileCollection()
+    public val clientSchemaFiles: ConfigurableFileCollection = objects.fileCollection()
 
     /**
      * JS/TS files/directories carrying `@relayField` Relay Resolver
      * docblocks; return types are merged so resolver fields are typed.
      */
-    val resolverSourceFiles: ConfigurableFileCollection = objects.fileCollection()
+    public val resolverSourceFiles: ConfigurableFileCollection = objects.fileCollection()
 
     /**
      * Primary path (default): invoke the official Meta relay-compiler before
      * Kotlin codegen, so GraphQL validation/transforms are the compiler's.
      * Set to false only when artifacts are committed/pre-generated elsewhere.
      */
-    val runRelayCompiler: Property<Boolean> = objects.property(Boolean::class.java)
+    public val runRelayCompiler: Property<Boolean> = objects.property(Boolean::class.java)
         .convention(true)
 
     /**
@@ -47,16 +47,16 @@ abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
      * (e.g. `listOf("./node_modules/.bin/relay-compiler")`) when the project
      * pins relay-compiler in its own package.json.
      */
-    val compilerCommand: ListProperty<String> = objects.listProperty(String::class.java)
+    public val compilerCommand: ListProperty<String> = objects.listProperty(String::class.java)
         .convention(RelayCompilerRunner.DEFAULT_COMMAND)
 
     /** Explicit relay.config file; when unset the compiler searches upward from [compilerWorkingDirectory]. */
-    val compilerConfigFile: RegularFileProperty = objects.fileProperty()
+    public val compilerConfigFile: RegularFileProperty = objects.fileProperty()
 
     /** Working directory for the compiler process; defaults to the project directory. */
-    val compilerWorkingDirectory: DirectoryProperty = objects.directoryProperty()
+    public val compilerWorkingDirectory: DirectoryProperty = objects.directoryProperty()
 
-    val compilerTimeoutSeconds: Property<Long> = objects.property(Long::class.java)
+    public val compilerTimeoutSeconds: Property<Long> = objects.property(Long::class.java)
         .convention(RelayCompilerRunner.DEFAULT_TIMEOUT_SECONDS)
 
     /**
@@ -70,5 +70,5 @@ abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
      * particular when documents live outside `src/` or the compiler
      * binary/version pin is not captured by package.json.
      */
-    val compilerInputs: ConfigurableFileCollection = objects.fileCollection()
+    public val compilerInputs: ConfigurableFileCollection = objects.fileCollection()
 }

@@ -9,7 +9,7 @@ import org.gradle.api.tasks.TaskProvider
 import java.io.File
 import java.lang.reflect.Proxy
 
-class RelayGradlePlugin : Plugin<Project> {
+public class RelayGradlePlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("relay", RelayExtension::class.java)
         extension.artifactDirectory.convention(project.layout.projectDirectory.dir("__generated__"))

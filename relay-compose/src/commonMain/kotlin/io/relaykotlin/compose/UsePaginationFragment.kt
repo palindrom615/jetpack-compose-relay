@@ -16,7 +16,7 @@ import io.relaykotlin.runtime.query.RelayPaginationFragment
 import io.relaykotlin.runtime.store.Disposable
 
 @Stable
-data class PaginationResult<out TData>(
+public data class PaginationResult<out TData>(
     val data: TData,
     val hasNext: Boolean,
     val hasPrevious: Boolean,
@@ -53,7 +53,7 @@ data class PaginationResult<out TData>(
  * the fragment ref changes.
  */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
+public fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
     fragment: RelayPaginationFragment<TKey, TData>,
     fragmentRef: TKey,
 ): PaginationResult<TData> {
@@ -85,7 +85,7 @@ fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
  * complete with `null`, mirroring React Relay.
  */
 @Composable
-fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
+public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
     fragment: RelayPaginationFragment<TKey, TData>,
     fragmentRef: TKey?,
 ): PaginationResult<TData?> {

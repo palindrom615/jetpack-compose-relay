@@ -1,0 +1,234 @@
+public final class io/relaykotlin/compiler/GraphQLSchema {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun component3 ()Ljava/util/Map;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun component5 ()Ljava/util/Set;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun component7 ()Ljava/util/Map;
+	public final fun component8 ()Ljava/util/Map;
+	public final fun component9 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)Lio/relaykotlin/compiler/GraphQLSchema;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lio/relaykotlin/compiler/GraphQLSchema;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDirectiveDefinitions ()Ljava/util/Map;
+	public final fun getEnums ()Ljava/util/Map;
+	public final fun getInputDefaults ()Ljava/util/Map;
+	public final fun getInputs ()Ljava/util/Map;
+	public final fun getInterfaces ()Ljava/util/Map;
+	public final fun getPossibleTypes ()Ljava/util/Map;
+	public final fun getRootTypes ()Ljava/util/Map;
+	public final fun getScalars ()Ljava/util/Set;
+	public final fun getTypes ()Ljava/util/Map;
+	public fun hashCode ()I
+	public final fun isAbstract (Ljava/lang/String;)Z
+	public final fun resolveFieldType (Ljava/lang/String;Ljava/lang/String;)Lio/relaykotlin/compiler/GraphQLTypeRef;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/GraphQLSchemaParser {
+	public static final field INSTANCE Lio/relaykotlin/compiler/GraphQLSchemaParser;
+	public final fun parse (Ljava/lang/String;)Lio/relaykotlin/compiler/GraphQLSchema;
+	public final fun parseTypeRef (Ljava/lang/String;)Lio/relaykotlin/compiler/GraphQLTypeRef;
+}
+
+public abstract interface class io/relaykotlin/compiler/GraphQLTypeRef {
+	public abstract fun getNonNull ()Z
+	public abstract fun toKotlinType (Lio/relaykotlin/compiler/GraphQLSchema;)Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/GraphQLTypeRef$DefaultImpls {
+	public static fun toKotlinType (Lio/relaykotlin/compiler/GraphQLTypeRef;Lio/relaykotlin/compiler/GraphQLSchema;)Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/GraphQLTypeRef$ListType : io/relaykotlin/compiler/GraphQLTypeRef {
+	public fun <init> (Lio/relaykotlin/compiler/GraphQLTypeRef;Z)V
+	public final fun component1 ()Lio/relaykotlin/compiler/GraphQLTypeRef;
+	public final fun component2 ()Z
+	public final fun copy (Lio/relaykotlin/compiler/GraphQLTypeRef;Z)Lio/relaykotlin/compiler/GraphQLTypeRef$ListType;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/GraphQLTypeRef$ListType;Lio/relaykotlin/compiler/GraphQLTypeRef;ZILjava/lang/Object;)Lio/relaykotlin/compiler/GraphQLTypeRef$ListType;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getElement ()Lio/relaykotlin/compiler/GraphQLTypeRef;
+	public fun getNonNull ()Z
+	public fun hashCode ()I
+	public fun toKotlinType (Lio/relaykotlin/compiler/GraphQLSchema;)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/GraphQLTypeRef$Named : io/relaykotlin/compiler/GraphQLTypeRef {
+	public fun <init> (Ljava/lang/String;Z)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/String;Z)Lio/relaykotlin/compiler/GraphQLTypeRef$Named;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/GraphQLTypeRef$Named;Ljava/lang/String;ZILjava/lang/Object;)Lio/relaykotlin/compiler/GraphQLTypeRef$Named;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun getNonNull ()Z
+	public fun hashCode ()I
+	public fun toKotlinType (Lio/relaykotlin/compiler/GraphQLSchema;)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/KotlinCodeGenerator {
+	public static final field INSTANCE Lio/relaykotlin/compiler/KotlinCodeGenerator;
+	public final fun generate (Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;)Ljava/lang/String;
+	public static synthetic fun generate$default (Lio/relaykotlin/compiler/KotlinCodeGenerator;Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun generateSchemaTypes (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/ParsedRefetchMetadata {
+	public fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/query/PaginationMetadata;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/query/PaginationMetadata;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/relaykotlin/runtime/query/PaginationMetadata;
+	public final fun copy (Ljava/lang/String;Lio/relaykotlin/runtime/query/PaginationMetadata;)Lio/relaykotlin/compiler/ParsedRefetchMetadata;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/ParsedRefetchMetadata;Ljava/lang/String;Lio/relaykotlin/runtime/query/PaginationMetadata;ILjava/lang/Object;)Lio/relaykotlin/compiler/ParsedRefetchMetadata;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPagination ()Lio/relaykotlin/runtime/query/PaginationMetadata;
+	public final fun getRefetchQueryName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/relaykotlin/compiler/ParsedRelayArtifact {
+}
+
+public final class io/relaykotlin/compiler/ParsedRelayArtifact$FragmentArtifact : io/relaykotlin/compiler/ParsedRelayArtifact {
+	public fun <init> (Lio/relaykotlin/runtime/query/ReaderFragment;Lio/relaykotlin/compiler/ParsedRefetchMetadata;ZZ)V
+	public synthetic fun <init> (Lio/relaykotlin/runtime/query/ReaderFragment;Lio/relaykotlin/compiler/ParsedRefetchMetadata;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/relaykotlin/runtime/query/ReaderFragment;
+	public final fun component2 ()Lio/relaykotlin/compiler/ParsedRefetchMetadata;
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun copy (Lio/relaykotlin/runtime/query/ReaderFragment;Lio/relaykotlin/compiler/ParsedRefetchMetadata;ZZ)Lio/relaykotlin/compiler/ParsedRelayArtifact$FragmentArtifact;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/ParsedRelayArtifact$FragmentArtifact;Lio/relaykotlin/runtime/query/ReaderFragment;Lio/relaykotlin/compiler/ParsedRefetchMetadata;ZZILjava/lang/Object;)Lio/relaykotlin/compiler/ParsedRelayArtifact$FragmentArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFragment ()Lio/relaykotlin/runtime/query/ReaderFragment;
+	public final fun getRefetchMetadata ()Lio/relaykotlin/compiler/ParsedRefetchMetadata;
+	public fun hashCode ()I
+	public final fun isInline ()Z
+	public final fun isPlural ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/ParsedRelayArtifact$InlineDataFragmentArtifact : io/relaykotlin/compiler/ParsedRelayArtifact {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/relaykotlin/compiler/ParsedRelayArtifact$InlineDataFragmentArtifact;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/ParsedRelayArtifact$InlineDataFragmentArtifact;Ljava/lang/String;ILjava/lang/Object;)Lio/relaykotlin/compiler/ParsedRelayArtifact$InlineDataFragmentArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/ParsedRelayArtifact$RequestArtifact : io/relaykotlin/compiler/ParsedRelayArtifact {
+	public fun <init> (Lio/relaykotlin/runtime/query/ConcreteRequest;)V
+	public final fun component1 ()Lio/relaykotlin/runtime/query/ConcreteRequest;
+	public final fun copy (Lio/relaykotlin/runtime/query/ConcreteRequest;)Lio/relaykotlin/compiler/ParsedRelayArtifact$RequestArtifact;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/ParsedRelayArtifact$RequestArtifact;Lio/relaykotlin/runtime/query/ConcreteRequest;ILjava/lang/Object;)Lio/relaykotlin/compiler/ParsedRelayArtifact$RequestArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRequest ()Lio/relaykotlin/runtime/query/ConcreteRequest;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/ParsedRelayArtifact$SplitOperationArtifact : io/relaykotlin/compiler/ParsedRelayArtifact {
+	public fun <init> (Lio/relaykotlin/runtime/query/NormalizationOperation;)V
+	public final fun component1 ()Lio/relaykotlin/runtime/query/NormalizationOperation;
+	public final fun copy (Lio/relaykotlin/runtime/query/NormalizationOperation;)Lio/relaykotlin/compiler/ParsedRelayArtifact$SplitOperationArtifact;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/ParsedRelayArtifact$SplitOperationArtifact;Lio/relaykotlin/runtime/query/NormalizationOperation;ILjava/lang/Object;)Lio/relaykotlin/compiler/ParsedRelayArtifact$SplitOperationArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOperation ()Lio/relaykotlin/runtime/query/NormalizationOperation;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/RelayArtifactParser {
+	public static final field INSTANCE Lio/relaykotlin/compiler/RelayArtifactParser;
+	public final fun parse (Ljava/lang/String;)Lio/relaykotlin/compiler/ParsedRelayArtifact;
+}
+
+public final class io/relaykotlin/compiler/RelayCompilerCli {
+	public static final field INSTANCE Lio/relaykotlin/compiler/RelayCompilerCli;
+	public static final field USAGE Ljava/lang/String;
+	public final fun run ([Ljava/lang/String;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
+	public static synthetic fun run$default (Lio/relaykotlin/compiler/RelayCompilerCli;[Ljava/lang/String;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
+}
+
+public final class io/relaykotlin/compiler/RelayCompilerCliKt {
+	public static final fun main ([Ljava/lang/String;)V
+}
+
+public final class io/relaykotlin/compiler/RelayCompilerException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/relaykotlin/compiler/RelayCompilerResult {
+	public fun <init> (Ljava/util/List;Ljava/io/File;ILjava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/io/File;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/io/File;ILjava/lang/String;)Lio/relaykotlin/compiler/RelayCompilerResult;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/RelayCompilerResult;Ljava/util/List;Ljava/io/File;ILjava/lang/String;ILjava/lang/Object;)Lio/relaykotlin/compiler/RelayCompilerResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCommand ()Ljava/util/List;
+	public final fun getExitCode ()I
+	public final fun getOutput ()Ljava/lang/String;
+	public final fun getWorkingDir ()Ljava/io/File;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compiler/RelayCompilerRunner {
+	public static final field Companion Lio/relaykotlin/compiler/RelayCompilerRunner$Companion;
+	public static final field DEFAULT_TIMEOUT_SECONDS J
+	public static final field RELAY_COMPILER_VERSION Ljava/lang/String;
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;J)V
+	public synthetic fun <init> (Ljava/util/List;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun compileAndGenerate (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;)Ljava/util/List;
+	public static synthetic fun compileAndGenerate$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/List;
+	public final fun generateKotlinFromArtifacts (Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;)Ljava/util/List;
+	public static synthetic fun generateKotlinFromArtifacts$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/List;
+	public final fun runCompiler (Ljava/io/File;Ljava/io/File;)Lio/relaykotlin/compiler/RelayCompilerResult;
+	public static synthetic fun runCompiler$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lio/relaykotlin/compiler/RelayCompilerResult;
+}
+
+public final class io/relaykotlin/compiler/RelayCompilerRunner$Companion {
+	public final fun getDEFAULT_COMMAND ()Ljava/util/List;
+}
+
+public final class io/relaykotlin/compiler/RelayResolverDocblocks {
+	public static final field INSTANCE Lio/relaykotlin/compiler/RelayResolverDocblocks;
+	public final fun parse (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseTypeRef (Ljava/lang/String;)Lio/relaykotlin/compiler/GraphQLTypeRef;
+}
+
+public final class io/relaykotlin/compiler/RelayResolverDocblocksKt {
+	public static final fun withResolverFields (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/List;)Lio/relaykotlin/compiler/GraphQLSchema;
+}
+
+public final class io/relaykotlin/compiler/RelayResolverFieldDef {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLTypeRef;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLTypeRef;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/relaykotlin/compiler/GraphQLTypeRef;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLTypeRef;Ljava/lang/String;)Lio/relaykotlin/compiler/RelayResolverFieldDef;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/RelayResolverFieldDef;Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLTypeRef;Ljava/lang/String;ILjava/lang/Object;)Lio/relaykotlin/compiler/RelayResolverFieldDef;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFieldName ()Ljava/lang/String;
+	public final fun getParentType ()Ljava/lang/String;
+	public final fun getReturnType ()Lio/relaykotlin/compiler/GraphQLTypeRef;
+	public final fun getRootFragment ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+

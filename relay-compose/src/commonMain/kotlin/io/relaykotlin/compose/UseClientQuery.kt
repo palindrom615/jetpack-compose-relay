@@ -23,7 +23,7 @@ import io.relaykotlin.runtime.store.Snapshot
  * programming error — fetch them first or select only client fields).
  */
 @Composable
-fun <TData> useClientQuery(
+public fun <TData> useClientQuery(
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
 ): TData {

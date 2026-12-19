@@ -39,23 +39,23 @@ import org.gradle.api.tasks.TaskAction
  * in which case artifacts are expected to be committed/pre-generated.
  */
 @CacheableTask
-abstract class RunRelayCompilerTask : DefaultTask() {
+public abstract class RunRelayCompilerTask : DefaultTask() {
 
     @get:Input
-    abstract val runRelayCompiler: Property<Boolean>
+    public abstract val runRelayCompiler: Property<Boolean>
 
     @get:Input
-    abstract val compilerCommand: ListProperty<String>
+    public abstract val compilerCommand: ListProperty<String>
 
     @get:InputFile
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val compilerConfigFile: RegularFileProperty
+    public abstract val compilerConfigFile: RegularFileProperty
 
     @get:InputFile
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val schemaFile: RegularFileProperty
+    public abstract val schemaFile: RegularFileProperty
 
     /**
      * Everything else the compiler reads: GraphQL documents, relay config,
@@ -67,21 +67,21 @@ abstract class RunRelayCompilerTask : DefaultTask() {
      */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val compilerInputs: ConfigurableFileCollection
+    public abstract val compilerInputs: ConfigurableFileCollection
 
     // A path, not content: what the compiler reads from it is tracked
     // through compilerInputs/compilerConfigFile/schemaFile above.
     @get:Internal
-    abstract val compilerWorkingDirectory: DirectoryProperty
+    public abstract val compilerWorkingDirectory: DirectoryProperty
 
     @get:Input
-    abstract val compilerTimeoutSeconds: Property<Long>
+    public abstract val compilerTimeoutSeconds: Property<Long>
 
     @get:OutputDirectory
-    abstract val artifactDirectory: DirectoryProperty
+    public abstract val artifactDirectory: DirectoryProperty
 
     @TaskAction
-    fun runCompiler() {
+    public fun runCompiler() {
         val workingDir = compilerWorkingDirectory.orNull?.asFile ?: project.projectDir
         val runner = RelayCompilerRunner(
             compilerCommand = compilerCommand.get(),

@@ -16,13 +16,13 @@ import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.OperationDescriptor
 
 @Immutable
-sealed interface QueryResult<out TData> {
-    data class Loading<out TData>(val data: TData? = null) : QueryResult<TData>
-    data class Success<out TData>(val data: TData) : QueryResult<TData>
-    data class Error<out TData>(val throwable: Throwable, val data: TData? = null) : QueryResult<TData>
+public sealed interface QueryResult<out TData> {
+    public data class Loading<out TData>(val data: TData? = null) : QueryResult<TData>
+    public data class Success<out TData>(val data: TData) : QueryResult<TData>
+    public data class Error<out TData>(val throwable: Throwable, val data: TData? = null) : QueryResult<TData>
 }
 
-inline fun <TData, R> QueryResult<TData>.fold(
+public inline fun <TData, R> QueryResult<TData>.fold(
     onLoading: (cachedData: TData?) -> R,
     onError: (throwable: Throwable, cachedData: TData?) -> R,
     onSuccess: (data: TData) -> R,
@@ -39,7 +39,7 @@ inline fun <TData, R> QueryResult<TData>.fold(
  * recomposes when normalized records read by this query change.
  */
 @Composable
-fun <TData> useLazyLoadQuery(
+public fun <TData> useLazyLoadQuery(
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
     fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,

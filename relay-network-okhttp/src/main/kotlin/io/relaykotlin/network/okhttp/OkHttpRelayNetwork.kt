@@ -30,7 +30,7 @@ import okhttp3.WebSocketListener
  * Reports status/headers via [execute] (GET and multipart upload included);
  * [post] keeps the legacy throw-on-non-2xx behavior for direct callers.
  */
-class OkHttpTransport(
+public class OkHttpTransport(
     private val client: OkHttpClient = OkHttpClient(),
 ) : HttpTransport {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -115,7 +115,7 @@ class OkHttpTransport(
 /**
  * OkHttp-backed [WebSocketConnector] for `graphql-ws` subscriptions on Android and JVM.
  */
-class OkHttpWebSocketConnector(
+public class OkHttpWebSocketConnector(
     private val client: OkHttpClient = OkHttpClient(),
 ) : WebSocketConnector {
 
@@ -165,8 +165,8 @@ class OkHttpWebSocketConnector(
  * connect (dynamic auth). See [HttpGraphQLNetwork.create] for the
  * GET/batch/upload/persisted-query decisions.
  */
-object OkHttpRelayNetwork {
-    fun create(
+public object OkHttpRelayNetwork {
+    public fun create(
         url: String,
         wsUrl: String? = null,
         headers: Map<String, String> = emptyMap(),

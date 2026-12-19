@@ -12,7 +12,7 @@ import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.store.Disposable
 import io.relaykotlin.runtime.store.RecordSourceProxy
 
-data class MutationConfig<TData>(
+public data class MutationConfig<TData>(
     val variables: Map<String, Any?> = emptyMap(),
     val optimisticResponse: Map<String, Any?>? = null,
     val optimisticUpdater: ((RecordSourceProxy) -> Unit)? = null,
@@ -21,10 +21,10 @@ data class MutationConfig<TData>(
     val onError: ((Throwable) -> Unit)? = null,
 )
 
-typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
+public typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
 
 @Stable
-data class MutationResult<TData>(
+public data class MutationResult<TData>(
     val commit: MutationCommit<TData>,
     /** True while at least one committed mutation is in flight. */
     val isInFlight: Boolean,
@@ -45,7 +45,7 @@ data class MutationResult<TData>(
  * fires on cancellation/disposal.
  */
 @Composable
-fun <TData> useMutation(
+public fun <TData> useMutation(
     mutation: RelayMutation<TData>,
 ): Pair<MutationCommit<TData>, Boolean> {
     val result = useMutationState(mutation)
@@ -54,7 +54,7 @@ fun <TData> useMutation(
 
 /** [MutationResult]-returning variant of [useMutation] with disposable commits. */
 @Composable
-fun <TData> useMutationState(
+public fun <TData> useMutationState(
     mutation: RelayMutation<TData>,
 ): MutationResult<TData> {
     val environment = useRelayEnvironment()

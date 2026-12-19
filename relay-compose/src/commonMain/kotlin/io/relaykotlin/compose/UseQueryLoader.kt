@@ -12,7 +12,7 @@ import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.query.RelayQuery
 
 @Stable
-data class QueryLoader<TData>(
+public data class QueryLoader<TData>(
     val queryRef: PreloadedQuery<TData>?,
     val loadQuery: (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit,
     val disposeQuery: () -> Unit,
@@ -28,10 +28,10 @@ data class QueryLoader<TData>(
     ) -> Unit = loadQuery,
 ) {
     /** Loads with default variables (empty) and fetch policy (store-or-network). */
-    fun load() = loadQueryWithDefaults(emptyMap(), FetchPolicy.STORE_OR_NETWORK)
+    public fun load(): Unit = loadQueryWithDefaults(emptyMap(), FetchPolicy.STORE_OR_NETWORK)
 
     /** Loads [variables] with the default fetch policy (store-or-network). */
-    fun load(variables: Map<String, Any?>) =
+    public fun load(variables: Map<String, Any?>): Unit =
         loadQueryWithDefaults(variables, FetchPolicy.STORE_OR_NETWORK)
 }
 
@@ -43,7 +43,7 @@ data class QueryLoader<TData>(
  * value: later changes to the argument are ignored, as in React Relay.
  */
 @Composable
-fun <TData> useQueryLoader(
+public fun <TData> useQueryLoader(
     query: RelayQuery<TData>,
     initialQueryRef: PreloadedQuery<TData>? = null,
 ): QueryLoader<TData> {

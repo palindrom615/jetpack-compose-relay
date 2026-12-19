@@ -140,40 +140,40 @@ relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkHttpTransport
 relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkWebSocketConnector.kt:17:class JdkWebSocketConnector(
 relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:18:class FileRecordSourceStorage(
 == relay-compose
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:8:val LocalRelayEnvironment = staticCompositionLocalOf<RelayEnvironment> {
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:13:fun RelayEnvironmentProvider(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:23:fun useRelayEnvironment(): RelayEnvironment = LocalRelayEnvironment.current
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseClientQuery.kt:26:fun <TData> useClientQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:28:fun <TKey : FragmentRef<TData>, TData> useFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:41:fun <TKey : FragmentRef<TData>, TData> useFragmentOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:19:sealed interface QueryResult<out TData> {
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:42:fun <TData> useLazyLoadQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:26:fun <TData> usePollingQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:53:fun <TData> useLiveQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:74:class EntryPointLoader<TProps>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:87:fun <TProps> useEntryPointLoader(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:125:fun <TProps> EntryPointContainer(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:15:data class MutationConfig<TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:24:typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:27:data class MutationResult<TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:48:fun <TData> useMutation(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:57:fun <TData> useMutationState(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:19:data class PaginationResult<out TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:56:fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:88:fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:24:fun <TKey : FragmentRef<TData>, TData> usePluralFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:33:fun <TKey : FragmentRef<TData>, TData> usePluralFragmentOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:21:typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.PreloadedQuery<TData>
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:26:fun <TData> loadQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:39:fun <TData> usePreloadedQuery(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:15:data class QueryLoader<TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:46:fun <TData> useQueryLoader(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:17:typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:20:data class RefetchableResult<out TData>(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:45:fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:68:fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:106:fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
-relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseSubscription.kt:26:fun <TData> useSubscription(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:9:public val LocalRelayEnvironment: ProvidableCompositionLocal<RelayEnvironment> = staticCompositionLocalOf<RelayEnvironment> {
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:14:public fun RelayEnvironmentProvider(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/RelayEnvironmentProvider.kt:24:public fun useRelayEnvironment(): RelayEnvironment = LocalRelayEnvironment.current
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseClientQuery.kt:26:public fun <TData> useClientQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:28:public fun <TKey : FragmentRef<TData>, TData> useFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseFragment.kt:41:public fun <TKey : FragmentRef<TData>, TData> useFragmentOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:19:public sealed interface QueryResult<out TData> {
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLazyLoadQuery.kt:42:public fun <TData> useLazyLoadQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:26:public fun <TData> usePollingQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:53:public fun <TData> useLiveQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:74:public class EntryPointLoader<TProps>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:87:public fun <TProps> useEntryPointLoader(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseLivePollingEntrypoint.kt:125:public fun <TProps> EntryPointContainer(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:15:public data class MutationConfig<TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:24:public typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:27:public data class MutationResult<TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:48:public fun <TData> useMutation(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseMutation.kt:57:public fun <TData> useMutationState(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:19:public data class PaginationResult<out TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:56:public fun <TKey : FragmentRef<TData>, TData> usePaginationFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePaginationFragment.kt:88:public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:24:public fun <TKey : FragmentRef<TData>, TData> usePluralFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePluralFragment.kt:33:public fun <TKey : FragmentRef<TData>, TData> usePluralFragmentOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:21:public typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.PreloadedQuery<TData>
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:26:public fun <TData> loadQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UsePreloadedQuery.kt:39:public fun <TData> usePreloadedQuery(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:15:public data class QueryLoader<TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseQueryLoader.kt:46:public fun <TData> useQueryLoader(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:17:public typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:20:public data class RefetchableResult<out TData>(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:45:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentState(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:68:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:106:public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
+relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseSubscription.kt:26:public fun <TData> useSubscription(
 == relay-compiler-adapter
 == relay-gradle-plugin
 == relay-network-okhttp

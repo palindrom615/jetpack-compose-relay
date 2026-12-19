@@ -830,7 +830,10 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
   - OSS `relay-compiler@21.0.1` 거부 사유 및 JSResource/code-split 우회 설계를 `docs/live-polling-and-entrypoints.md`에 문서화.
   - 디렉티브 형태 API (`QueryDirective.Live` / `QueryDirective.ClientPolling`, `RelayQuery.withLive()` / `RelayQuery.withClientPolling(intervalMs)`, `startDirectedQuery`) 및 `LazyEntryPointResource<T>`를 `relay-runtime`에 추가.
   - Verified: `./gradlew :relay-runtime:jvmTest --tests "*DirectedQueryTest*" --no-configuration-cache` PASS, `docs/api-surface.txt` 갱신.
-- [ ] L3-6 `explicitApi()` 도입: 모듈별 단계 적용, visibility/타입 명시 일괄 처리, `apiCheck` CI 연결
+- [~] L3-6 `explicitApi()` 도입 및 `apiCheck` CI 연결:
+  - 모듈별 단계 적용: `relay-network-okhttp`, `relay-gradle-plugin`, `relay-compose` (3/5 공개 모듈)에 `explicitApi()` strict mode 적용 완료(visibility/반환 타입 명시 일괄 처리). `relay-runtime`과 `relay-compiler-adapter`는 후속 단계로 남음.
+  - `org.jetbrains.kotlinx.binary-compatibility-validator` 0.17.0 도입, 전체 5개 공개 모듈 `.api` 파일 생성(`apiDump`) 및 `.github/workflows/ci.yml`에 `./gradlew apiCheck --no-configuration-cache` 연결. (`relay-runtime`/`relay-compose` JVM 타깃 17 고정으로 ASM 버전 호환성 해결.)
+  - Verified: `./gradlew apiDump --no-configuration-cache && ./gradlew apiCheck --no-configuration-cache` BUILD SUCCESSFUL, `docs/api-surface.txt` 갱신.
 - [ ] L3-7 벤치마크 재측정: 전용 하드웨어(로컬 macOS) 또는 CI 러너에서 JVM vs Node 재측정 및 `benchmarks/results.md` 갱신 (공유 VM 수치 폐기)
 - [ ] L3-8 릴리스 준비: 버전 정책, CHANGELOG, Maven Central publish dry-run, README 패리티 주장과 실제 상태 재대조
 

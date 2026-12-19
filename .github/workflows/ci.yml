@@ -52,5 +52,8 @@ jobs:
       - name: Verify publishToMavenLocal dry-run
         run: ./gradlew publishToMavenLocal --no-configuration-cache
 
+      - name: Check binary API compatibility (apiCheck)
+        run: ./gradlew apiCheck --no-configuration-cache
+
       - name: Check public API surface diff
         run: bash tools/api-dump.sh | diff -u docs/api-surface.txt -

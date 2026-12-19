@@ -1,0 +1,228 @@
+public final class io/relaykotlin/compose/EntryPointLoader {
+	public static final field $stable I
+	public fun <init> (Lio/relaykotlin/runtime/environment/PreloadedEntryPoint;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
+	public final fun getDisposeEntryPoint ()Lkotlin/jvm/functions/Function0;
+	public final fun getLoadEntryPoint ()Lkotlin/jvm/functions/Function1;
+	public final fun getPreloadedEntryPoint ()Lio/relaykotlin/runtime/environment/PreloadedEntryPoint;
+}
+
+public final class io/relaykotlin/compose/MutationConfig {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun component3 ()Lkotlin/jvm/functions/Function1;
+	public final fun component4 ()Lkotlin/jvm/functions/Function2;
+	public final fun component5 ()Lkotlin/jvm/functions/Function1;
+	public final fun component6 ()Lkotlin/jvm/functions/Function1;
+	public final fun copy (Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/compose/MutationConfig;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/MutationConfig;Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/compose/MutationConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOnCompleted ()Lkotlin/jvm/functions/Function1;
+	public final fun getOnError ()Lkotlin/jvm/functions/Function1;
+	public final fun getOptimisticResponse ()Ljava/util/Map;
+	public final fun getOptimisticUpdater ()Lkotlin/jvm/functions/Function1;
+	public final fun getUpdater ()Lkotlin/jvm/functions/Function2;
+	public final fun getVariables ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/MutationResult {
+	public static final field $stable I
+	public fun <init> (Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function1;)V
+	public final fun component1 ()Lkotlin/jvm/functions/Function1;
+	public final fun component2 ()Z
+	public final fun component3 ()Lkotlin/jvm/functions/Function1;
+	public final fun copy (Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function1;)Lio/relaykotlin/compose/MutationResult;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/MutationResult;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/compose/MutationResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCommit ()Lkotlin/jvm/functions/Function1;
+	public final fun getCommitWithDisposable ()Lkotlin/jvm/functions/Function1;
+	public fun hashCode ()I
+	public final fun isInFlight ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/PaginationResult {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Object;ZZZZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;)V
+	public synthetic fun <init> (Ljava/lang/Object;ZZZZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component10 ()Lkotlin/jvm/functions/Function2;
+	public final fun component11 ()Lkotlin/jvm/functions/Function2;
+	public final fun component12 ()Lkotlin/jvm/functions/Function3;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun component6 ()Lkotlin/jvm/functions/Function1;
+	public final fun component7 ()Lkotlin/jvm/functions/Function1;
+	public final fun component8 ()Lkotlin/jvm/functions/Function2;
+	public final fun component9 ()Z
+	public final fun copy (Ljava/lang/Object;ZZZZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;)Lio/relaykotlin/compose/PaginationResult;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/PaginationResult;Ljava/lang/Object;ZZZZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lio/relaykotlin/compose/PaginationResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getData ()Ljava/lang/Object;
+	public final fun getHasNext ()Z
+	public final fun getHasPrevious ()Z
+	public final fun getLoadNext ()Lkotlin/jvm/functions/Function1;
+	public final fun getLoadNextWithCallback ()Lkotlin/jvm/functions/Function2;
+	public final fun getLoadPrevious ()Lkotlin/jvm/functions/Function1;
+	public final fun getLoadPreviousWithCallback ()Lkotlin/jvm/functions/Function2;
+	public final fun getRefetch ()Lkotlin/jvm/functions/Function2;
+	public final fun getRefetchWithCallback ()Lkotlin/jvm/functions/Function3;
+	public fun hashCode ()I
+	public final fun isLoadingNext ()Z
+	public final fun isLoadingPrevious ()Z
+	public final fun isRefetching ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/QueryLoader {
+	public static final field $stable I
+	public fun <init> (Lio/relaykotlin/runtime/environment/PreloadedQuery;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Lio/relaykotlin/runtime/environment/PreloadedQuery;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public final fun component2 ()Lkotlin/jvm/functions/Function2;
+	public final fun component3 ()Lkotlin/jvm/functions/Function0;
+	public final fun component4 ()Lkotlin/jvm/functions/Function2;
+	public final fun copy (Lio/relaykotlin/runtime/environment/PreloadedQuery;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)Lio/relaykotlin/compose/QueryLoader;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/QueryLoader;Lio/relaykotlin/runtime/environment/PreloadedQuery;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lio/relaykotlin/compose/QueryLoader;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisposeQuery ()Lkotlin/jvm/functions/Function0;
+	public final fun getLoadQuery ()Lkotlin/jvm/functions/Function2;
+	public final fun getLoadQueryWithDefaults ()Lkotlin/jvm/functions/Function2;
+	public final fun getQueryRef ()Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public fun hashCode ()I
+	public final fun load ()V
+	public final fun load (Ljava/util/Map;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/relaykotlin/compose/QueryResult {
+}
+
+public final class io/relaykotlin/compose/QueryResult$Error : io/relaykotlin/compose/QueryResult {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Throwable;Ljava/lang/Object;)V
+	public synthetic fun <init> (Ljava/lang/Throwable;Ljava/lang/Object;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Throwable;
+	public final fun component2 ()Ljava/lang/Object;
+	public final fun copy (Ljava/lang/Throwable;Ljava/lang/Object;)Lio/relaykotlin/compose/QueryResult$Error;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/QueryResult$Error;Ljava/lang/Throwable;Ljava/lang/Object;ILjava/lang/Object;)Lio/relaykotlin/compose/QueryResult$Error;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getData ()Ljava/lang/Object;
+	public final fun getThrowable ()Ljava/lang/Throwable;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/QueryResult$Loading : io/relaykotlin/compose/QueryResult {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Object;)V
+	public synthetic fun <init> (Ljava/lang/Object;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun copy (Ljava/lang/Object;)Lio/relaykotlin/compose/QueryResult$Loading;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/QueryResult$Loading;Ljava/lang/Object;ILjava/lang/Object;)Lio/relaykotlin/compose/QueryResult$Loading;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getData ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/QueryResult$Success : io/relaykotlin/compose/QueryResult {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Object;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun copy (Ljava/lang/Object;)Lio/relaykotlin/compose/QueryResult$Success;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/QueryResult$Success;Ljava/lang/Object;ILjava/lang/Object;)Lio/relaykotlin/compose/QueryResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getData ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/RefetchableResult {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function3;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Lkotlin/jvm/functions/Function2;
+	public final fun component3 ()Z
+	public final fun component4 ()Lkotlin/jvm/functions/Function3;
+	public final fun copy (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function3;)Lio/relaykotlin/compose/RefetchableResult;
+	public static synthetic fun copy$default (Lio/relaykotlin/compose/RefetchableResult;Ljava/lang/Object;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lio/relaykotlin/compose/RefetchableResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getData ()Ljava/lang/Object;
+	public final fun getRefetch ()Lkotlin/jvm/functions/Function2;
+	public final fun getRefetchWithCallback ()Lkotlin/jvm/functions/Function3;
+	public fun hashCode ()I
+	public final fun isRefetching ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/RelayEnvironmentProviderKt {
+	public static final fun RelayEnvironmentProvider (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V
+	public static final fun getLocalRelayEnvironment ()Landroidx/compose/runtime/ProvidableCompositionLocal;
+	public static final fun useRelayEnvironment (Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/runtime/environment/RelayEnvironment;
+}
+
+public final class io/relaykotlin/compose/UseClientQueryKt {
+	public static final fun useClientQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Landroidx/compose/runtime/Composer;II)Ljava/lang/Object;
+}
+
+public final class io/relaykotlin/compose/UseFragmentKt {
+	public static final fun useFragment (Lio/relaykotlin/runtime/query/RelayFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;
+	public static final fun useFragmentOrNull (Lio/relaykotlin/runtime/query/RelayFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;
+}
+
+public final class io/relaykotlin/compose/UseLazyLoadQueryKt {
+	public static final fun fold (Lio/relaykotlin/compose/QueryResult;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static final fun useLazyLoadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Ljava/lang/Object;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
+}
+
+public final class io/relaykotlin/compose/UseLivePollingEntrypointKt {
+	public static final fun EntryPointContainer (Lio/relaykotlin/runtime/environment/PreloadedEntryPoint;Lkotlin/jvm/functions/Function4;Landroidx/compose/runtime/Composer;I)V
+	public static final fun useEntryPointLoader (Lio/relaykotlin/runtime/environment/RelayEntryPoint;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/EntryPointLoader;
+	public static final fun useLiveQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
+	public static final fun usePollingQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
+}
+
+public final class io/relaykotlin/compose/UseMutationKt {
+	public static final fun useMutation (Lio/relaykotlin/runtime/query/RelayMutation;Landroidx/compose/runtime/Composer;I)Lkotlin/Pair;
+	public static final fun useMutationState (Lio/relaykotlin/runtime/query/RelayMutation;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/MutationResult;
+}
+
+public final class io/relaykotlin/compose/UsePaginationFragmentKt {
+	public static final fun usePaginationFragment (Lio/relaykotlin/runtime/query/RelayPaginationFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/PaginationResult;
+	public static final fun usePaginationFragmentOrNull (Lio/relaykotlin/runtime/query/RelayPaginationFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/PaginationResult;
+}
+
+public final class io/relaykotlin/compose/UsePluralFragmentKt {
+	public static final fun usePluralFragment (Lio/relaykotlin/runtime/query/RelayFragment;Ljava/util/List;Landroidx/compose/runtime/Composer;I)Ljava/util/List;
+	public static final fun usePluralFragmentOrNull (Lio/relaykotlin/runtime/query/RelayFragment;Ljava/util/List;Landroidx/compose/runtime/Composer;I)Ljava/util/List;
+}
+
+public final class io/relaykotlin/compose/UsePreloadedQueryKt {
+	public static final fun loadQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static final fun usePreloadedQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/environment/PreloadedQuery;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/QueryResult;
+}
+
+public final class io/relaykotlin/compose/UseQueryLoaderKt {
+	public static final fun useQueryLoader (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/environment/PreloadedQuery;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryLoader;
+}
+
+public final class io/relaykotlin/compose/UseRefetchableFragmentKt {
+	public static final fun useRefetchableFragment (Lio/relaykotlin/runtime/query/RelayRefetchableFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lkotlin/Pair;
+	public static final fun useRefetchableFragmentState (Lio/relaykotlin/runtime/query/RelayRefetchableFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/RefetchableResult;
+	public static final fun useRefetchableFragmentStateOrNull (Lio/relaykotlin/runtime/query/RelayRefetchableFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/RefetchableResult;
+}
+
+public final class io/relaykotlin/compose/UseSubscriptionKt {
+	public static final fun useSubscription (Lio/relaykotlin/runtime/query/RelaySubscription;Ljava/util/Map;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+}
+
