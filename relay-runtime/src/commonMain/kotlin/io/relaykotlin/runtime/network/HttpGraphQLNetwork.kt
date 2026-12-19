@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.runtime.network
 
 import io.relaykotlin.runtime.query.OperationKind
@@ -103,7 +105,7 @@ object GraphQLJsonCodec {
 
     /** Batch response body: a JSON array of GraphQL responses, in request order. */
     fun decodeBatchResponse(jsonText: String): List<GraphQLResponse> =
-        json.parseToJsonElement(jsonText).jsonArray.map { decodeResponse(it.toString()) }
+        json.parseToJsonElement(jsonText).jsonArray.map { decodeResponse(it.jsonObject) }
 
     /**
      * GET query string (`operationName`, `doc_id`/`query`, `variables`,
@@ -170,10 +172,18 @@ object GraphQLJsonCodec {
         return JsonObject(map)
     }
 
-    fun decodeResponse(jsonText: String): GraphQLResponse {
-        val root = json.parseToJsonElement(jsonText).jsonObject
-        @Suppress("UNCHECKED_CAST")
-        val data = root["data"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? Map<String, Any?> }
+    fun decodeResponse(jsonText: String): GraphQLResponse =
+        decodeResponse(json.parseToJsonElement(jsonText).jsonObject)
+
+    /**
+     * Decodes an already-parsed response object (e.g. a graphql-ws frame
+     * payload) without re-serializing it to text first. `data` and
+     * incremental `data`/`items` are carried as raw JsonElements
+     * (parity item 25); their Map forms materialize lazily on access.
+     */
+    @OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+    fun decodeResponse(root: JsonObject): GraphQLResponse {
+        val dataJson = root["data"]?.takeUnless { it is JsonNull } as? JsonObject
 
         val errors = parseErrors(root["errors"])
 
@@ -181,11 +191,15 @@ object GraphQLJsonCodec {
             val obj = el.jsonObject
             val label = obj["label"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
             val path = obj["path"]?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { fromJsonElement(it) } ?: emptyList()
-            @Suppress("UNCHECKED_CAST")
-            val incData = obj["data"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? Map<String, Any?> }
-            @Suppress("UNCHECKED_CAST")
-            val items = obj["items"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? List<Map<String, Any?>?> }
-            IncrementalPayload(label = label, path = path, data = incData, items = items, errors = parseErrors(obj["errors"]))
+            val incDataJson = obj["data"]?.takeUnless { it is JsonNull } as? JsonObject
+            val itemsJson = obj["items"]?.takeUnless { it is JsonNull } as? JsonArray
+            IncrementalPayload(
+                label = label,
+                path = path,
+                errors = parseErrors(obj["errors"]),
+                dataJson = incDataJson,
+                itemsJson = itemsJson,
+            )
         }
 
         val hasNext = root["hasNext"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false
@@ -193,11 +207,11 @@ object GraphQLJsonCodec {
         val extensions = root["extensions"]?.takeUnless { it is JsonNull }
             ?.let { fromJsonElement(it) as? Map<String, Any?> }
         return GraphQLResponse(
-            data = data,
             errors = errors,
             incremental = incremental,
             hasNext = hasNext,
             extensions = extensions,
+            dataJson = dataJson,
         )
     }
 
@@ -222,7 +236,7 @@ object GraphQLJsonCodec {
         else -> JsonPrimitive(value.toString())
     }
 
-    private fun fromJsonElement(el: JsonElement): Any? = when (el) {
+    internal fun fromJsonElement(el: JsonElement): Any? = when (el) {
         is JsonNull -> null
         is JsonPrimitive -> if (el.isString) el.content else el.booleanOrNull ?: el.intOrNull ?: el.doubleOrNull ?: el.content
         is JsonArray -> el.map { fromJsonElement(it) }
@@ -279,6 +293,22 @@ data class HttpResponseData(
 )
 
 /**
+ * A streaming HTTP response (parity item 23): status/headers are known
+ * before the body is read, and [body] emits raw byte chunks as they
+ * arrive so `multipart/mixed` incremental delivery can be parsed and
+ * published chunk-by-chunk instead of after the whole body downloads.
+ * Collecting [body] to completion (or cancelling collection) closes the
+ * underlying response; call [close] instead when the body will not be
+ * collected at all (e.g. a 401 retry discards the first response).
+ */
+class HttpStreamingResponse(
+    val status: Int?,
+    val headers: Map<String, List<String>>,
+    val body: Flow<ByteArray>,
+    val close: () -> Unit = {},
+)
+
+/**
  * HTTP transport. Implementations only need [post]; [execute] defaults to
  * dispatching to [post]/[get]/[postMultipart] with unknown status/headers.
  * Built-in transports override [execute] to report status/headers and to
@@ -307,6 +337,14 @@ fun interface HttpTransport {
     ): String = throw UnsupportedOperationException(
         "This HttpTransport does not support multipart uploads; override postMultipart() or execute()",
     )
+
+    /**
+     * Streaming variant of [execute] for incremental delivery. Returns
+     * null (the default) when the transport cannot stream; the network
+     * layer then falls back to [execute] and parses the whole body.
+     * Built-in transports (OkHttp/JDK/Android) override this.
+     */
+    suspend fun executeStreaming(request: HttpRequestData): HttpStreamingResponse? = null
 
     suspend fun execute(request: HttpRequestData): HttpResponseData {
         val body = when {
@@ -520,15 +558,24 @@ private class HttpExecutor(
             "Batched GraphQL response count ${responses.size} != request count ${operations.size}"
         }
         return responses.map {
-            it.copy(httpStatus = raw.status, httpHeaders = raw.headers)
+            it.withHttpMetadata(raw.status, raw.headers)
         }
     }
 
+    /**
+     * Incremental delivery stream. When the transport can stream
+     * ([HttpTransport.executeStreaming], parity item 23), `multipart/mixed`
+     * parts are parsed and emitted as their terminating boundary arrives —
+     * the first `@defer` chunk is published while later chunks are still
+     * downloading, and only the current part is buffered. Transports
+     * without streaming fall back to whole-body parsing. A plain JSON
+     * response is accumulated and emitted once (it is a single payload).
+     */
     fun executeStream(
         params: RequestParameters,
         variables: Map<String, Any?>,
     ): Flow<GraphQLResponse> = flow {
-        val request = buildRequest(
+        suspend fun buildStreamRequest(): HttpRequestData = buildRequest(
             params,
             variables,
             useGet = false,
@@ -537,37 +584,87 @@ private class HttpExecutor(
                 "Accept" to "multipart/mixed; deferSpec=20220824, application/json",
             ),
         )
-        var raw = transport.execute(request)
-        if (raw.status == 401 && headerProvider != null) {
-            raw = transport.execute(
-                buildRequest(
-                    params,
-                    variables,
-                    useGet = false,
-                    includeQueryText = null,
-                    extraHeaders = mapOf(
-                        "Accept" to "multipart/mixed; deferSpec=20220824, application/json",
-                    ),
-                ),
-            )
+        var streaming = transport.executeStreaming(buildStreamRequest())
+        if (streaming != null && streaming.status == 401 && headerProvider != null) {
+            // Dynamic auth refresh: discard and retry once with fresh headers.
+            streaming.close()
+            streaming = transport.executeStreaming(buildStreamRequest())
         }
-        if (raw.status != null && raw.status !in 200..299) {
-            // GraphQL errors payloads still go through the error policy.
-            val decoded = runCatching { GraphQLJsonCodec.decodeResponse(raw.body) }.getOrNull()
-            if (decoded?.errors.isNullOrEmpty()) {
-                throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+        if (streaming == null) {
+            var raw = transport.execute(buildStreamRequest())
+            if (raw.status == 401 && headerProvider != null) {
+                raw = transport.execute(buildStreamRequest())
             }
-            emit(decoded!!.copy(httpStatus = raw.status, httpHeaders = raw.headers))
+            if (raw.status != null && raw.status !in 200..299) {
+                // GraphQL errors payloads still go through the error policy.
+                val decoded = runCatching { GraphQLJsonCodec.decodeResponse(raw.body) }.getOrNull()
+                if (decoded?.errors.isNullOrEmpty()) {
+                    throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+                }
+                emit(decoded!!.withHttpMetadata(raw.status, raw.headers))
+                return@flow
+            }
+            if (raw.body.trimStart().startsWith("{")) {
+                emit(
+                    GraphQLJsonCodec.decodeResponse(raw.body)
+                        .withHttpMetadata(raw.status, raw.headers),
+                )
+            } else {
+                val boundary = MultipartIncrementalParser.boundaryFromContentType(
+                    raw.headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                        ?.value?.firstOrNull(),
+                ) ?: "-"
+                for (chunk in MultipartIncrementalParser.parse(raw.body, boundary)) {
+                    emit(chunk.withHttpMetadata(raw.status, raw.headers))
+                }
+            }
             return@flow
         }
-        if (raw.body.trimStart().startsWith("{")) {
-            emit(
-                GraphQLJsonCodec.decodeResponse(raw.body)
-                    .copy(httpStatus = raw.status, httpHeaders = raw.headers),
-            )
+
+        val status = streaming.status
+        val headers = streaming.headers
+        val contentType = headers.entries
+            .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+            ?.value?.firstOrNull()
+        val isMultipart = contentType?.contains("multipart", ignoreCase = true) == true
+        if (status != null && status !in 200..299) {
+            // Error bodies are single payloads: accumulate, then apply the
+            // same GraphQL-errors-vs-HTTP-exception decision as execute().
+            val bodyBytes = mutableListOf<ByteArray>()
+            streaming.body.collect { bodyBytes.add(it) }
+            val bodyText = bodyBytes.fold(ByteArray(0)) { acc, chunk -> acc + chunk }.decodeToString()
+            val decoded = runCatching { GraphQLJsonCodec.decodeResponse(bodyText) }.getOrNull()
+            if (decoded?.errors.isNullOrEmpty()) {
+                throw GraphQLHttpException(status, headers, bodyText)
+            }
+            emit(decoded!!.withHttpMetadata(status, headers))
+            return@flow
+        }
+        if (isMultipart) {
+            val boundary = MultipartIncrementalParser.boundaryFromContentType(contentType) ?: "-"
+            val parser = MultipartIncrementalStreamParser(boundary)
+            streaming.body.collect { bytes ->
+                for (chunk in parser.feed(bytes)) {
+                    emit(chunk.withHttpMetadata(status, headers))
+                }
+            }
+            for (chunk in parser.finish()) {
+                emit(chunk.withHttpMetadata(status, headers))
+            }
         } else {
-            for (chunk in MultipartIncrementalParser.parse(raw.body)) {
-                emit(chunk.copy(httpStatus = raw.status, httpHeaders = raw.headers))
+            val bodyBytes = mutableListOf<ByteArray>()
+            streaming.body.collect { bodyBytes.add(it) }
+            val bodyText = bodyBytes.fold(ByteArray(0)) { acc, chunk -> acc + chunk }.decodeToString()
+            if (bodyText.trimStart().startsWith("{")) {
+                emit(
+                    GraphQLJsonCodec.decodeResponse(bodyText)
+                        .withHttpMetadata(status, headers),
+                )
+            } else {
+                // Multipart body without a multipart Content-Type.
+                for (chunk in MultipartIncrementalParser.parse(bodyText)) {
+                    emit(chunk.withHttpMetadata(status, headers))
+                }
             }
         }
     }
@@ -578,10 +675,10 @@ private class HttpExecutor(
             if (decoded == null || decoded.errors.isNullOrEmpty()) {
                 throw GraphQLHttpException(raw.status, raw.headers, raw.body)
             }
-            return decoded.copy(httpStatus = raw.status, httpHeaders = raw.headers)
+            return decoded.withHttpMetadata(raw.status, raw.headers)
         }
         return GraphQLJsonCodec.decodeResponse(raw.body)
-            .copy(httpStatus = raw.status, httpHeaders = raw.headers)
+            .withHttpMetadata(raw.status, raw.headers)
     }
 
     private fun isPersistedQueryNotFound(response: GraphQLResponse): Boolean =

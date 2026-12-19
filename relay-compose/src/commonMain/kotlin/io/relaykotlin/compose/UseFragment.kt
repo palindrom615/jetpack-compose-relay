@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
@@ -66,15 +68,30 @@ internal fun <TKey : FragmentRef<TData>, TData> useFragmentInternal(
         }
     }
 
-    var snapshot by remember(environment, selector) {
-        mutableStateOf<Snapshot?>(selector?.let { environment.store.lookup(it) })
+    // Parity item 26: one lookup per mount. The snapshot is read with
+    // the store change-version; the effect subscribes to that same
+    // snapshot when the store has not changed since composition, and
+    // only re-looks-up when it has (no missed update in between).
+    var snapshotState by remember(environment, selector) {
+        mutableStateOf<Pair<Snapshot, Long>?>(
+            selector?.let { environment.store.lookupWithVersion(it) },
+        )
     }
+    val snapshot = snapshotState?.first
 
     DisposableEffect(environment, selector) {
         val sub = selector?.let { sel ->
-            val current = environment.store.lookup(sel)
-            snapshot = current
-            environment.store.subscribe(current) { next -> snapshot = next }
+            val (initial, version) = snapshotState
+                ?: environment.store.lookupWithVersion(sel).also { snapshotState = it }
+            val current = if (environment.store.changeVersion == version) {
+                initial
+            } else {
+                environment.store.lookupWithVersion(sel)
+                    .also { snapshotState = it }.first
+            }
+            environment.store.subscribe(current) { next ->
+                snapshotState = next to environment.store.changeVersion
+            }
         }
         onDispose { sub?.dispose() }
     }
@@ -85,7 +102,35 @@ internal fun <TKey : FragmentRef<TData>, TData> useFragmentInternal(
         throw MissingFragmentDataException(fragmentName, fragmentRef.__id)
     }
     val rawData = currentSnapshot.data ?: return null // deleted record
+    val parseCache = remember(fragment) { ParsedDataCache<TData> { fragment.parseData(it) } }
     return remember(rawData, fragment) {
-        fragment.parseData(rawData)
+        parseCache.parse(rawData)
+    }
+}
+
+/**
+ * Single-entry parseData cache (parity item 26): reuses the parsed
+ * result when the raw snapshot data is identical or equal to the last
+ * parsed input, so duplicate lookup/parse paths (subscription callback
+ * + post-fetch lookup, recomposition with an equal snapshot) parse
+ * once. Equality is structural over the raw map; identity hits first.
+ */
+internal class ParsedDataCache<TData>(
+    private val parser: (Map<String, Any?>) -> TData,
+) {
+    private var lastRaw: Map<String, Any?>? = null
+    private var lastParsed: TData? = null
+    private var hasParsed = false
+
+    fun parse(raw: Map<String, Any?>): TData {
+        if (hasParsed && (raw === lastRaw || raw == lastRaw)) {
+            @Suppress("UNCHECKED_CAST")
+            return lastParsed as TData
+        }
+        val parsed = parser(raw)
+        lastRaw = raw
+        lastParsed = parsed
+        hasParsed = true
+        return parsed
     }
 }

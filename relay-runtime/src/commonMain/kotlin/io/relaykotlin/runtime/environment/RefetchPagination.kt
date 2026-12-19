@@ -135,9 +135,13 @@ private fun paginationStateFrom(
         ?: return PaginationState(false, false, null, null)
 
     val pageInfo = connection.getLinkedRecordId("pageInfo")?.let { source.get(it) }
-    val edgeIds = connection.getLinkedRecordIds("edges").orEmpty().filterNotNull()
-    val firstEdgeCursor = edgeIds.firstOrNull()?.let { source.get(it)?.getScalar("cursor") as? String }
-    val lastEdgeCursor = edgeIds.lastOrNull()?.let { source.get(it)?.getScalar("cursor") as? String }
+    // No filtered copy of the accumulated edge list per state read
+    // (parity item 26): first/last non-null IDs in place.
+    val edgeIds = connection.getLinkedRecordIds("edges").orEmpty()
+    val firstEdgeCursor = edgeIds.firstOrNull { it != null }
+        ?.let { source.get(it)?.getScalar("cursor") as? String }
+    val lastEdgeCursor = edgeIds.lastOrNull { it != null }
+        ?.let { source.get(it)?.getScalar("cursor") as? String }
 
     val endCursor = (pageInfo?.getScalar("endCursor") as? String) ?: lastEdgeCursor
     val startCursor = (pageInfo?.getScalar("startCursor") as? String) ?: firstEdgeCursor
@@ -171,11 +175,13 @@ private fun findConnectionRecord(
     // Client connection record written by ConnectionHandler under the handle key
     // (exact, or with filter arguments: "__key(filter:...)").
     val handleBase = StorageKey.formatHandle(meta.connectionKey, ConnectionHandler.HANDLE_NAME)
-    val handleKeys = listOf(handleBase) + parent.fields.keys.filter {
-        it.startsWith("$handleBase(")
-    }
-    for (key in handleKeys) {
-        parent.getLinkedRecordId(key)?.let { id -> get(id)?.let { return it } }
+    // Exact handle key first (the common case); only scan field keys
+    // for a filter-argument variant when it misses (parity item 26).
+    parent.getLinkedRecordId(handleBase)?.let { id -> get(id)?.let { return it } }
+    for (key in parent.fields.keys) {
+        if (key.startsWith("$handleBase(")) {
+            parent.getLinkedRecordId(key)?.let { id -> get(id)?.let { return it } }
+        }
     }
     // Fallback: walk the connection path through linked records.
     var current: Record = parent

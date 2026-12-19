@@ -500,10 +500,114 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
 
 ## Performance
 
-- [ ] 23 Incremental payload delta overlay instead of full-store copy; true streaming multipart
-- [ ] 24 Optimistic overlay caching and targeted notification
-- [ ] 25 JSON intermediate-tree removal; publish copy avoidance; reader storage-key shortcut
-- [ ] 26 Pagination merge, plural parseData, duplicate lookup/recomposition hotspots
+- [x] 23 Incremental payload delta overlay instead of full-store copy; true streaming multipart
+  - `applyIncrementalPayload` no longer deep-copies the whole store per
+    chunk: `RelayStore.applyBaseDelta` runs the chunk against an
+    `OverlayRecordSource` over the live base under the store lock
+    (copy-on-write only for target/parent + chunk records) and merges/
+    notifies only the delta — O(chunk + path), not O(chunks x records).
+    Counting-source test: 20 chunks on a 2,000-record store take zero
+    whole-store `entries()` snapshots and <10 record lookups per chunk.
+  - True streaming multipart: `MultipartIncrementalStreamParser` (common)
+    is fed raw byte chunks and emits each part as soon as the following
+    `--<boundary>` delimiter arrives, buffering only the current part;
+    delimiters and multi-byte UTF-8 split across chunks are handled.
+    `HttpTransport.executeStreaming` (new, default null = whole-body
+    fallback) is implemented by OkHttp, JDK, and Android transports
+    (headers first, 8 KiB body chunks, cancel/close closes the response;
+    401 retry discards and re-requests). `HttpExecutor.executeStream`
+    parses/emits incrementally for `multipart/mixed`, honors the
+    Content-Type `boundary` parameter (previously ignored, default `-`
+    only), and accumulates only plain-JSON/error single payloads.
+  - Verified: verify-runtime 173/173 (5 new tests incl. gated streaming
+    transport proving chunk 1 emits before the body completes, and
+    byte-by-byte parser equivalence with whole-body parse). OkHttp
+    module and Android source set compile-checked with kotlinc against
+    okhttp-4.12.0; local-HTTP OkHttp/Android tests unrun (VM TCP).
+- [x] 24 Optimistic overlay caching and targeted notification
+  - The optimistic overlay is cached as a layered `OverlayRecordSource`
+    chain: each updater runs exactly once when its layer is applied
+    (candidate overlay becomes the cache; a throwing updater discards
+    the candidate and never enters the stack), and reads reuse it.
+    Precise invalidation: any base write (publish merge that actually
+    mutates, local commit, GC sweep, hydration import) or layer
+    apply/dispose/replace drops/rebuilds the cache once on next read,
+    so updaters observe new base values without re-running per lookup.
+  - Targeted notification: each layer records its delta record IDs.
+    Apply notifies only subscribers of delta records whose visible
+    value actually changed (read-only `proxy.get` touches excluded);
+    dispose notifies the removed layer's delta plus later layers'
+    deltas (they re-apply over the changed visible base);
+    publish/commit replacing an optimistic layer includes those IDs
+    too (previously optimistic-only records could miss the revert
+    notification). Whole-store re-read remains only for hydration
+    import.
+  - Verified: verify-runtime 177/177 (4 new counting tests: updater
+    call counts across 50 lookups/base-write/dispose, per-subscriber
+    callback counts, later-layer dependent notification, throwing
+    updater not re-applied).
+- [x] 25 JSON intermediate-tree removal; publish copy avoidance; reader storage-key shortcut
+  - JSON: `GraphQLResponse`/`IncrementalPayload` carry decoded `data` as
+    raw JsonElement (`dataJson`/`itemsJson`, internal API); the Map form
+    materializes lazily once on first `data` access (constructor/copy/
+    component/equals semantics preserved). `RelayResponseNormalizer`
+    consumes `JsonObject` directly via a payload-node abstraction shared
+    with the Map path (only leaf scalars/custom-scalar subtrees convert);
+    incremental chunks consume JsonElement the same way; batch and
+    graphql-ws decoding no longer re-serialize parsed objects to text.
+    The Map form still materializes where a caller explicitly wants it
+    (updater argument, imperative `parseData(response.data)`, error
+    exception payload).
+  - Publish copy avoidance: normalization overlays the live base source
+    under the store lock (`withBaseOverlay`, copy-on-write for touched
+    records) instead of deep-copying a whole-store snapshot per payload;
+    delta sources adopt overlay records without re-copying;
+    `mergeLocked` compares incoming records directly and copies only
+    changed field values — republishing an unchanged record copies
+    nothing and preserves stored container identity (new/changed values
+    remain defensively copied).
+  - Reader storage-key shortcut: scalar/linked fields with a
+    precomputed `storageKey` skip argument resolution entirely (args
+    resolve lazily only for a missing-field handler); fragment/operation
+    variable maps are not copied when no default needs filling. Same
+    shortcut in the normalizer's linked fields.
+  - Verified: verify-runtime 183/183 (6 new tests: Json/Map
+    normalization equivalence, lazy materialization identity,
+    zero whole-store `entries()` during query publish on a
+    2,000-record store, unchanged-record container identity,
+    counting-variables-map arg skipping, equality/copy), verify-compiler
+    45/45 (golden traces green).
+- [x] 26 Pagination merge, plural parseData, duplicate lookup/recomposition hotspots
+  - Pagination merge at ID level: previous edges are read as raw IDs
+    (`RecordProxy.getLinkedRecordIds`/`setLinkedRecordIds`,
+    copy-on-write-free `childLinkedRecordId`/`childScalar`), so a page
+    merge no longer materializes a proxy + delta copy per accumulated
+    edge (was O(accumulated) copies per page). Server edges are still
+    cloned with relay-runtime edge-index allocation (including for
+    deduped edges, golden-trace verified); the merged ID list itself
+    remains O(total edges) as the connection's new field value.
+    `insertEdgeAfter`/`insertEdgeBefore`/`deleteNode` and declarative
+    append/prepend presence checks are ID-level too. Pagination state
+    reads no longer copy/filter the edge list or scan parent field keys
+    on the exact-handle-key path.
+  - Plural parseData: per-item parse cache keyed by record ID — one
+    changed item re-parses only that item (counting test: 3 items,
+    one update, 4 total parses).
+  - Duplicate lookup/parse: `useFragment`/`usePluralFragment` read the
+    snapshot once with the store change-version and subscribe to it
+    when the store is unchanged since composition (re-lookup only on
+    an intervening change); `useLazyLoadQuery` uses
+    `store.checkAndLookup` (one traversal instead of check+lookup) and
+    a shared parseData cache across initial render/subscription/
+    post-fetch paths (fetched data parses exactly once, counting
+    test); `usePreloadedQuery` shares the same cache. The
+    subscription-effect fresh lookup in `useLazyLoadQuery` remains for
+    correctness.
+  - Verified: verify-runtime 185/185 (2 new delta-size tests: 100-edge
+    forward merge delta <10 records with zero accumulated-edge copies;
+    delete/insert likewise), verify-compose compile OK,
+    verify-compose-tests 11/11 (2 new counting tests), verify-compiler
+    45/45 (golden traces incl. pagination-merge/connection-handlers).
 - [ ] 27 Benchmark suite (JVM JMH-style fixtures + Android benchmark plan/module) with recorded results
 
 ## Docs / hygiene

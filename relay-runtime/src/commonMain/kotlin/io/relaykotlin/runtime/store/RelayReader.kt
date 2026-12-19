@@ -76,14 +76,24 @@ class RelayReader(
         for (selection in selections) {
             when (selection) {
                 is ReaderSelection.ScalarField -> {
-                    val resolvedArgs = resolveArgs(selection.args, state.resolvedVariables)
-                    val key = selection.storageKey ?: StorageKey.format(selection.name, resolvedArgs)
+                    // Storage-key shortcut (parity item 25): with a
+                    // precomputed key, argument resolution is skipped
+                    // unless a missing-field handler actually needs args.
+                    val key = selection.storageKey ?: StorageKey.format(
+                        selection.name,
+                        resolveArgs(selection.args, state.resolvedVariables),
+                    )
                     if (selection.name == "__typename") {
                         // relay-runtime derives __typename from the record type.
                         target[selection.responseKey] = record.typename
                     } else if (!record.fields.containsKey(key)) {
-                        val handled = missingFieldHandlers.firstNotNullOfOrNull {
-                            it.handleScalar(selection.name, resolvedArgs, record, recordSource)
+                        val handled = if (missingFieldHandlers.isEmpty()) {
+                            null
+                        } else {
+                            val resolvedArgs = resolveArgs(selection.args, state.resolvedVariables)
+                            missingFieldHandlers.firstNotNullOfOrNull {
+                                it.handleScalar(selection.name, resolvedArgs, record, recordSource)
+                            }
                         }
                         if (handled != null) {
                             target[selection.responseKey] = handled
@@ -98,10 +108,13 @@ class RelayReader(
                 }
 
                 is ReaderSelection.LinkedField -> {
-                    val resolvedArgs = resolveArgs(selection.args, state.resolvedVariables)
-                    val key = selection.storageKey ?: StorageKey.format(selection.name, resolvedArgs)
+                    val key = selection.storageKey ?: StorageKey.format(
+                        selection.name,
+                        resolveArgs(selection.args, state.resolvedVariables),
+                    )
                     if (!record.fields.containsKey(key)) {
-                        val handledId = if (!selection.plural) {
+                        val handledId = if (!selection.plural && missingFieldHandlers.isNotEmpty()) {
+                            val resolvedArgs = resolveArgs(selection.args, state.resolvedVariables)
                             missingFieldHandlers.firstNotNullOfOrNull {
                                 it.handleLinked(selection.name, resolvedArgs, record, recordSource)
                             }
@@ -291,11 +304,16 @@ class RelayReader(
         fragment: ReaderFragment,
         providedVariables: Map<String, Any?>,
     ): Map<String, Any?> {
+        // No copy when no local-argument default needs filling (item 25).
+        val missingDefaults = fragment.argumentDefinitions.filter {
+            it is ReaderArgumentDefinition.LocalArgument &&
+                !providedVariables.containsKey(it.name)
+        }
+        if (missingDefaults.isEmpty()) return providedVariables
         val resolved = providedVariables.toMutableMap()
-        for (def in fragment.argumentDefinitions) {
-            if (def is ReaderArgumentDefinition.LocalArgument && !resolved.containsKey(def.name)) {
-                resolved[def.name] = def.defaultValue
-            }
+        for (def in missingDefaults) {
+            resolved[def.name] =
+                (def as ReaderArgumentDefinition.LocalArgument).defaultValue
         }
         return resolved
     }

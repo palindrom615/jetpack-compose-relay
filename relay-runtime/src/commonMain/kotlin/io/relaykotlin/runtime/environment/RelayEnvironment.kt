@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.runtime.environment
 
 import io.relaykotlin.runtime.handlers.AppendEdgeHandler
@@ -21,14 +23,16 @@ import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.store.HandlerProvider
 import io.relaykotlin.runtime.store.OperationTracker
 import io.relaykotlin.runtime.store.OptimisticUpdate
-import io.relaykotlin.runtime.store.OverlayRecordSource
 import io.relaykotlin.runtime.store.ROOT_ID
 import io.relaykotlin.runtime.store.Record
 import io.relaykotlin.runtime.store.RecordSource
 import io.relaykotlin.runtime.store.RecordSourceProxy
 import io.relaykotlin.runtime.store.RelayResponseNormalizer
 import io.relaykotlin.runtime.store.RelayResolverRegistry
+import io.relaykotlin.runtime.store.JsonPayloadNode
+import io.relaykotlin.runtime.store.MapPayloadNode
 import io.relaykotlin.runtime.store.OperationDescriptor
+import io.relaykotlin.runtime.store.PayloadNode
 import io.relaykotlin.runtime.store.RelayStore
 import io.relaykotlin.runtime.store.StorageKey
 import io.relaykotlin.runtime.store.StoreLock
@@ -139,8 +143,8 @@ open class RelayEnvironment(
     ): GraphQLResponse {
         if (request.params.operationKind != OperationKind.QUERY) {
             val response = network.execute(request.params, variables)
-            if (response.data != null) {
-                publishResponse(request, variables, response.data, rootID = generateUniqueClientID(), errors = response.errors.orEmpty())
+            if (response.hasData) {
+                publishResponse(request, variables, response, rootID = generateUniqueClientID())
             }
             throwIfErrors(response)
             return response
@@ -148,8 +152,8 @@ open class RelayEnvironment(
 
         val cacheID = request.params.id ?: request.params.name
         queryResponseCache?.get(cacheID, variables)?.let { cached ->
-            if (cached.data != null) {
-                publishResponse(request, variables, cached.data, errors = cached.errors.orEmpty())
+            if (cached.hasData) {
+                publishResponse(request, variables, cached)
             }
             throwIfErrors(cached)
             return cached
@@ -177,9 +181,9 @@ open class RelayEnvironment(
             val shared = sharedScope.async {
                 logSafely(RelayLogEvent.QueryFetch(request.params.name, variables))
                 val response = network.execute(request.params, variables)
-                if (response.data != null) {
+                if (response.hasData) {
                     withContext(normalizationDispatcher) {
-                        publishResponse(request, variables, response.data, errors = response.errors.orEmpty())
+                        publishResponse(request, variables, response)
                     }
                 }
                 throwIfErrors(response)
@@ -216,8 +220,8 @@ open class RelayEnvironment(
         val completeTracking = trackPending(operation)
         try {
         network.executeStream(request.params, variables).collect { chunk ->
-            if (chunk.data != null) {
-                publishResponse(request, variables, chunk.data, errors = chunk.errors.orEmpty())
+            if (chunk.hasData) {
+                publishResponse(request, variables, chunk)
             }
             val incrementalList = chunk.incremental
             if (!incrementalList.isNullOrEmpty()) {
@@ -244,57 +248,77 @@ open class RelayEnvironment(
         }
     }
 
+    /**
+     * Applies one `@defer`/`@stream` chunk as a sparse delta overlay over
+     * the base source (parity item 23): only the target/parent record and
+     * the records carried by the chunk are copied/merged, so a chunk costs
+     * O(chunk + path) instead of O(store size) per chunk. Reads fall
+     * through the overlay to the live base; every mutated record is
+     * obtained via `getForWrite` (copy-on-write) or newly created.
+     */
     private fun applyIncrementalPayload(payload: IncrementalPayload) {
-        val working = RecordSource(store.getBaseRecordSourceSnapshot().entries())
-
+        // Payloads are consumed as PayloadNodes so JSON chunks never
+        // materialize an intermediate Map tree (parity item 25).
+        val dataNode: PayloadNode? = payload.dataJson?.let { JsonPayloadNode(it) }
+            ?: payload.data?.let { MapPayloadNode(it) }
         // @defer: merge deferred scalar/linked fields into target record at `path`
-        if (payload.data != null) {
-            val targetId = resolveRecordIdAtPath(working, payload.path) ?: ROOT_ID
-            val targetRecord = working.get(targetId) ?: return
-            for ((k, v) in payload.data) {
-                if (v is Map<*, *>) {
-                    @Suppress("UNCHECKED_CAST")
-                    val map = v as Map<String, Any?>
-                    val childId = (map["id"] as? String) ?: generateClientID(targetId, k)
-                    val childRec = working.get(childId) ?: Record(childId, (map["__typename"] as? String) ?: "Unknown").also {
-                        working.set(childId, it)
+        if (dataNode != null) {
+            store.applyBaseDelta { working ->
+                val targetId = resolveRecordIdAtPath(working, payload.path) ?: ROOT_ID
+                val targetRecord = working.getForWrite(targetId) ?: return@applyBaseDelta false
+                for (k in dataNode.keys) {
+                    val child = dataNode.child(k)
+                    if (child != null) {
+                        val childId = (child.scalar("id") as? String) ?: generateClientID(targetId, k)
+                        val childRec = working.getForWrite(childId)
+                            ?: Record(childId, (child.scalar("__typename") as? String) ?: "Unknown").also {
+                                working.set(childId, it)
+                            }
+                        for (ck in child.keys) {
+                            if (ck != "__typename") childRec.setScalar(ck, child.scalar(ck))
+                        }
+                        targetRecord.setLinkedRecordId(k, childId)
+                    } else if (k != "__typename") {
+                        targetRecord.setScalar(k, dataNode.scalar(k))
                     }
-                    for ((ck, cv) in map) {
-                        if (ck != "__typename") childRec.setScalar(ck, cv)
-                    }
-                    targetRecord.setLinkedRecordId(k, childId)
-                } else if (k != "__typename") {
-                    targetRecord.setScalar(k, v)
                 }
+                true
             }
-            store.publish(working)
             return
         }
 
         // @stream: append streamed items to linked record list at `path`
-        if (payload.items != null && payload.path.isNotEmpty()) {
+        val itemNodes: List<PayloadNode?>? = payload.itemsJson?.let { array ->
+            array.map { element ->
+                (element as? kotlinx.serialization.json.JsonObject)?.let { JsonPayloadNode(it) }
+            }
+        } ?: payload.items?.map { item -> item?.let { MapPayloadNode(it) } }
+        if (itemNodes != null && payload.path.isNotEmpty()) {
             val listField = payload.path.last() as? String ?: return
             val parentPath = payload.path.dropLast(1)
-            val parentId = resolveRecordIdAtPath(working, parentPath) ?: ROOT_ID
-            val parentRecord = working.get(parentId) ?: return
-            val existingIds = parentRecord.getLinkedRecordIds(listField).orEmpty().toMutableList()
-            payload.items.forEachIndexed { offset, item ->
-                if (item == null) {
-                    existingIds.add(null)
-                } else {
-                    val idx = existingIds.size
-                    val itemId = (item["id"] as? String) ?: generateClientID(parentId, listField, idx + offset)
-                    val itemRec = working.get(itemId) ?: Record(itemId, (item["__typename"] as? String) ?: "Unknown").also {
-                        working.set(itemId, it)
+            store.applyBaseDelta { working ->
+                val parentId = resolveRecordIdAtPath(working, parentPath) ?: ROOT_ID
+                val parentRecord = working.getForWrite(parentId) ?: return@applyBaseDelta false
+                val existingIds = parentRecord.getLinkedRecordIds(listField).orEmpty().toMutableList()
+                itemNodes.forEachIndexed { offset, item ->
+                    if (item == null) {
+                        existingIds.add(null)
+                    } else {
+                        val idx = existingIds.size
+                        val itemId = (item.scalar("id") as? String) ?: generateClientID(parentId, listField, idx + offset)
+                        val itemRec = working.getForWrite(itemId)
+                            ?: Record(itemId, (item.scalar("__typename") as? String) ?: "Unknown").also {
+                                working.set(itemId, it)
+                            }
+                        for (ik in item.keys) {
+                            if (ik != "__typename") itemRec.setScalar(ik, item.scalar(ik))
+                        }
+                        existingIds.add(itemId)
                     }
-                    for ((ik, iv) in item) {
-                        if (ik != "__typename") itemRec.setScalar(ik, iv)
-                    }
-                    existingIds.add(itemId)
                 }
+                parentRecord.setLinkedRecordIds(listField, existingIds)
+                true
             }
-            parentRecord.setLinkedRecordIds(listField, existingIds)
-            store.publish(working)
         }
     }
 
@@ -373,8 +397,8 @@ open class RelayEnvironment(
         return try {
             val response = network.execute(request.params, variables)
             when {
-                response.data != null -> {
-                    val delta = normalizeToDelta(request, variables, response.data, updater, rootID = mutationRootID, errors = response.errors.orEmpty())
+                response.hasData -> {
+                    val delta = normalizeToDelta(request, variables, response, updater, rootID = mutationRootID)
                     if (optimisticUpdate != null) {
                         store.publishReplacingOptimistic(optimisticUpdate, delta)
                     } else {
@@ -422,13 +446,12 @@ open class RelayEnvironment(
         val completeTracking = trackPending(operation)
         try {
         network.subscribe(request.params, variables).collect { response ->
-            if (response.data != null) {
+            if (response.hasData) {
                 // Each subscription payload gets a fresh client:local root,
                 // mirroring relay-runtime's requestSubscription.
                 publishResponse(
-                    request, variables, response.data, updater,
+                    request, variables, response, updater,
                     rootID = generateUniqueClientID(),
-                    errors = response.errors.orEmpty(),
                 )
             }
             emit(response)
@@ -457,11 +480,10 @@ open class RelayEnvironment(
         val completeTracking = trackPending(operation)
         try {
         network.subscribe(request.params, variables).collect { response ->
-            if (response.data != null) {
+            if (response.hasData) {
                 publishResponse(
-                    request, variables, response.data,
+                    request, variables, response,
                     rootID = ROOT_ID,
-                    errors = response.errors.orEmpty(),
                 )
             }
             emit(response)
@@ -499,12 +521,11 @@ open class RelayEnvironment(
     private fun publishResponse(
         request: ConcreteRequest,
         variables: Map<String, Any?>,
-        data: Map<String, Any?>,
+        response: GraphQLResponse,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
         rootID: DataID = ROOT_ID,
-        errors: List<GraphQLError> = emptyList(),
     ) {
-        store.publish(normalizeToDelta(request, variables, data, updater, rootID = rootID, errors = errors))
+        store.publish(normalizeToDelta(request, variables, response, updater, rootID = rootID))
     }
 
     /**
@@ -512,25 +533,38 @@ open class RelayEnvironment(
      * optimistic layer) and returns the delta to merge. Handlers and the
      * updater run against this overlay, so they never observe optimistic
      * values as if they were server state.
+     *
+     * Parity item 25: JSON payloads normalize directly from their
+     * JsonElement (no intermediate Map tree; the Map form materializes
+     * only when an updater actually receives it), and the overlay layers
+     * over the live base source under the store lock instead of a
+     * deep-copied snapshot — only touched records are copied.
      */
     private fun normalizeToDelta(
         request: ConcreteRequest,
         variables: Map<String, Any?>,
-        data: Map<String, Any?>,
+        response: GraphQLResponse,
         updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
         rootID: DataID = ROOT_ID,
-        errors: List<GraphQLError> = emptyList(),
-    ): RecordSource {
-        val overlay = OverlayRecordSource(store.getBaseRecordSourceSnapshot())
+    ): RecordSource = store.withBaseOverlay { overlay ->
         val normalizer = RelayResponseNormalizer(overlay)
-        val result = normalizer.normalize(request.operation, variables, data, rootID = rootID)
+        val dataJson = response.dataJson
+        val result = if (dataJson != null) {
+            normalizer.normalize(request.operation, variables, dataJson, rootID = rootID)
+        } else {
+            normalizer.normalize(
+                request.operation, variables, response.data.orEmpty(), rootID = rootID,
+            )
+        }
         // Field errors are stored on the owning record as __errors before
         // handlers/updaters run, mirroring relay-runtime normalization.
-        applyFieldErrors(overlay, rootID, errors)
+        applyFieldErrors(overlay, rootID, response.errors.orEmpty())
         val proxy = RecordSourceProxy(overlay, invalidateStore = { store.invalidateStore() })
         applyHandlers(proxy, result.handlePayloads)
-        updater?.invoke(proxy, data)
-        return overlay.toDeltaRecordSource()
+        if (updater != null) {
+            updater(proxy, response.data)
+        }
+        overlay.toDeltaRecordSource()
     }
 
     /**

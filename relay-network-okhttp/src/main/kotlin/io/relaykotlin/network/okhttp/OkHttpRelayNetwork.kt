@@ -5,6 +5,7 @@ import io.relaykotlin.runtime.network.GraphQLWsSubscriptionClient
 import io.relaykotlin.runtime.network.HttpGraphQLNetwork
 import io.relaykotlin.runtime.network.HttpRequestData
 import io.relaykotlin.runtime.network.HttpResponseData
+import io.relaykotlin.runtime.network.HttpStreamingResponse
 import io.relaykotlin.runtime.network.HttpTransport
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.network.PersistedQueryMode
@@ -13,6 +14,7 @@ import io.relaykotlin.runtime.network.WebSocketSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -46,22 +48,26 @@ class OkHttpTransport(
         return response.body
     }
 
+    private fun buildRequest(request: HttpRequestData): Request {
+        val reqBuilder = Request.Builder().url(request.url)
+        when {
+            request.method == "GET" -> reqBuilder.get()
+            request.multipartBody != null -> reqBuilder.post(
+                request.multipartBody!!.toRequestBody(
+                    (request.multipartContentType ?: "multipart/form-data").toMediaType(),
+                ),
+            )
+            else -> reqBuilder.post(request.body.orEmpty().toRequestBody(jsonMediaType))
+        }
+        for ((k, v) in request.headers) {
+            reqBuilder.header(k, v)
+        }
+        return reqBuilder.build()
+    }
+
     override suspend fun execute(request: HttpRequestData): HttpResponseData =
         withContext(Dispatchers.IO) {
-            val reqBuilder = Request.Builder().url(request.url)
-            when {
-                request.method == "GET" -> reqBuilder.get()
-                request.multipartBody != null -> reqBuilder.post(
-                    request.multipartBody!!.toRequestBody(
-                        (request.multipartContentType ?: "multipart/form-data").toMediaType(),
-                    ),
-                )
-                else -> reqBuilder.post(request.body.orEmpty().toRequestBody(jsonMediaType))
-            }
-            for ((k, v) in request.headers) {
-                reqBuilder.header(k, v)
-            }
-            client.newCall(reqBuilder.build()).execute().use { resp ->
+            client.newCall(buildRequest(request)).execute().use { resp ->
                 HttpResponseData(
                     status = resp.code,
                     headers = resp.headers.toMultimap(),
@@ -69,6 +75,39 @@ class OkHttpTransport(
                 )
             }
         }
+
+    /**
+     * True streaming (parity item 23): returns as soon as response headers
+     * arrive; body bytes are read and emitted in chunks as they download,
+     * so incremental `multipart/mixed` parts publish before the whole
+     * body arrives. Cancelling collection closes the response.
+     */
+    override suspend fun executeStreaming(request: HttpRequestData): HttpStreamingResponse {
+        val resp = withContext(Dispatchers.IO) {
+            client.newCall(buildRequest(request)).execute()
+        }
+        val body = flow {
+            try {
+                val source = resp.body?.source()
+                if (source != null) {
+                    while (true) {
+                        val chunk = withContext(Dispatchers.IO) {
+                            if (source.exhausted()) null else source.readByteArray(8192)
+                        } ?: break
+                        if (chunk.isNotEmpty()) emit(chunk)
+                    }
+                }
+            } finally {
+                resp.close()
+            }
+        }
+        return HttpStreamingResponse(
+            status = resp.code,
+            headers = resp.headers.toMultimap(),
+            body = body,
+            close = { resp.close() },
+        )
+    }
 }
 
 /**

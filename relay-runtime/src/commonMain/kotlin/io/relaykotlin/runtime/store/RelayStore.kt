@@ -1,5 +1,8 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.runtime.store
 
+import io.relaykotlin.runtime.RelayInternalApi
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationSelection
@@ -94,7 +97,29 @@ class RelayStore(
             )
         }
     }
-    private val optimisticUpdates = mutableListOf<OptimisticUpdate>()
+    /** One optimistic layer plus the record IDs its delta touches. */
+    private class OptimisticLayer(
+        val update: OptimisticUpdate,
+        var deltaKeys: Set<DataID> = emptySet(),
+    )
+
+    private val optimisticUpdates = mutableListOf<OptimisticLayer>()
+
+    /**
+     * Cached optimistic overlay (parity item 24): the layered
+     * [OverlayRecordSource] chain produced by applying every optimistic
+     * update once, reused by all reads until precisely invalidated — by a
+     * base-source write (merge/commit/GC/import), or by an optimistic
+     * layer being applied/disposed/replaced. Null means "rebuild on next
+     * read"; a rebuild re-applies each updater exactly once, not per
+     * lookup. [OptimisticLayer.deltaKeys] (recorded at apply/rebuild)
+     * drives targeted notification: applying a layer notifies only
+     * subscribers of its delta records; disposing one notifies its delta
+     * plus later layers' deltas, since those re-apply over a changed
+     * visible base.
+     */
+    private var optimisticCache: RecordSource? = null
+
     private val subscribers = mutableSetOf<Subscription>()
     private val subscribersByRecord = mutableMapOf<DataID, MutableSet<Subscription>>()
     private val retainedOperations = mutableListOf<OperationDescriptor>()
@@ -103,6 +128,27 @@ class RelayStore(
     private var gcPending = false
     private var gcScheduled = false
     private var globalEpoch: Long = 0L
+
+    /**
+     * Monotonic counter bumped whenever visible store data may have
+     * changed (publish/commit/optimistic apply+dispose/replace/import/
+     * GC sweep). Lets Compose hooks subscribe to the snapshot they
+     * already read during composition when nothing changed in between,
+     * instead of looking the fragment up a second time in their effect
+     * (parity item 26).
+     */
+    private var changeVersionCounter: Long = 0L
+
+    @RelayInternalApi
+    val changeVersion: Long get() = lock.withLock { changeVersionCounter }
+
+    /** [lookup] plus the [changeVersion] the snapshot was read at, atomically. */
+    @RelayInternalApi
+    fun lookupWithVersion(selector: SingularReaderSelector): Pair<Snapshot, Long> =
+        lock.withLock {
+            RelayReader(currentSource(), missingFieldHandlers, relayResolvers)
+                .read(selector) to changeVersionCounter
+        }
     private var globalInvalidatedAt: Long = -1L
     private val recordPublishedEpoch = mutableMapOf<DataID, Long>()
 
@@ -135,12 +181,44 @@ class RelayStore(
 
     private fun currentSource(): RecordSource {
         if (optimisticUpdates.isEmpty()) return baseSource
-        val overlay = OverlayRecordSource(baseSource)
-        val proxy = RecordSourceProxy(overlay)
-        for (update in optimisticUpdates) {
-            update.apply(proxy)
+        optimisticCache?.let { return it }
+        var source: RecordSource = baseSource
+        for (layer in optimisticUpdates) {
+            val overlay = OverlayRecordSource(source)
+            layer.update.apply(RecordSourceProxy(overlay))
+            layer.deltaKeys = overlay.deltaEntries().keys
+            source = overlay
         }
-        return overlay
+        optimisticCache = source
+        return source
+    }
+
+    /** Drops the cached optimistic overlay; next read rebuilds it once. */
+    private fun invalidateOptimisticCacheLocked() {
+        optimisticCache = null
+    }
+
+    /**
+     * Record IDs whose visible value may change when [update]'s layer is
+     * removed: its own delta plus every later layer's delta. Caller must
+     * call this before removing the layer.
+     */
+    private fun optimisticRemovalAffectedIDs(update: OptimisticUpdate): Set<DataID> {
+        val index = optimisticUpdates.indexOfFirst { it.update === update }
+        if (index < 0) return emptySet()
+        val affected = mutableSetOf<DataID>()
+        for (i in index until optimisticUpdates.size) {
+            affected.addAll(optimisticUpdates[i].deltaKeys)
+        }
+        return affected
+    }
+
+    private fun removeOptimisticLayer(update: OptimisticUpdate): Boolean {
+        val index = optimisticUpdates.indexOfFirst { it.update === update }
+        if (index < 0) return false
+        optimisticUpdates.removeAt(index)
+        invalidateOptimisticCacheLocked()
+        return true
     }
 
     /**
@@ -201,6 +279,7 @@ class RelayStore(
                 }
             }
             publishedCount = updatedIDs.size
+            if (updatedIDs.isNotEmpty()) changeVersionCounter++
             if (updatedIDs.isNotEmpty()) collectNotificationsLocked(updatedIDs) else emptyList()
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
@@ -223,12 +302,18 @@ class RelayStore(
         publishQueue.run()
         var publishedCount = 0
         val callbacksToFire = lock.withLock {
-            optimisticUpdates.remove(update)
+            // Ensure delta keys are recorded before computing the
+            // targeted notification set (parity item 24).
+            currentSource()
+            val optimisticAffected = optimisticRemovalAffectedIDs(update)
+            removeOptimisticLayer(update)
             val updatedIDs = mergeLocked(source)
             publishedCount = updatedIDs.size
+            changeVersionCounter++
             // Notify even if the merge changed nothing: removing the
-            // optimistic layer itself may change visible data.
-            collectNotificationsLocked(updatedIDs + source.entries().keys)
+            // optimistic layer itself may change visible data, including
+            // records only the optimistic layer touched.
+            collectNotificationsLocked(updatedIDs + source.entries().keys + optimisticAffected)
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
         emitStorePublish(publishedCount)
@@ -246,13 +331,16 @@ class RelayStore(
         publishQueue.run()
         var publishedCount = 0
         val callbacksToFire = lock.withLock {
-            optimisticUpdates.remove(update)
+            currentSource()
+            val optimisticAffected = optimisticRemovalAffectedIDs(update)
+            removeOptimisticLayer(update)
             val overlay = OverlayRecordSource(baseSource)
             updater(RecordSourceProxy(overlay, invalidateStore = { invalidateStore() }))
             val delta = overlay.deltaEntries()
-            val updatedIDs = mergeLocked(RecordSource(delta), clearInvalidated = false)
+            val updatedIDs = mergeLocked(RecordSource.adopting(delta), clearInvalidated = false)
             publishedCount = updatedIDs.size
-            collectNotificationsLocked(updatedIDs + delta.keys)
+            changeVersionCounter++
+            collectNotificationsLocked(updatedIDs + delta.keys + optimisticAffected)
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
         emitStorePublish(publishedCount)
@@ -267,27 +355,41 @@ class RelayStore(
     private fun mergeLocked(source: RecordSource, clearInvalidated: Boolean = true): Set<DataID> {
         globalEpoch++
         val updatedIDs = mutableSetOf<DataID>()
+        var baseMutated = false
         for ((id, incoming) in source.entries()) {
             if (incoming == null) {
                 if (baseSource.has(id) && !baseSource.isDeleted(id)) {
                     baseSource.delete(id)
                     updatedIDs.add(id)
+                    baseMutated = true
                 }
             } else {
-                val cleanIncoming = incoming.copyDeep().also {
-                    if (clearInvalidated) it.fields.remove(INVALIDATED_AT_KEY)
-                }
                 recordPublishedEpoch[id] = globalEpoch
                 val existing = baseSource.get(id)
                 if (existing == null) {
+                    // New record: copy so later caller mutation of the
+                    // incoming source cannot leak into the store.
+                    val cleanIncoming = incoming.copyDeep().also {
+                        if (clearInvalidated) it.fields.remove(INVALIDATED_AT_KEY)
+                    }
                     baseSource.set(id, cleanIncoming)
                     updatedIDs.add(id)
+                    baseMutated = true
                 } else {
-                    if (clearInvalidated) existing.fields.remove(INVALIDATED_AT_KEY)
+                    if (clearInvalidated &&
+                        existing.fields.remove(INVALIDATED_AT_KEY) != null
+                    ) {
+                        baseMutated = true
+                    }
                     var changed = false
-                    for ((fieldKey, fieldValue) in cleanIncoming.fields) {
+                    // Publish copy avoidance (parity item 25): compare
+                    // against the incoming record directly and copy only
+                    // field values that actually change; an unchanged
+                    // record costs no copyDeep at all.
+                    for ((fieldKey, fieldValue) in incoming.fields) {
+                        if (clearInvalidated && fieldKey == INVALIDATED_AT_KEY) continue
                         if (existing.fields[fieldKey] != fieldValue) {
-                            existing.fields[fieldKey] = fieldValue
+                            existing.fields[fieldKey] = fieldValue.copyForPublish()
                             changed = true
                         }
                         // A republished non-null field clears its stored
@@ -309,11 +411,46 @@ class RelayStore(
                     }
                     if (changed) {
                         updatedIDs.add(id)
+                        baseMutated = true
                     }
                 }
             }
         }
+        // A base write can change what optimistic updaters read/produce:
+        // drop the cached overlay (rebuilt once on next read, item 24).
+        if (baseMutated) invalidateOptimisticCacheLocked()
         return updatedIDs
+    }
+
+    /**
+     * Applies a sparse delta to the BASE source (parity item 23): [block]
+     * mutates an [OverlayRecordSource] layered over the live base source
+     * under the store lock, so only records the block actually touches are
+     * copied (copy-on-write in [OverlayRecordSource.getForWrite]) and only
+     * those delta records are merged/notified — O(delta), independent of
+     * store size. Returning false discards the overlay without publishing.
+     * Used for `@defer`/`@stream` incremental chunks, which previously
+     * deep-copied the whole store per chunk.
+     */
+    internal fun applyBaseDelta(block: (OverlayRecordSource) -> Boolean): Boolean {
+        publishQueue.run()
+        var publishedCount = 0
+        var applied = false
+        val callbacksToFire = lock.withLock {
+            val overlay = OverlayRecordSource(baseSource)
+            if (!block(overlay)) {
+                emptyList()
+            } else {
+                applied = true
+                val updatedIDs = mergeLocked(RecordSource.adopting(overlay.deltaEntries()))
+                publishedCount = updatedIDs.size
+                if (updatedIDs.isNotEmpty()) changeVersionCounter++
+                collectNotificationsLocked(updatedIDs)
+            }
+        }
+        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        emitStorePublish(publishedCount)
+        return applied
     }
 
     fun commitUpdate(updater: (RecordSourceProxy) -> Unit) {
@@ -335,9 +472,11 @@ class RelayStore(
                 if (!baseSource.isDeleted(id)) {
                     baseSource.delete(id)
                     updatedIDs.add(id)
+                    invalidateOptimisticCacheLocked()
                 }
             } else if (prev != next) {
                 baseSource.set(id, next)
+                invalidateOptimisticCacheLocked()
                 // A locally written record is fresh w.r.t. a prior
                 // invalidateStore(); an explicit __invalidated_at flag
                 // in the delta still marks it stale in check().
@@ -352,9 +491,21 @@ class RelayStore(
         RelayReader(currentSource(), missingFieldHandlers, relayResolvers).read(selector)
     }
 
-    fun check(operation: OperationDescriptor): Availability = lock.withLock {
-        val snapshot = lookup(operation.root)
+    fun check(operation: OperationDescriptor): Availability =
+        checkAndLookup(operation).first
+
+    /**
+     * [check] plus the root [Snapshot], read in one lock acquisition and
+     * one reader traversal (parity item 26: `useLazyLoadQuery` previously
+     * paid check's internal lookup plus its own lookup per mount).
+     */
+    @RelayInternalApi
+    fun checkAndLookup(
+        operation: OperationDescriptor,
+    ): Pair<Availability, Snapshot> = lock.withLock {
         val source = currentSource()
+        val snapshot = RelayReader(source, missingFieldHandlers, relayResolvers)
+            .read(operation.root)
         val seenRecords = snapshot.seenRecords.toMutableSet()
         var missing = snapshot.isMissingData || snapshot.data == null
         if (operation.request.operation.selections.isNotEmpty()) {
@@ -372,21 +523,21 @@ class RelayStore(
             ) || missing
         }
         if (missing) {
-            return@withLock Availability.MISSING
+            return@withLock Availability.MISSING to snapshot
         }
         for (id in seenRecords) {
             val rec = source.get(id)
             if (rec?.getScalar(INVALIDATED_AT_KEY) == true) {
-                return@withLock Availability.STALE
+                return@withLock Availability.STALE to snapshot
             }
             if (globalInvalidatedAt >= 0L) {
                 val pubEpoch = recordPublishedEpoch[id] ?: -1L
                 if (pubEpoch <= globalInvalidatedAt) {
-                    return@withLock Availability.STALE
+                    return@withLock Availability.STALE to snapshot
                 }
             }
         }
-        Availability.AVAILABLE
+        Availability.AVAILABLE to snapshot
     }
 
     fun subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable {
@@ -574,6 +725,10 @@ class RelayStore(
             val toRemove = baseSource.getRecordIDs().filter { it !in reachable }
             for (id in toRemove) {
                 baseSource.remove(id)
+            }
+            if (toRemove.isNotEmpty()) {
+                invalidateOptimisticCacheLocked()
+                changeVersionCounter++
             }
             baseSource.size()
         }
@@ -900,15 +1055,37 @@ class RelayStore(
         }
     }
 
+    /**
+     * Applies an optimistic layer (parity item 24): the updater runs
+     * exactly once, against a candidate overlay layered over the cached
+     * current source. If it throws, the candidate is discarded and the
+     * layer never enters the stack (so it cannot re-throw on later
+     * reads); if it succeeds, the candidate becomes the cached overlay
+     * and only subscribers of records whose visible value actually
+     * changed are re-read/notified. Disposing removes the layer,
+     * rebuilds the remaining layers once, and notifies only subscribers
+     * of the removed layer's delta plus later layers' deltas.
+     * Updaters must still be pure: a base write invalidates the cache
+     * and the next read re-applies each layer once.
+     */
     fun applyOptimisticUpdate(update: OptimisticUpdate): Disposable {
         val callbacksToFire = lock.withLock {
-            // Validate against a throwaway overlay first: an updater that throws
-            // must not enter the optimistic layer, where it would re-throw on
-            // every subsequent read. (Updaters must be pure: the layer is
-            // re-applied on each read until overlay caching lands, parity 24.)
-            update.apply(RecordSourceProxy(OverlayRecordSource(currentSource())))
-            optimisticUpdates.add(update)
-            collectAllNotificationsLocked()
+            val previousSource = currentSource()
+            val candidate = OverlayRecordSource(previousSource)
+            update.apply(RecordSourceProxy(candidate))
+            val delta = candidate.deltaEntries()
+            val layer = OptimisticLayer(update, delta.keys)
+            optimisticUpdates.add(layer)
+            optimisticCache = candidate
+            // Precise notification set: delta records whose visible value
+            // differs from before (a proxy.get() read-copy that wrote
+            // nothing back does not notify).
+            val changedIDs = delta.entries
+                .filter { (id, next) -> previousSource.get(id) != next }
+                .map { it.key }
+                .toSet()
+            changeVersionCounter++
+            collectNotificationsLocked(changedIDs)
         }
         callbacksToFire.forEach { (cb, snap) -> cb(snap) }
         var disposed = false
@@ -918,8 +1095,14 @@ class RelayStore(
                     emptyList()
                 } else {
                     disposed = true
-                    optimisticUpdates.remove(update)
-                    collectAllNotificationsLocked()
+                    // Record delta keys (rebuild once if a base write
+                    // invalidated the cache since apply), then notify
+                    // only the affected subscribers.
+                    currentSource()
+                    val affectedIDs = optimisticRemovalAffectedIDs(update)
+                    removeOptimisticLayer(update)
+                    changeVersionCounter++
+                    collectNotificationsLocked(affectedIDs)
                 }
             }
             toFire.forEach { (cb, snap) -> cb(snap) }
@@ -955,6 +1138,18 @@ class RelayStore(
         lock.withLock { block(currentSource()) }
 
     /**
+     * Runs [block] against an [OverlayRecordSource] over the live BASE
+     * source under the store lock (parity item 25): payload normalization
+     * reads existing records through the overlay and copy-on-writes only
+     * touched ones, instead of deep-copying the whole base source into a
+     * snapshot first. [block] must be pure/non-blocking (it runs under
+     * the lock, like `commitUpdate` updaters) and return the delta to
+     * publish; the optimistic layer is not visible through the overlay.
+     */
+    internal fun <T> withBaseOverlay(block: (OverlayRecordSource) -> T): T =
+        lock.withLock { block(OverlayRecordSource(baseSource)) }
+
+    /**
      * Exports a versioned JSON snapshot of the BASE source for hydration /
      * offline persistence (parity item 22). The optimistic layer is not
      * exported. Restore with [importSnapshot] or [restoreSnapshot]; see
@@ -986,6 +1181,8 @@ class RelayStore(
                 )
             }
             optimisticUpdates.clear()
+            invalidateOptimisticCacheLocked()
+            changeVersionCounter++
             globalEpoch++
             globalInvalidatedAt = -1L
             recordPublishedEpoch.clear()
@@ -1014,6 +1211,13 @@ class RelayStore(
                 }
             }
         }
+    }
+
+    /** Defensive copy of a changed field value being merged into base. */
+    private fun RecordValue.copyForPublish(): RecordValue = when (this) {
+        is RecordValue.ScalarValue -> RecordValue.ScalarValue(deepCopyScalarValue(value))
+        is RecordValue.LinkedRecordRef -> this
+        is RecordValue.LinkedRecordListRef -> RecordValue.LinkedRecordListRef(dataIds.toList())
     }
 
     private fun RecordValue.isNullValue(): Boolean = when (this) {

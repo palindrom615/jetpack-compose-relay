@@ -52,8 +52,11 @@ object AppendEdgeHandler : Handler {
             val connection = store.get(connID) ?: continue
             // relay-runtime clones the server edge into the client
             // connection (edges:<nextIndex>) and skips nodes already present.
-            val alreadyPresent = connection.getLinkedRecords("edges").orEmpty()
-                .any { it?.getLinkedRecordId("node") == serverNodeID && serverNodeID != null }
+            val alreadyPresent = serverNodeID != null &&
+                connection.getLinkedRecordIds("edges").orEmpty().any { edgeID ->
+                    edgeID != null &&
+                        connection.childLinkedRecordId(edgeID, "node") == serverNodeID
+                }
             if (alreadyPresent) continue
             val clientEdge = ConnectionHandler.buildConnectionEdge(store, connection, edge)
             ConnectionHandler.insertEdgeAfter(connection, clientEdge)
@@ -77,8 +80,11 @@ object PrependEdgeHandler : Handler {
             val connection = store.get(connID) ?: continue
             // relay-runtime clones the server edge into the client
             // connection (edges:<nextIndex>) and skips nodes already present.
-            val alreadyPresent = connection.getLinkedRecords("edges").orEmpty()
-                .any { it?.getLinkedRecordId("node") == serverNodeID && serverNodeID != null }
+            val alreadyPresent = serverNodeID != null &&
+                connection.getLinkedRecordIds("edges").orEmpty().any { edgeID ->
+                    edgeID != null &&
+                        connection.childLinkedRecordId(edgeID, "node") == serverNodeID
+                }
             if (alreadyPresent) continue
             val clientEdge = ConnectionHandler.buildConnectionEdge(store, connection, edge)
             ConnectionHandler.insertEdgeBefore(connection, clientEdge)

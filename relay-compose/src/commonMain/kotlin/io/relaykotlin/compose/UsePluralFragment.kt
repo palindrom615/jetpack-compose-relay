@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
@@ -51,17 +53,39 @@ internal fun <TKey : FragmentRef<TData>, TData> usePluralFragmentInternal(
         }
     }
 
-    var snapshots by remember(environment, selectors) {
-        mutableStateOf<List<Snapshot?>>(selectors.map { it?.let { sel -> environment.store.lookup(sel) } })
+    // Parity item 26: one lookup per item per mount (version-guarded
+    // subscription, as in useFragment), and per-item parseData caching
+    // below so one changed item does not re-parse the whole list.
+    var snapshotsState by remember(environment, selectors) {
+        mutableStateOf(
+            selectors.map { it?.let { sel -> environment.store.lookupWithVersion(sel) } },
+        )
     }
+    val snapshots = snapshotsState.map { it?.first }
 
     DisposableEffect(environment, selectors) {
-        val current = selectors.map { it?.let { sel -> environment.store.lookup(sel) } }
-        snapshots = current
+        val current = selectors.mapIndexed { index, sel ->
+            sel?.let {
+                val (initial, version) = snapshotsState[index]
+                    ?: environment.store.lookupWithVersion(it)
+                if (environment.store.changeVersion == version) {
+                    initial
+                } else {
+                    environment.store.lookupWithVersion(it).first
+                }
+            }
+        }
+        if (current != snapshots) {
+            snapshotsState = current.map { snap ->
+                snap?.let { it to environment.store.changeVersion }
+            }
+        }
         val disposables = current.mapIndexedNotNull { index, snap ->
             snap?.let {
                 environment.store.subscribe(it) { next ->
-                    snapshots = snapshots.toMutableList().also { list -> list[index] = next }
+                    snapshotsState = snapshotsState.toMutableList().also { list ->
+                        list[index] = next to environment.store.changeVersion
+                    }
                 }
             }
         }
@@ -70,13 +94,21 @@ internal fun <TKey : FragmentRef<TData>, TData> usePluralFragmentInternal(
         }
     }
 
+    val parseCaches = remember(fragment) {
+        mutableMapOf<String, ParsedDataCache<TData>>()
+    }
     return remember(snapshots, fragment, fragmentRefs) {
+        if (parseCaches.size > fragmentRefs.size * 2 + 16) parseCaches.clear()
         snapshots.mapIndexed { index, snap ->
             val ref = fragmentRefs[index] ?: return@mapIndexed null
             if (snap == null || snap.isMissingData) {
                 throw MissingFragmentDataException(fragment.fragment.name, ref.__id)
             }
-            snap.data?.let { fragment.parseData(it) }
+            snap.data?.let { raw ->
+                parseCaches.getOrPut(ref.__id) {
+                    ParsedDataCache { fragment.parseData(it) }
+                }.parse(raw)
+            }
         }
     }
 }

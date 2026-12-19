@@ -91,10 +91,22 @@ data class Record(
  */
 open class RecordSource(
     initialRecords: Map<DataID, Record?> = emptyMap(),
+    copyInitialRecords: Boolean = true,
 ) {
-    protected val records: MutableMap<DataID, Record?> = initialRecords.mapValues { (_, v) ->
-        v?.copyDeep()
-    }.toMutableMap()
+    protected val records: MutableMap<DataID, Record?> = if (copyInitialRecords) {
+        initialRecords.mapValues { (_, v) -> v?.copyDeep() }.toMutableMap()
+    } else {
+        // Adopting construction (parity item 25): the caller transfers
+        // ownership of already-private records (e.g. an overlay delta
+        // whose records are copy-on-write copies), so no deep copy.
+        initialRecords.toMutableMap()
+    }
+
+    companion object {
+        /** Takes ownership of [records] without copying them; see above. */
+        internal fun adopting(records: Map<DataID, Record?>): RecordSource =
+            RecordSource(records, copyInitialRecords = false)
+    }
 
     open fun get(dataID: DataID): Record? = records[dataID]
 
@@ -175,7 +187,7 @@ class OverlayRecordSource(
      */
     fun deltaEntries(): Map<DataID, Record?> = records.toMap()
 
-    fun toDeltaRecordSource(): RecordSource = RecordSource(records)
+    fun toDeltaRecordSource(): RecordSource = RecordSource.adopting(records)
 }
 
 /**

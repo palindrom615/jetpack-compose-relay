@@ -303,7 +303,7 @@ class GraphQLWsSubscriptionClient(
                                     }
                                     if (op != null && payloadObj != null) {
                                         op.channel.trySend(
-                                            GraphQLJsonCodec.decodeResponse(payloadObj.toString()),
+                                            GraphQLJsonCodec.decodeResponse(payloadObj),
                                         )
                                     }
                                 }

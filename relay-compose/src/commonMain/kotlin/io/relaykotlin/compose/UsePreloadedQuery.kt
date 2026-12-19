@@ -55,11 +55,14 @@ fun <TData> usePreloadedQuery(
         onDispose { preloadedQuery.dispose() }
     }
 
+    // Parity item 26: shared parseData cache across initial render,
+    // subscription callback, and post-fetch lookup.
+    val parseCache = remember(query) { ParsedDataCache<TData> { query.parseData(it) } }
     var result by remember(preloadedQuery) {
         val snap = env.store.lookup(op.root)
         val snapData = snap.data
         val init: QueryResult<TData> = if (!snap.isMissingData && snapData != null) {
-            QueryResult.Success(query.parseData(snapData))
+            QueryResult.Success(parseCache.parse(snapData))
         } else {
             QueryResult.Loading()
         }
@@ -71,7 +74,7 @@ fun <TData> usePreloadedQuery(
         val sub = env.store.subscribe(snap) { updated ->
             val updatedData = updated.data
             if (!updated.isMissingData && updatedData != null) {
-                result = QueryResult.Success(query.parseData(updatedData))
+                result = QueryResult.Success(parseCache.parse(updatedData))
             }
         }
         onDispose { sub.dispose() }
@@ -84,14 +87,14 @@ fun <TData> usePreloadedQuery(
                 val snap = env.store.lookup(op.root)
                 val snapData = snap.data
                 if (snapData != null) {
-                    result = QueryResult.Success(query.parseData(snapData))
+                    result = QueryResult.Success(parseCache.parse(snapData))
                 }
             } catch (t: kotlinx.coroutines.CancellationException) {
                 // Disposed/unmounted while fetching: not an error state.
                 if (!preloadedQuery.isDisposed) throw t
             } catch (t: Throwable) {
                 val partial = env.store.lookup(op.root).data
-                    ?.let { runCatching { query.parseData(it) }.getOrNull() }
+                    ?.let { runCatching { parseCache.parse(it) }.getOrNull() }
                 val cached = partial ?: (result as? QueryResult.Success)?.data
                 result = QueryResult.Error(t, cached)
             }

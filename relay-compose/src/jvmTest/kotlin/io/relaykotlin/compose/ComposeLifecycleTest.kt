@@ -508,4 +508,72 @@ class ComposeLifecycleTest {
         headless.dispose()
         assertTrue(preloaded.isDisposed)
     }
+
+    @Test
+    fun pluralFragmentParsesOnlyChangedItems() = runTest {
+        // Parity item 26: one changed item re-parses only that item.
+        var parseCalls = 0
+        val countingFragment = object : RelayFragment<UserNameKey, String> {
+            override val fragment = ReaderFragment(
+                "User_name", "User",
+                selections = listOf(ReaderSelection.ScalarField("name")),
+            )
+            override fun parseData(raw: Map<String, Any?>): String {
+                parseCalls++
+                return raw["name"] as String
+            }
+        }
+        val f = Fixture()
+        f.env.store.commitUpdate { proxy ->
+            for ((id, name) in listOf("u1" to "One", "u2" to "Two", "u3" to "Three")) {
+                proxy.create(id, "User").setValue(name, "name")
+            }
+        }
+        val headless = Headless(this)
+        var names: List<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                names = usePluralFragment(
+                    countingFragment,
+                    listOf(userRef("u1"), userRef("u2"), userRef("u3")),
+                )
+            }
+        }
+        assertEquals(listOf("One", "Two", "Three"), names)
+        assertEquals(3, parseCalls)
+
+        f.env.store.commitUpdate { proxy ->
+            proxy.get("u2")?.setValue("Two (updated)", "name")
+        }
+        headless.pump()
+        assertEquals(listOf("One", "Two (updated)", "Three"), names)
+        assertEquals(4, parseCalls, "only the changed item is re-parsed")
+        headless.dispose()
+    }
+
+    @Test
+    fun lazyLoadQueryParsesFetchedDataOnce() = runTest {
+        // Parity item 26: subscription callback + post-fetch lookup used
+        // to parseData the same payload twice.
+        var parseCalls = 0
+        val countingQuery = object : RelayQuery<String> {
+            override val request = userQuery.request
+            override fun parseData(raw: Map<String, Any?>): String {
+                parseCalls++
+                return userQuery.parseData(raw)
+            }
+        }
+        val f = Fixture()
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = useLazyLoadQuery(countingQuery, mapOf("id" to "1"))
+            }
+        }
+        headless.pump()
+        assertEquals(QueryResult.Success("Alice"), result)
+        assertEquals(1, parseCalls, "fetched data parsed exactly once")
+        headless.dispose()
+    }
 }

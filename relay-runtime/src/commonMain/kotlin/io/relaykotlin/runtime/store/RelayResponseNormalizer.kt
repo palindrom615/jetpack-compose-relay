@@ -4,6 +4,14 @@ import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationOperation
 import io.relaykotlin.runtime.query.NormalizationSelection
 import io.relaykotlin.runtime.query.matchesInlineFragmentType
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 
 /**
  * Mutable proxy over a [Record] for imperative store updaters and handlers.
@@ -43,6 +51,32 @@ class RecordProxy(
         record.setLinkedRecordIds(StorageKey.format(name, args), records.map { it?.dataID })
         return this
     }
+
+    /**
+     * Raw linked record IDs without resolving/copying the target records
+     * (parity item 26): pagination merge works at ID level instead of
+     * materializing a [RecordProxy] (and copy-on-write copy) per edge.
+     */
+    fun getLinkedRecordIds(name: String, args: Map<String, Any?>? = null): List<DataID?>? =
+        record.getLinkedRecordIds(StorageKey.format(name, args))
+
+    /** Sets linked records by raw ID; see [getLinkedRecordIds]. */
+    fun setLinkedRecordIds(ids: List<DataID?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
+        record.setLinkedRecordIds(StorageKey.format(name, args), ids)
+        return this
+    }
+
+    /**
+     * Linked record ID of another record, read without copy-on-write:
+     * the target record is not copied into an overlay delta. Returns null
+     * when the record or field is absent.
+     */
+    fun childLinkedRecordId(recordID: DataID, name: String, args: Map<String, Any?>? = null): DataID? =
+        source.get(recordID)?.getLinkedRecordId(StorageKey.format(name, args))
+
+    /** Scalar value of another record, read without copy-on-write. */
+    fun childScalar(recordID: DataID, name: String, args: Map<String, Any?>? = null): Any? =
+        source.get(recordID)?.getScalar(StorageKey.format(name, args))
 
     /** Raw linked record ID without resolving it (the target may be deleted). */
     fun getLinkedRecordId(name: String, args: Map<String, Any?>? = null): DataID? =
@@ -156,6 +190,29 @@ class RelayResponseNormalizer(
         data: Map<String, Any?>,
         rootID: DataID = ROOT_ID,
         rootType: String = ROOT_TYPE,
+    ): NormalizationResult =
+        normalizeNode(operation, variables, MapPayloadNode(data), rootID, rootType)
+
+    /**
+     * Normalizes a raw JSON payload directly from its [JsonObject]
+     * (parity item 25): no intermediate `Map` tree is built; only leaf
+     * scalar values (and custom-scalar subtrees) are converted.
+     */
+    fun normalize(
+        operation: NormalizationOperation,
+        variables: Map<String, Any?>,
+        data: JsonObject,
+        rootID: DataID = ROOT_ID,
+        rootType: String = ROOT_TYPE,
+    ): NormalizationResult =
+        normalizeNode(operation, variables, JsonPayloadNode(data), rootID, rootType)
+
+    private fun normalizeNode(
+        operation: NormalizationOperation,
+        variables: Map<String, Any?>,
+        data: PayloadNode,
+        rootID: DataID,
+        rootType: String,
     ): NormalizationResult {
         val resolvedVariables = resolveVariables(operation, variables)
         val rootRecord = recordSource.getForWrite(rootID) ?: Record(rootID, rootType).also {
@@ -168,7 +225,7 @@ class RelayResponseNormalizer(
     private fun traverseSelections(
         selections: List<NormalizationSelection>,
         record: Record,
-        data: Map<String, Any?>,
+        data: PayloadNode,
         variables: Map<String, Any?>,
     ) {
         // __typename is intrinsic to the record (relay-runtime stores it on
@@ -181,7 +238,7 @@ class RelayResponseNormalizer(
         for (selection in selections) {
             when (selection) {
                 is NormalizationSelection.ScalarField -> {
-                    val value = data[selection.responseKey]
+                    val value = data.scalar(selection.responseKey)
                     val storageKey = selection.storageKey
                         ?: StorageKey.format(selection.name, resolveArgs(selection.args, variables))
                     if (selection.name == "__typename" && value == null) {
@@ -192,13 +249,14 @@ class RelayResponseNormalizer(
                 }
 
                 is NormalizationSelection.LinkedField -> {
-                    val args = resolveArgs(selection.args, variables)
-                    val storageKey = selection.storageKey ?: StorageKey.format(selection.name, args)
-                    val fieldValue = data[selection.responseKey]
+                    // Storage-key shortcut (parity item 25): when the
+                    // compiler precomputed the key, argument resolution
+                    // (map build + format) is skipped entirely.
+                    val storageKey = selection.storageKey
+                        ?: StorageKey.format(selection.name, resolveArgs(selection.args, variables))
 
                     if (selection.plural) {
-                        @Suppress("UNCHECKED_CAST")
-                        val list = fieldValue as? List<Map<String, Any?>?>
+                        val list = data.childList(selection.responseKey)
                         if (list == null) {
                             record.setLinkedRecordIds(storageKey, emptyList())
                         } else {
@@ -207,7 +265,7 @@ class RelayResponseNormalizer(
                                     null
                                 } else {
                                     val childId = resolveDataID(item, record.id, storageKey, index)
-                                    val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
+                                    val childType = (item.scalar("__typename") as? String) ?: selection.concreteType ?: "Unknown"
                                     val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
                                         recordSource.set(childId, it)
                                     }
@@ -218,13 +276,12 @@ class RelayResponseNormalizer(
                             record.setLinkedRecordIds(storageKey, ids)
                         }
                     } else {
-                        @Suppress("UNCHECKED_CAST")
-                        val item = fieldValue as? Map<String, Any?>
+                        val item = data.child(selection.responseKey)
                         if (item == null) {
                             record.setLinkedRecordId(storageKey, null)
                         } else {
                             val childId = resolveDataID(item, record.id, storageKey)
-                            val childType = (item["__typename"] as? String) ?: selection.concreteType ?: "Unknown"
+                            val childType = (item.scalar("__typename") as? String) ?: selection.concreteType ?: "Unknown"
                             val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
                                 recordSource.set(childId, it)
                             }
@@ -255,15 +312,15 @@ class RelayResponseNormalizer(
                 }
 
                 is NormalizationSelection.InlineFragment -> {
-                    val typename = (data["__typename"] as? String) ?: record.typename
+                    val typename = (data.scalar("__typename") as? String) ?: record.typename
                     if (selection.abstractKey != null) {
-                        writeTypeRecord(typename, selection.abstractKey, data.containsKey(selection.abstractKey))
+                        writeTypeRecord(typename, selection.abstractKey, data.has(selection.abstractKey))
                     }
                     if (matchesInlineFragmentType(
                             type = selection.type,
                             typename = typename,
                             abstractKey = selection.abstractKey,
-                            abstractKeyValue = selection.abstractKey?.let { data[it] ?: record.getScalar(it) },
+                            abstractKeyValue = selection.abstractKey?.let { data.scalar(it) ?: record.getScalar(it) },
                             possibleTypes = selection.possibleTypes,
                         )
                     ) {
@@ -278,7 +335,7 @@ class RelayResponseNormalizer(
                     writeTypeRecord(
                         record.typename,
                         selection.abstractKey,
-                        data.containsKey(selection.abstractKey),
+                        data.has(selection.abstractKey),
                     )
                 }
 
@@ -310,10 +367,10 @@ class RelayResponseNormalizer(
                     // A field absent from the payload (partial/deferred data)
                     // emits no payload, so handlers never act on a stale value
                     // left on the record by an earlier response.
-                    if (data.containsKey(selection.responseKey)) {
+                    if (data.has(selection.responseKey)) {
                         val args = resolveArgs(selection.args, variables)
                         val fieldKey = StorageKey.format(selection.name, args)
-                        val value = data[selection.responseKey]
+                        val value = data.scalar(selection.responseKey)
                         record.setScalar(fieldKey, value)
                         val filterArgs = selection.filters?.associateWith { args[it] }
                         val handleKey = StorageKey.formatHandle(selection.key.ifEmpty { selection.name }, selection.handle, filterArgs)
@@ -354,12 +411,12 @@ class RelayResponseNormalizer(
     }
 
     private fun resolveDataID(
-        item: Map<String, Any?>,
+        item: PayloadNode,
         parentID: DataID,
         storageKey: String,
         index: Int? = null,
     ): DataID {
-        val rawId = item["id"]
+        val rawId = item.scalar("id")
         return if (rawId is String && rawId.isNotEmpty()) {
             rawId
         } else {
@@ -371,11 +428,14 @@ class RelayResponseNormalizer(
         operation: NormalizationOperation,
         provided: Map<String, Any?>,
     ): Map<String, Any?> {
+        // No copy when no argument default needs filling in (item 25).
+        val missingDefaults = operation.argumentDefinitions.filter {
+            it.defaultValue != null && !provided.containsKey(it.name)
+        }
+        if (missingDefaults.isEmpty()) return provided
         val resolved = provided.toMutableMap()
-        for (def in operation.argumentDefinitions) {
-            if (!resolved.containsKey(def.name) && def.defaultValue != null) {
-                resolved[def.name] = def.defaultValue
-            }
+        for (def in missingDefaults) {
+            resolved[def.name] = def.defaultValue
         }
         return resolved
     }
@@ -394,4 +454,70 @@ class RelayResponseNormalizer(
         }
         return result
     }
+}
+
+/**
+ * A node in a server payload being normalized, backed either by a
+ * [Map] (fakes/mocks/custom networks) or directly by a [JsonObject]
+ * (parity item 25: JSON payloads normalize without first building an
+ * intermediate Map tree; only leaf scalars are converted).
+ */
+internal interface PayloadNode {
+    val keys: Set<String>
+
+    fun has(key: String): Boolean
+
+    /** Leaf value at [key], converting JSON scalars/custom-scalar subtrees. */
+    fun scalar(key: String): Any?
+
+    /** Linked object at [key], or null when absent/null/not an object. */
+    fun child(key: String): PayloadNode?
+
+    /** Plural linked objects at [key], or null when absent/null/not a list. */
+    fun childList(key: String): List<PayloadNode?>?
+}
+
+internal class MapPayloadNode(private val data: Map<String, Any?>) : PayloadNode {
+    override val keys: Set<String> get() = data.keys
+    override fun has(key: String): Boolean = data.containsKey(key)
+    override fun scalar(key: String): Any? = data[key]
+    override fun child(key: String): PayloadNode? =
+        (data[key] as? Map<*, *>)?.let {
+            @Suppress("UNCHECKED_CAST")
+            MapPayloadNode(it as Map<String, Any?>)
+        }
+
+    override fun childList(key: String): List<PayloadNode?>? =
+        (data[key] as? List<*>)?.map { item ->
+            (item as? Map<*, *>)?.let {
+                @Suppress("UNCHECKED_CAST")
+                MapPayloadNode(it as Map<String, Any?>)
+            }
+        }
+}
+
+internal class JsonPayloadNode(private val data: JsonObject) : PayloadNode {
+    override val keys: Set<String> get() = data.keys
+    override fun has(key: String): Boolean = data.containsKey(key)
+    override fun scalar(key: String): Any? = data[key]?.let { jsonScalarValue(it) }
+    override fun child(key: String): PayloadNode? =
+        (data[key] as? JsonObject)?.let { JsonPayloadNode(it) }
+
+    override fun childList(key: String): List<PayloadNode?>? =
+        (data[key] as? JsonArray)?.map { item ->
+            (item as? JsonObject)?.let { JsonPayloadNode(it) }
+        }
+}
+
+/** Converts a JSON leaf (or custom-scalar subtree) to plain Kotlin values. */
+private fun jsonScalarValue(element: JsonElement): Any? = when (element) {
+    is JsonNull -> null
+    is JsonPrimitive ->
+        if (element.isString) {
+            element.content
+        } else {
+            element.booleanOrNull ?: element.intOrNull ?: element.doubleOrNull ?: element.content
+        }
+    is JsonArray -> element.map { jsonScalarValue(it) }
+    is JsonObject -> element.mapValues { (_, v) -> jsonScalarValue(v) }
 }

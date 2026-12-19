@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
@@ -48,16 +50,18 @@ fun <TData> useLazyLoadQuery(
         OperationDescriptor(query.request, variables)
     }
 
-    val initialAvailability = remember(environment, operation, fetchKey) {
-        environment.store.check(operation)
-    }
-    val initialSnapshot = remember(environment, operation, fetchKey) {
-        environment.store.lookup(operation.root)
+    // Parity item 26: check + snapshot in one traversal, and one
+    // parseData cache shared by the initial render, the subscription
+    // callback, and the post-fetch lookup (previously the same data
+    // was parsed by both the subscription and LaunchedEffect paths).
+    val parseCache = remember(query) { ParsedDataCache<TData> { query.parseData(it) } }
+    val (initialAvailability, initialSnapshot) = remember(environment, operation, fetchKey) {
+        environment.store.checkAndLookup(operation)
     }
     val initialParsed = remember(initialSnapshot) {
         val snapData = initialSnapshot.data
         if (!initialSnapshot.isMissingData && snapData != null) {
-            query.parseData(snapData)
+            parseCache.parse(snapData)
         } else {
             null
         }
@@ -96,7 +100,7 @@ fun <TData> useLazyLoadQuery(
         val subDisposable = environment.store.subscribe(snapshot) { updated ->
             val updatedData = updated.data
             if (!updated.isMissingData && updatedData != null) {
-                result = QueryResult.Success(query.parseData(updatedData))
+                result = QueryResult.Success(parseCache.parse(updatedData))
             } else if (updated.isMissingData) {
                 // Data that was available became missing: surface it instead
                 // of silently keeping stale Success.
@@ -141,7 +145,7 @@ fun <TData> useLazyLoadQuery(
                 val updated = environment.store.lookup(operation.root)
                 val updatedData = updated.data
                 if (updatedData != null) {
-                    result = QueryResult.Success(query.parseData(updatedData))
+                    result = QueryResult.Success(parseCache.parse(updatedData))
                 } else {
                     result = QueryResult.Error(IllegalStateException("Query ${query.request.params.name} returned empty data"))
                 }
@@ -151,7 +155,7 @@ fun <TData> useLazyLoadQuery(
                 // Partial data accompanying GraphQL errors is published before
                 // execute() throws, so prefer the freshest store snapshot.
                 val partial = environment.store.lookup(operation.root).data
-                    ?.let { runCatching { query.parseData(it) }.getOrNull() }
+                    ?.let { runCatching { parseCache.parse(it) }.getOrNull() }
                 val cached = partial
                     ?: (result as? QueryResult.Loading)?.data
                     ?: (result as? QueryResult.Success)?.data
