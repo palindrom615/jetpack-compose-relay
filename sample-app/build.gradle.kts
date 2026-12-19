@@ -14,11 +14,9 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
             // @Preview for FeedAppPreview (parity item 21).
-            implementation(compose.uiToolingPreview)
+            implementation(compose.components.uiToolingPreview)
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
-        }
-        jvmMain.dependencies {
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+            implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))
