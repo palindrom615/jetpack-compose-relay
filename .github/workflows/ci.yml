@@ -50,10 +50,13 @@ jobs:
           retention-days: 14
 
       - name: Verify publishToMavenLocal dry-run
+        if: always()
         run: ./gradlew publishToMavenLocal --no-configuration-cache
 
       - name: Check binary API compatibility (apiCheck)
+        if: always()
         run: ./gradlew apiCheck --no-configuration-cache
 
       - name: Check public API surface diff
+        if: always()
         run: bash tools/api-dump.sh | diff -u docs/api-surface.txt -

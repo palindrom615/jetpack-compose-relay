@@ -8,7 +8,18 @@ on:
       - 'sample-app/**'
       - 'android-benchmark/**'
       - 'relay-compose/**'
+      - 'relay-runtime/**'
+      - 'relay-compiler-adapter/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
       - '.github/workflows/android-emulator.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   android-emulator-benchmark:
@@ -42,7 +53,11 @@ jobs:
           disable-animations: true
           script: |
             ./gradlew :sample-app:installDebug --no-configuration-cache
-            adb shell am start -W -n io.relaykotlin.sample/.MainActivity
+            launch_output="$(adb shell am start -W -n io.relaykotlin.sample/.MainActivity)"
+            echo "$launch_output"
+            echo "$launch_output" | grep -q '^Status: ok' || { echo '::error::sample-app launch did not report Status: ok'; exit 1; }
+            sleep 2
+            adb shell pidof io.relaykotlin.sample >/dev/null || { echo '::error::sample-app process not alive after launch (crash on startup?)'; exit 1; }
             RELAY_ANDROID_BENCHMARK=1 ./gradlew :android-benchmark:connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY,DEBUGGABLE \
               --no-configuration-cache
