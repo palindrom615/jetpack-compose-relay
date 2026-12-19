@@ -12,11 +12,27 @@ object DeleteRecordHandler : Handler {
     const val HANDLE_NAME = "deleteRecord"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
-        val record = store.get(payload.dataID) ?: return
-        val idToDelete = (record.getValue(payload.fieldKey) as? DataID)
-            ?: record.getLinkedRecordByStorageKey(payload.fieldKey)?.dataID
-            ?: return
-        store.delete(idToDelete)
+        for (idToDelete in handleFieldIds(store, payload)) {
+            store.delete(idToDelete)
+        }
+    }
+}
+
+/**
+ * IDs carried by a declarative handle field: the payload-delivered
+ * [HandleFieldPayload.fieldValue] (single ID or list of IDs) when present,
+ * falling back to reading the record for hand-built payloads.
+ */
+internal fun handleFieldIds(store: RecordSourceProxy, payload: HandleFieldPayload): List<DataID> {
+    when (val value = payload.fieldValue) {
+        is DataID -> return listOf(value)
+        is List<*> -> return value.filterIsInstance<DataID>()
+    }
+    val record = store.get(payload.dataID) ?: return emptyList()
+    return when (val value = record.getValue(payload.fieldKey)) {
+        is DataID -> listOf(value)
+        is List<*> -> value.filterIsInstance<DataID>()
+        else -> listOfNotNull(record.getLinkedRecordByStorageKey(payload.fieldKey)?.dataID)
     }
 }
 
@@ -105,15 +121,15 @@ object DeleteEdgeHandler : Handler {
     const val HANDLE_NAME = "deleteEdge"
 
     override fun update(store: RecordSourceProxy, payload: HandleFieldPayload) {
-        val record = store.get(payload.dataID) ?: return
-        val nodeId = (record.getValue(payload.fieldKey) as? DataID)
-            ?: record.getLinkedRecordByStorageKey(payload.fieldKey)?.dataID
-            ?: return
+        val nodeIds = handleFieldIds(store, payload)
+        if (nodeIds.isEmpty()) return
         @Suppress("UNCHECKED_CAST")
         val connectionIDs = payload.args["connections"] as? List<DataID> ?: return
         for (connID in connectionIDs) {
             val connection = store.get(connID) ?: continue
-            ConnectionHandler.deleteNode(connection, nodeId)
+            for (nodeId in nodeIds) {
+                ConnectionHandler.deleteNode(connection, nodeId)
+            }
         }
     }
 }

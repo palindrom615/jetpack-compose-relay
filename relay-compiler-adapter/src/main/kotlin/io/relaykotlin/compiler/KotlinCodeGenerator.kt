@@ -24,10 +24,10 @@ object KotlinCodeGenerator {
     ): String = when (artifact) {
         is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, schema)
         is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, schema)
-        is ParsedRelayArtifact.SplitOperationArtifact -> generateSplitOperation(artifact.operation, packageName)
+        is ParsedRelayArtifact.SplitOperationArtifact -> generateSplitOperation(artifact.operation, packageName, schema)
     }
 
-    private fun generateSplitOperation(operation: io.relaykotlin.runtime.query.NormalizationOperation, packageName: String): String =
+    private fun generateSplitOperation(operation: io.relaykotlin.runtime.query.NormalizationOperation, packageName: String, schema: GraphQLSchema?): String =
         buildString {
             appendLine("package $packageName")
             appendLine()
@@ -38,7 +38,7 @@ object KotlinCodeGenerator {
             appendLine("        name = ${quote(operation.name)},")
             appendLine("        selections = listOf(")
             for (sel in operation.selections) {
-                appendLine("            ${emitNormSelection(sel)},")
+                appendLine("            ${emitNormSelection(sel, schema)},")
             }
             appendLine("        ),")
             appendLine("    )")
@@ -48,6 +48,23 @@ object KotlinCodeGenerator {
     fun generateSchemaTypes(schema: GraphQLSchema, packageName: String): String = buildString {
         appendLine("package $packageName")
         appendLine()
+        if (schema.possibleTypes.isNotEmpty()) {
+            appendLine("import io.relaykotlin.runtime.query.PossibleTypesRegistry")
+            appendLine()
+            appendLine("/** Abstract type -> concrete possible types, derived from the schema. */")
+            appendLine("object RelayPossibleTypes {")
+            appendLine("    val map: Map<String, Set<String>> = mapOf(")
+            for ((abstractType, concretes) in schema.possibleTypes.toSortedMap()) {
+                appendLine(
+                    "        ${quote(abstractType)} to setOf(${concretes.sorted().joinToString(", ") { quote(it) }}),",
+                )
+            }
+            appendLine("    )")
+            appendLine()
+            appendLine("    fun register() = PossibleTypesRegistry.registerAll(map)")
+            appendLine("}")
+            appendLine()
+        }
         for ((enumName, values) in schema.enums) {
             appendLine("enum class $enumName {")
             for (v in values) {
@@ -122,7 +139,7 @@ object KotlinCodeGenerator {
                     appendLine("    )")
                 }
             }
-            appendLine("    override val fragment: ReaderFragment = ${emitReaderFragment(fragment, indent = "    ")}")
+            appendLine("    override val fragment: ReaderFragment = ${emitReaderFragment(fragment, indent = "    ", schema = schema)}")
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
             appendLine("    override fun parseData(raw: Map<String, Any?>): $dataClassName =")
@@ -173,11 +190,11 @@ object KotlinCodeGenerator {
             }),")
             appendLine("            selections = listOf(")
             for (sel in request.operation.selections) {
-                appendLine("                ${emitNormSelection(sel)},")
+                appendLine("                ${emitNormSelection(sel, schema)},")
             }
             appendLine("            ),")
             appendLine("        ),")
-            appendLine("        fragment = ${emitReaderFragment(request.fragment, indent = "        ")},")
+            appendLine("        fragment = ${emitReaderFragment(request.fragment, indent = "        ", schema = schema)},")
             appendLine("    )")
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
@@ -432,7 +449,13 @@ object KotlinCodeGenerator {
                 className, inlineFrag.type, inlineFrag.selections, rawVar = "raw",
                 nestedClasses = nestedClasses, schema = schema,
             )
-            val subProps = mutableListOf("override val __typename: String = ${quote(inlineFrag.type)}")
+            val subProps = mutableListOf(
+                if (isAbstractInlineFragment(inlineFrag, schema)) {
+                    "override val __typename: String"
+                } else {
+                    "override val __typename: String = ${quote(inlineFrag.type)}"
+                },
+            )
             subProps.addAll(commonFields.map { "override ${it.prop}" })
             subProps.addAll(subFields.map { it.prop })
             sb.appendLine("        data class As${inlineFrag.type}(${subProps.joinToString(", ")}) : $className")
@@ -458,15 +481,34 @@ object KotlinCodeGenerator {
                 className, parentType, commonSelections, rawVar,
                 nestedClasses = null, schema = schema,
             )
+            // Concrete inline fragments first so they win over abstract
+            // fragments whose possible types include them.
+            val ordered = inlineFragments.sortedBy { isAbstractInlineFragment(it, schema) }
             return buildString {
-                append("when ($rawVar[\"__typename\"] as? String) { ")
-                for (inlineFrag in inlineFragments) {
+                append("when { ")
+                for (inlineFrag in ordered) {
                     val (subFields, _) = collectTypedFields(
                         className, inlineFrag.type, inlineFrag.selections, rawVar,
                         nestedClasses = null, schema = schema,
                     )
-                    val args = (commonFields + subFields).map { it.parseArg }
-                    append("${quote(inlineFrag.type)} -> $className.As${inlineFrag.type}(${args.joinToString(", ")}); ")
+                    val abstract = isAbstractInlineFragment(inlineFrag, schema)
+                    val possible = inlineFragmentPossibleTypes(inlineFrag, schema)
+                    val condition = when {
+                        !abstract -> "$rawVar[\"__typename\"] == ${quote(inlineFrag.type)}"
+                        possible.isNotEmpty() ->
+                            "$rawVar[\"__typename\"] in setOf(${possible.sorted().joinToString(", ") { quote(it) }})"
+                        inlineFrag.abstractKey != null ->
+                            "$rawVar[${quote(inlineFrag.abstractKey!!)}] != null"
+                        else -> "false"
+                    }
+                    val args = (
+                        if (abstract) {
+                            listOf("__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"")
+                        } else {
+                            emptyList()
+                        } + (commonFields + subFields).map { it.parseArg }
+                        )
+                    append("$condition -> $className.As${inlineFrag.type}(${args.joinToString(", ")}); ")
                 }
                 val unknownArgs = listOf(
                     "__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"",
@@ -505,7 +547,29 @@ object KotlinCodeGenerator {
         }
     }
 
-    private fun emitReaderFragment(fragment: ReaderFragment, indent: String): String {
+    private fun inlineFragmentPossibleTypes(
+        sel: ReaderSelection.InlineFragment,
+        schema: GraphQLSchema?,
+    ): Set<String> = sel.possibleTypes.ifEmpty { schema?.possibleTypes?.get(sel.type) ?: emptySet() }
+
+    private fun isAbstractInlineFragment(
+        sel: ReaderSelection.InlineFragment,
+        schema: GraphQLSchema?,
+    ): Boolean {
+        val possible = inlineFragmentPossibleTypes(sel, schema)
+        return sel.abstractKey != null ||
+            (schema?.isAbstract(sel.type) == true) ||
+            (possible.isNotEmpty() && sel.type !in possible)
+    }
+
+    private fun emitPossibleTypes(possible: Set<String>): String =
+        if (possible.isEmpty()) {
+            ""
+        } else {
+            ", possibleTypes = setOf(${possible.sorted().joinToString(", ") { quote(it) }})"
+        }
+
+    private fun emitReaderFragment(fragment: ReaderFragment, indent: String, schema: GraphQLSchema?): String {
         val argDefs = fragment.argumentDefinitions.joinToString(", ") { def ->
             when (def) {
                 is ReaderArgumentDefinition.LocalArgument ->
@@ -514,29 +578,29 @@ object KotlinCodeGenerator {
                     "ReaderArgumentDefinition.RootArgument(${quote(def.name)})"
             }
         }
-        val sels = fragment.selections.joinToString(", ") { emitReaderSelection(it) }
+        val sels = fragment.selections.joinToString(", ") { emitReaderSelection(it, schema) }
         return "ReaderFragment(name = ${quote(fragment.name)}, type = ${quote(fragment.type)}, argumentDefinitions = listOf($argDefs), selections = listOf($sels))"
     }
 
-    private fun emitReaderSelection(sel: ReaderSelection): String = when (sel) {
+    private fun emitReaderSelection(sel: ReaderSelection, schema: GraphQLSchema?): String = when (sel) {
         is ReaderSelection.ScalarField ->
             "ReaderSelection.ScalarField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)})"
         is ReaderSelection.LinkedField ->
-            "ReaderSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
+            "ReaderSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
         is ReaderSelection.FragmentSpread ->
             "ReaderSelection.FragmentSpread(name = ${quote(sel.name)}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}))"
         is ReaderSelection.InlineFragment ->
-            "ReaderSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
+            "ReaderSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}), abstractKey = ${quoteOrNull(sel.abstractKey)}${emitPossibleTypes(inlineFragmentPossibleTypes(sel, schema))})"
         is ReaderSelection.RequiredField ->
-            "ReaderSelection.RequiredField(field = ${emitReaderSelection(sel.field)}, action = RequiredAction.${sel.action.name}, path = ${quote(sel.path)})"
+            "ReaderSelection.RequiredField(field = ${emitReaderSelection(sel.field, schema)}, action = RequiredAction.${sel.action.name}, path = ${quote(sel.path)})"
         is ReaderSelection.CatchField ->
-            "ReaderSelection.CatchField(field = ${emitReaderSelection(sel.field)}, to = CatchTo.${sel.to.name})"
+            "ReaderSelection.CatchField(field = ${emitReaderSelection(sel.field, schema)}, to = CatchTo.${sel.to.name})"
         is ReaderSelection.ClientExtension ->
-            "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
+            "ReaderSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
         is ReaderSelection.Condition ->
-            "ReaderSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it) }}))"
+            "ReaderSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitReaderSelection(it, schema) }}))"
         is ReaderSelection.RelayResolver ->
-            "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, fragment = ${sel.fragment?.let { emitReaderFragment(it, indent = "") } ?: "null"}, resolverFunction = { null })"
+            "ReaderSelection.RelayResolver(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, fragment = ${sel.fragment?.let { emitReaderFragment(it, indent = "", schema = schema) } ?: "null"}, args = listOf(${sel.args.joinToString(", ") { emitReaderArg(it) }}), resolverFunction = { null })"
     }
 
     private fun emitReaderArg(arg: ReaderArgument): String = when (arg) {
@@ -544,25 +608,27 @@ object KotlinCodeGenerator {
         is ReaderArgument.Variable -> "ReaderArgument.Variable(${quote(arg.name)}, ${quote(arg.variableName)})"
     }
 
-    private fun emitNormSelection(sel: NormalizationSelection): String = when (sel) {
+    private fun emitNormSelection(sel: NormalizationSelection, schema: GraphQLSchema?): String = when (sel) {
         is NormalizationSelection.ScalarField ->
             "NormalizationSelection.ScalarField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)})"
         is NormalizationSelection.LinkedField ->
-            "NormalizationSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+            "NormalizationSelection.LinkedField(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), storageKey = ${quoteOrNull(sel.storageKey)}, plural = ${sel.plural}, concreteType = ${quoteOrNull(sel.concreteType)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
         is NormalizationSelection.LinkedHandle ->
-            "NormalizationSelection.LinkedHandle(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), handle = ${quote(sel.handle)}, key = ${quote(sel.key)}, filters = ${sel.filters?.let { f -> "listOf(${f.joinToString(", ") { quote(it) }})" } ?: "null"})"
+            "NormalizationSelection.LinkedHandle(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), handle = ${quote(sel.handle)}, key = ${quote(sel.key)}, filters = ${sel.filters?.let { f -> "listOf(${f.joinToString(", ") { quote(it) }})" } ?: "null"}, handleArgs = listOf(${sel.handleArgs.joinToString(", ") { emitNormArg(it) }}))"
         is NormalizationSelection.InlineFragment ->
-            "NormalizationSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+            "NormalizationSelection.InlineFragment(type = ${quote(sel.type)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}), abstractKey = ${quoteOrNull(sel.abstractKey)}${emitPossibleTypes(sel.possibleTypes.ifEmpty { schema?.possibleTypes?.get(sel.type) ?: emptySet() })})"
+        is NormalizationSelection.TypeDiscriminator ->
+            "NormalizationSelection.TypeDiscriminator(abstractKey = ${quote(sel.abstractKey)})"
         is NormalizationSelection.Condition ->
-            "NormalizationSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+            "NormalizationSelection.Condition(condition = ${quote(sel.condition)}, passingValue = ${sel.passingValue}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
         is NormalizationSelection.ClientExtension ->
-            "NormalizationSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+            "NormalizationSelection.ClientExtension(selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
         is NormalizationSelection.ScalarHandle ->
-            "NormalizationSelection.ScalarHandle(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), handle = ${quote(sel.handle)}, key = ${quote(sel.key)}, filters = ${sel.filters?.let { f -> "listOf(${f.joinToString(", ") { quote(it) }})" } ?: "null"})"
+            "NormalizationSelection.ScalarHandle(name = ${quote(sel.name)}, alias = ${quoteOrNull(sel.alias)}, args = listOf(${sel.args.joinToString(", ") { emitNormArg(it) }}), handle = ${quote(sel.handle)}, key = ${quote(sel.key)}, filters = ${sel.filters?.let { f -> "listOf(${f.joinToString(", ") { quote(it) }})" } ?: "null"}, handleArgs = listOf(${sel.handleArgs.joinToString(", ") { emitNormArg(it) }}))"
         is NormalizationSelection.Defer ->
-            "NormalizationSelection.Defer(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+            "NormalizationSelection.Defer(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
         is NormalizationSelection.Stream ->
-            "NormalizationSelection.Stream(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it) }}))"
+            "NormalizationSelection.Stream(label = ${quote(sel.label)}, selections = listOf(${sel.selections.joinToString(", ") { emitNormSelection(it, schema) }}))"
     }
 
     private fun emitNormArg(arg: NormalizationArgument): String = when (arg) {

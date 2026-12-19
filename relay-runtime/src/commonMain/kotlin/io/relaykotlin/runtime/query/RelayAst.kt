@@ -93,6 +93,19 @@ sealed interface ReaderSelection {
     data class InlineFragment(
         val type: String,
         val selections: List<ReaderSelection> = emptyList(),
+        /**
+         * Relay abstract-type discriminator key (e.g. `__isNode`) emitted by
+         * relay-compiler for inline fragments on interfaces/unions. When set,
+         * the fragment matches iff the record carries a non-null value under
+         * this key (written by [NormalizationSelection.TypeDiscriminator]).
+         */
+        val abstractKey: String? = null,
+        /**
+         * Concrete possible types of [type] when known (schema-derived at
+         * codegen time or set manually). Fallback match when no
+         * [abstractKey] value is present; see [matchesInlineFragmentType].
+         */
+        val possibleTypes: Set<String> = emptySet(),
     ) : ReaderSelection
 
     /**
@@ -126,6 +139,7 @@ sealed interface ReaderSelection {
         val name: String,
         val alias: String? = null,
         val fragment: ReaderFragment? = null,
+        val args: List<ReaderArgument> = emptyList(),
         val resolverFunction: (Map<String, Any?>?) -> Any?,
     ) : ReaderSelection {
         val responseKey: String get() = alias ?: name
@@ -182,6 +196,8 @@ sealed interface NormalizationSelection {
         val handle: String,
         val key: String,
         val filters: List<String>? = null,
+        /** Directive arguments for the handler (e.g. `connections`), distinct from field [args]. */
+        val handleArgs: List<NormalizationArgument> = emptyList(),
     ) : NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }
@@ -189,6 +205,19 @@ sealed interface NormalizationSelection {
     data class InlineFragment(
         val type: String,
         val selections: List<NormalizationSelection> = emptyList(),
+        /** See [ReaderSelection.InlineFragment.abstractKey]. */
+        val abstractKey: String? = null,
+        /** See [ReaderSelection.InlineFragment.possibleTypes]. */
+        val possibleTypes: Set<String> = emptySet(),
+    ) : NormalizationSelection
+
+    /**
+     * relay-compiler abstract-type discriminator: copies the payload value
+     * under [abstractKey] (e.g. `__isNode`) onto the record so reader and
+     * normalizer inline fragments on abstract types can match against it.
+     */
+    data class TypeDiscriminator(
+        val abstractKey: String,
     ) : NormalizationSelection
 
     data class Condition(
@@ -208,6 +237,8 @@ sealed interface NormalizationSelection {
         val handle: String,
         val key: String = "",
         val filters: List<String>? = null,
+        /** Directive arguments for the handler (e.g. `connections` for `@deleteEdge`). */
+        val handleArgs: List<NormalizationArgument> = emptyList(),
     ) : NormalizationSelection {
         val responseKey: String get() = alias ?: name
     }
@@ -280,4 +311,64 @@ interface RelayRefetchableFragment<TKey : FragmentRef<TData>, TData> : RelayFrag
 
 interface RelayPaginationFragment<TKey : FragmentRef<TData>, TData> : RelayRefetchableFragment<TKey, TData> {
     val paginationMetadata: PaginationMetadata
+}
+
+/**
+ * Runtime registry of abstract type -> concrete possible types, for inline
+ * fragments whose AST carries neither an `abstractKey` discriminator value
+ * nor [ReaderSelection.InlineFragment.possibleTypes] (e.g. hand-written ASTs
+ * or artifacts generated without schema-aware codegen). Register the
+ * schema-derived map once at startup; generated schema types can emit it.
+ */
+object PossibleTypesRegistry {
+    private val registry = mutableMapOf<String, Set<String>>()
+
+    fun register(abstractType: String, possibleTypes: Set<String>) {
+        registry[abstractType] = possibleTypes
+    }
+
+    fun registerAll(possibleTypes: Map<String, Set<String>>) {
+        registry.putAll(possibleTypes)
+    }
+
+    fun unregister(abstractType: String) {
+        registry.remove(abstractType)
+    }
+
+    fun clear() {
+        registry.clear()
+    }
+
+    fun possibleTypesFor(abstractType: String): Set<String> =
+        registry[abstractType] ?: emptySet()
+}
+
+/**
+ * Whether an inline fragment on [type] applies to a record/payload whose
+ * concrete type is [typename]. Precedence, mirroring Relay:
+ *
+ * 1. Concrete match: [typename] == [type].
+ * 2. Discriminator: [abstractKey] is set and [abstractKeyValue] (the payload
+ *    or record value under that key, written by
+ *    [NormalizationSelection.TypeDiscriminator]) is non-null — the compiler
+ *    only emits the discriminator for subtypes of the abstract type.
+ * 3. Possible types: [typename] is in the AST-carried [possibleTypes] or in
+ *    [PossibleTypesRegistry] for [type].
+ *
+ * There is deliberately no hardcoded abstract type (the old `"Node"` special
+ * case matched every record): an abstract fragment with no discriminator and
+ * no possible-types metadata does not match.
+ */
+fun matchesInlineFragmentType(
+    type: String,
+    typename: String,
+    abstractKey: String? = null,
+    abstractKeyValue: Any? = null,
+    possibleTypes: Set<String> = emptySet(),
+): Boolean {
+    if (typename == type) return true
+    if (abstractKey != null && abstractKeyValue != null) return true
+    if (typename in possibleTypes) return true
+    if (typename in PossibleTypesRegistry.possibleTypesFor(type)) return true
+    return false
 }

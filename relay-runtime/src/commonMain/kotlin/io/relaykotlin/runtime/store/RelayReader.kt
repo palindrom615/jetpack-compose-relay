@@ -6,6 +6,7 @@ import io.relaykotlin.runtime.query.ReaderArgumentDefinition
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
 import io.relaykotlin.runtime.query.RelayResult
+import io.relaykotlin.runtime.query.matchesInlineFragmentType
 import io.relaykotlin.runtime.query.RequiredAction
 import io.relaykotlin.runtime.query.RequiredFieldMissingException
 
@@ -123,7 +124,14 @@ class RelayReader(
 
                 is ReaderSelection.InlineFragment -> {
                     target["__typename"] = record.typename
-                    if (record.typename == selection.type || selection.type == "Node") {
+                    if (matchesInlineFragmentType(
+                            type = selection.type,
+                            typename = record.typename,
+                            abstractKey = selection.abstractKey,
+                            abstractKeyValue = selection.abstractKey?.let { record.getScalar(it) },
+                            possibleTypes = selection.possibleTypes,
+                        )
+                    ) {
                         if (!readSelections(record, selection.selections, target, state)) {
                             return false
                         }

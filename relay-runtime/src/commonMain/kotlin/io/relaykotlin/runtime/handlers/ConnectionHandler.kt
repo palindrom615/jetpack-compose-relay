@@ -45,10 +45,10 @@ object ConnectionHandler : Handler {
 
         val prevEdges = existingConnection.getLinkedRecords(EDGES).orEmpty().filterNotNull()
         val nextEdges = serverConnection.getLinkedRecords(EDGES).orEmpty().filterNotNull()
-        val prevNodeIds = prevEdges.mapNotNull { it.getLinkedRecord(NODE)?.dataID }.toSet()
+        val prevNodeIds = prevEdges.mapNotNull { it.getLinkedRecordId(NODE) }.toSet()
 
         val dedupedNextEdges = nextEdges.filter { edge ->
-            val nodeId = edge.getLinkedRecord(NODE)?.dataID
+            val nodeId = edge.getLinkedRecordId(NODE)
             nodeId == null || nodeId !in prevNodeIds
         }
 
@@ -136,8 +136,10 @@ object ConnectionHandler : Handler {
 
     fun deleteNode(connection: RecordProxy, nodeID: DataID) {
         val edges = connection.getLinkedRecords(EDGES).orEmpty()
+        // Compare raw linked IDs, not resolved records: @deleteRecord may
+        // already have deleted the node record before @deleteEdge runs.
         val filtered = edges.filter { edge ->
-            edge?.getLinkedRecord(NODE)?.dataID != nodeID
+            edge?.getLinkedRecordId(NODE) != nodeID
         }
         connection.setLinkedRecords(filtered, EDGES)
     }

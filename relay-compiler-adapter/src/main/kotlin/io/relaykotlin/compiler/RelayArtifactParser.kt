@@ -45,16 +45,22 @@ sealed interface ParsedRelayArtifact {
 }
 
 /**
- * Parses Meta `relay-compiler` (Rust) JSON or JS (`module.exports = ...`) artifacts
- * into `relay-runtime` AST models ([ConcreteRequest] / [ReaderFragment]).
+ * Parses Meta `relay-compiler` artifacts into `relay-runtime` AST models
+ * ([ConcreteRequest] / [ReaderFragment]). Accepts raw JSON, JS artifacts
+ * (`var node = (function () { var v0 = ...; return {...}; })();` plus the
+ * `.hash` stamp and `module.exports`), and TS artifacts (imports, type
+ * declarations, `const node: ConcreteRequest = ...`, `export default node`).
+ *
+ * Unknown selection/argument kinds fail fast with the artifact context
+ * instead of being silently dropped: a dropped selection would otherwise
+ * surface much later as missing data or a handler that never fires.
  */
 object RelayArtifactParser {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun parse(content: String): ParsedRelayArtifact {
-        val jsonText = extractJsonObject(content)
-        val root = json.parseToJsonElement(jsonText).jsonObject
-        val kind = root["kind"]?.jsonPrimitive?.content
+        val root = extractRootObject(content)
+        val kind = root.optString("kind")
             ?: error("Relay artifact missing 'kind' field")
 
         return when (kind) {
@@ -62,69 +68,90 @@ object RelayArtifactParser {
             "Fragment" -> {
                 val meta = root["metadata"]?.takeUnless { it is JsonNull }?.jsonObject
                 ParsedRelayArtifact.FragmentArtifact(
-                    fragment = parseReaderFragment(root),
+                    fragment = parseReaderFragment(root, "fragment artifact"),
                     refetchMetadata = parseRefetchMetadata(meta),
                     isPlural = meta?.get("plural")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
                     isInline = meta?.get("inline")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
                 )
             }
-            "SplitOperation" -> ParsedRelayArtifact.SplitOperationArtifact(parseNormalizationOperation(root))
-            else -> error("Unsupported Relay artifact kind: $kind")
+            "SplitOperation" -> ParsedRelayArtifact.SplitOperationArtifact(
+                parseNormalizationOperation(root, "split operation artifact"),
+            )
+            else -> error(
+                "Unsupported Relay artifact kind: '$kind' " +
+                    "(supported: Request, Fragment, SplitOperation)",
+            )
         }
     }
 
-    /**
-     * Extracts the JSON object from either raw JSON or a `relay-compiler` JS artifact.
-     */
-    internal fun extractJsonObject(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("{")) return trimmed
-        val firstBrace = trimmed.indexOf('{')
-        val lastBrace = trimmed.lastIndexOf('}')
-        if (firstBrace >= 0 && lastBrace > firstBrace) {
-            return trimmed.substring(firstBrace, lastBrace + 1)
+    private fun extractRootObject(content: String): JsonObject {
+        val trimmed = content.trim()
+        return if (trimmed.startsWith("{")) {
+            json.parseToJsonElement(trimmed).jsonObject
+        } else {
+            JsArtifactExtractor.extract(content)
         }
-        error("Could not extract JSON AST from Relay artifact")
     }
+
+    // --- Field access helpers: clear errors instead of NPEs ---
+
+    private fun JsonObject.optString(key: String): String? =
+        this[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
+
+    private fun JsonObject.reqString(key: String, ctx: String): String =
+        optString(key) ?: error("Relay artifact $ctx is missing required string field '$key'")
+
+    private fun JsonObject.reqObject(key: String, ctx: String): JsonObject =
+        this[key]?.takeUnless { it is JsonNull }?.jsonObject
+            ?: error("Relay artifact $ctx is missing required object field '$key'")
+
+    private fun JsonObject.optArray(key: String): List<JsonObject> =
+        this[key]?.takeUnless { it is JsonNull }?.jsonArray?.map { it.jsonObject } ?: emptyList()
 
     private fun parseConcreteRequest(obj: JsonObject): ConcreteRequest {
-        val paramsObj = obj["params"]!!.jsonObject
-        val kindStr = paramsObj["operationKind"]?.jsonPrimitive?.content ?: "query"
+        val paramsObj = obj.reqObject("params", "Request")
+        val kindStr = paramsObj.optString("operationKind") ?: "query"
         val opKind = when (kindStr.lowercase()) {
             "query" -> OperationKind.QUERY
             "mutation" -> OperationKind.MUTATION
             "subscription" -> OperationKind.SUBSCRIPTION
-            else -> error("Unknown operationKind: $kindStr")
+            else -> error("Unknown operationKind: '$kindStr' in Request params")
         }
+        val name = paramsObj.reqString("name", "Request params")
         val params = RequestParameters(
-            name = paramsObj["name"]!!.jsonPrimitive.content,
+            name = name,
             operationKind = opKind,
-            id = paramsObj["id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-            text = paramsObj["text"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+            id = paramsObj.optString("id"),
+            text = paramsObj.optString("text"),
         )
-        val operation = parseNormalizationOperation(obj["operation"]!!.jsonObject)
-        val fragment = parseReaderFragment(obj["fragment"]!!.jsonObject)
+        val operation = parseNormalizationOperation(obj.reqObject("operation", "Request '$name'"), "operation of Request '$name'")
+        val fragment = parseReaderFragment(obj.reqObject("fragment", "Request '$name'"), "fragment of Request '$name'")
         return ConcreteRequest(params = params, operation = operation, fragment = fragment)
     }
 
-    private fun parseReaderFragment(obj: JsonObject): ReaderFragment {
-        val name = obj["name"]!!.jsonPrimitive.content
-        val type = obj["type"]?.jsonPrimitive?.content ?: "Query"
-        val argDefs = obj["argumentDefinitions"]?.jsonArray?.map { el ->
-            val a = el.jsonObject
-            val argName = a["name"]!!.jsonPrimitive.content
-            when (a["kind"]?.jsonPrimitive?.content) {
+    private fun parseReaderFragment(obj: JsonObject, ctx: String): ReaderFragment {
+        obj.optString("kind")?.let {
+            require(it == "Fragment") { "Expected Fragment kind in $ctx but found '$it'" }
+        }
+        val name = obj.reqString("name", ctx)
+        val type = obj.optString("type") ?: "Query"
+        val argDefs = obj.optArray("argumentDefinitions").map { a ->
+            val argName = a.reqString("name", "argument definition of fragment '$name'")
+            when (val argKind = a.optString("kind")) {
                 "LocalArgument" -> ReaderArgumentDefinition.LocalArgument(
                     name = argName,
                     defaultValue = a["defaultValue"]?.toKotlinValue(),
                 )
-                else -> ReaderArgumentDefinition.RootArgument(name = argName)
+                "RootArgument" -> ReaderArgumentDefinition.RootArgument(name = argName)
+                else -> error(
+                    "Unknown argument definition kind '$argKind' for '$argName' in fragment '$name' " +
+                        "(supported: LocalArgument, RootArgument)",
+                )
             }
-        } ?: emptyList()
-
-        val selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) }
-            ?: emptyList()
-
+        }
+        val selections = obj.optArray("selections").map {
+            parseReaderSelection(it, "fragment '$name'")
+        }
         return ReaderFragment(
             name = name,
             type = type,
@@ -133,90 +160,114 @@ object RelayArtifactParser {
         )
     }
 
-    private fun parseReaderSelection(obj: JsonObject): ReaderSelection? {
-        return when (obj["kind"]?.jsonPrimitive?.content) {
+    private fun parseReaderSelection(obj: JsonObject, ctx: String): ReaderSelection {
+        val kind = obj.optString("kind")
+            ?: error("Reader selection in $ctx is missing 'kind'")
+        return when (kind) {
             "ScalarField" -> ReaderSelection.ScalarField(
-                name = obj["name"]!!.jsonPrimitive.content,
-                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseReaderArg(it.jsonObject) } ?: emptyList(),
-                storageKey = obj["storageKey"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                name = obj.reqString("name", "ScalarField in $ctx"),
+                alias = obj.optString("alias"),
+                args = obj.optArray("args").map { parseReaderArg(it, ctx) },
+                storageKey = obj.optString("storageKey"),
             )
-            "LinkedField" -> ReaderSelection.LinkedField(
-                name = obj["name"]!!.jsonPrimitive.content,
-                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseReaderArg(it.jsonObject) } ?: emptyList(),
-                storageKey = obj["storageKey"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                plural = obj["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
-                concreteType = obj["concreteType"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
-            )
+            "LinkedField" -> {
+                val name = obj.reqString("name", "LinkedField in $ctx")
+                ReaderSelection.LinkedField(
+                    name = name,
+                    alias = obj.optString("alias"),
+                    args = obj.optArray("args").map { parseReaderArg(it, ctx) },
+                    storageKey = obj.optString("storageKey"),
+                    plural = obj["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    concreteType = obj.optString("concreteType"),
+                    selections = obj.optArray("selections").map {
+                        parseReaderSelection(it, "$ctx > LinkedField '$name'")
+                    },
+                )
+            }
             "FragmentSpread" -> ReaderSelection.FragmentSpread(
-                name = obj["name"]!!.jsonPrimitive.content,
-                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseReaderArg(it.jsonObject) } ?: emptyList(),
+                name = obj.reqString("name", "FragmentSpread in $ctx"),
+                args = obj.optArray("args").map { parseReaderArg(it, ctx) },
             )
-            "InlineFragment" -> ReaderSelection.InlineFragment(
-                type = obj["type"]!!.jsonPrimitive.content,
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
-            )
+            "InlineFragment" -> {
+                val type = obj.reqString("type", "InlineFragment in $ctx")
+                ReaderSelection.InlineFragment(
+                    type = type,
+                    selections = obj.optArray("selections").map {
+                        parseReaderSelection(it, "$ctx > InlineFragment on '$type'")
+                    },
+                    abstractKey = obj.optString("abstractKey"),
+                )
+            }
             "RequiredField" -> {
-                val inner = parseReaderSelection(obj["field"]!!.jsonObject) ?: return null
-                val action = when (obj["action"]?.jsonPrimitive?.content?.uppercase()) {
+                val action = when (val raw = obj.optString("action")?.uppercase()) {
                     "THROW" -> RequiredAction.THROW
                     "LOG" -> RequiredAction.LOG
-                    else -> RequiredAction.NONE
+                    "NONE", null -> RequiredAction.NONE
+                    else -> error("Unknown RequiredField action '$raw' in $ctx (supported: THROW, LOG, NONE)")
                 }
                 ReaderSelection.RequiredField(
-                    field = inner,
+                    field = parseReaderSelection(obj.reqObject("field", "RequiredField in $ctx"), ctx),
                     action = action,
-                    path = obj["path"]?.jsonPrimitive?.content ?: "",
+                    path = obj.optString("path") ?: "",
                 )
             }
             "CatchField" -> {
-                val inner = parseReaderSelection(obj["field"]!!.jsonObject) ?: return null
-                val to = when (obj["to"]?.jsonPrimitive?.content?.uppercase()) {
+                val to = when (val raw = obj.optString("to")?.uppercase()) {
                     "NULL" -> CatchTo.NULL
-                    else -> CatchTo.RESULT
+                    "RESULT", null -> CatchTo.RESULT
+                    else -> error("Unknown CatchField 'to' value '$raw' in $ctx (supported: RESULT, NULL)")
                 }
-                ReaderSelection.CatchField(field = inner, to = to)
+                ReaderSelection.CatchField(
+                    field = parseReaderSelection(obj.reqObject("field", "CatchField in $ctx"), ctx),
+                    to = to,
+                )
             }
             "ClientExtension" -> ReaderSelection.ClientExtension(
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
+                selections = obj.optArray("selections").map {
+                    parseReaderSelection(it, "$ctx > ClientExtension")
+                },
             )
             "RelayResolver" -> ReaderSelection.RelayResolver(
-                name = obj["name"]!!.jsonPrimitive.content,
-                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                name = obj.reqString("name", "RelayResolver in $ctx"),
+                alias = obj.optString("alias"),
                 fragment = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject
-                    ?.let { parseReaderFragment(it) },
+                    ?.let { parseReaderFragment(it, "RelayResolver fragment in $ctx") },
+                args = obj.optArray("args").map { parseReaderArg(it, ctx) },
                 // No resolver registration model yet (parity item 16): the
                 // selection and its typed field are preserved, the function
                 // is a stub returning null until registration lands.
                 resolverFunction = { null },
             )
             "Condition" -> ReaderSelection.Condition(
-                condition = obj["condition"]!!.jsonPrimitive.content,
-                passingValue = obj["passingValue"]!!.jsonPrimitive.boolean,
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseReaderSelection(it.jsonObject) } ?: emptyList(),
+                condition = obj.reqString("condition", "Condition in $ctx"),
+                passingValue = obj["passingValue"]?.jsonPrimitive?.boolean
+                    ?: error("Condition in $ctx is missing 'passingValue'"),
+                selections = obj.optArray("selections").map {
+                    parseReaderSelection(it, "$ctx > Condition")
+                },
             )
-            else -> null
+            else -> error(
+                "Unknown reader selection kind '$kind' in $ctx; refusing to silently drop it. " +
+                    "Supported kinds: ScalarField, LinkedField, FragmentSpread, InlineFragment, " +
+                    "Condition, RequiredField, CatchField, ClientExtension, RelayResolver",
+            )
         }
     }
 
     private fun parseRefetchMetadata(metadata: JsonObject?): ParsedRefetchMetadata? {
         val refetch = metadata?.get("refetch")?.takeUnless { it is JsonNull }?.jsonObject ?: return null
-        val opName = refetch["operation"]?.jsonPrimitive?.content
-            ?.removeSuffix(".graphql")
-            ?: return null
+        val opName = refetch.optString("operation")?.removeSuffix(".graphql") ?: return null
         val connObj = refetch["connection"]?.takeUnless { it is JsonNull }?.jsonObject
         val pagination = if (connObj != null) {
             val path = connObj["path"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
             val forward = connObj["forward"]?.takeUnless { it is JsonNull }?.jsonObject
             val backward = connObj["backward"]?.takeUnless { it is JsonNull }?.jsonObject
             PaginationMetadata(
-                connectionKey = connObj["key"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: path.joinToString("_"),
-                countVariable = forward?.get("count")?.jsonPrimitive?.content ?: "count",
-                cursorVariable = forward?.get("cursor")?.jsonPrimitive?.content ?: "cursor",
-                backwardCountVariable = backward?.get("count")?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                backwardCursorVariable = backward?.get("cursor")?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                connectionKey = connObj.optString("key") ?: path.joinToString("_"),
+                countVariable = forward?.optString("count") ?: "count",
+                cursorVariable = forward?.optString("cursor") ?: "cursor",
+                backwardCountVariable = backward?.optString("count"),
+                backwardCursorVariable = backward?.optString("cursor"),
                 connectionPath = path,
             )
         } else {
@@ -225,33 +276,47 @@ object RelayArtifactParser {
         return ParsedRefetchMetadata(refetchQueryName = opName, pagination = pagination)
     }
 
-    private fun parseReaderArg(obj: JsonObject): ReaderArgument {
-        val name = obj["name"]!!.jsonPrimitive.content
-        return when (obj["kind"]?.jsonPrimitive?.content) {
+    private fun parseReaderArg(obj: JsonObject, ctx: String): ReaderArgument {
+        val name = obj.reqString("name", "argument in $ctx")
+        return when (val kind = obj.optString("kind")) {
             "Variable" -> ReaderArgument.Variable(
                 name = name,
-                variableName = obj["variableName"]!!.jsonPrimitive.content,
+                variableName = obj.reqString("variableName", "Variable argument '$name' in $ctx"),
             )
-            else -> ReaderArgument.Literal(
+            "Literal" -> ReaderArgument.Literal(
                 name = name,
                 value = obj["value"]?.toKotlinValue(),
+            )
+            else -> error(
+                "Unknown argument kind '$kind' for argument '$name' in $ctx " +
+                    "(supported: Literal, Variable)",
             )
         }
     }
 
-    private fun parseNormalizationOperation(obj: JsonObject): NormalizationOperation {
-        val name = obj["name"]!!.jsonPrimitive.content
-        val argDefs = obj["argumentDefinitions"]?.jsonArray?.map { el ->
-            val a = el.jsonObject
-            NormalizationArgumentDefinition(
-                name = a["name"]!!.jsonPrimitive.content,
-                defaultValue = a["defaultValue"]?.toKotlinValue(),
-            )
-        } ?: emptyList()
-
-        val selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) }
-            ?: emptyList()
-
+    private fun parseNormalizationOperation(obj: JsonObject, ctx: String): NormalizationOperation {
+        obj.optString("kind")?.let {
+            require(it == "Operation" || it == "SplitOperation") {
+                "Expected Operation kind in $ctx but found '$it'"
+            }
+        }
+        val name = obj.reqString("name", ctx)
+        val argDefs = obj.optArray("argumentDefinitions").map { a ->
+            val argName = a.reqString("name", "argument definition of operation '$name'")
+            when (val argKind = a.optString("kind")) {
+                "LocalArgument", null -> NormalizationArgumentDefinition(
+                    name = argName,
+                    defaultValue = a["defaultValue"]?.toKotlinValue(),
+                )
+                else -> error(
+                    "Unknown argument definition kind '$argKind' for '$argName' in operation '$name' " +
+                        "(supported: LocalArgument)",
+                )
+            }
+        }
+        val selections = obj.optArray("selections").map {
+            parseNormSelection(it, "operation '$name'")
+        }
         return NormalizationOperation(
             name = name,
             argumentDefinitions = argDefs,
@@ -259,73 +324,110 @@ object RelayArtifactParser {
         )
     }
 
-    private fun parseNormSelection(obj: JsonObject): NormalizationSelection? {
-        return when (obj["kind"]?.jsonPrimitive?.content) {
+    private fun parseNormSelection(obj: JsonObject, ctx: String): NormalizationSelection {
+        val kind = obj.optString("kind")
+            ?: error("Normalization selection in $ctx is missing 'kind'")
+        return when (kind) {
             "ScalarField" -> NormalizationSelection.ScalarField(
-                name = obj["name"]!!.jsonPrimitive.content,
-                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseNormArg(it.jsonObject) } ?: emptyList(),
-                storageKey = obj["storageKey"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                name = obj.reqString("name", "ScalarField in $ctx"),
+                alias = obj.optString("alias"),
+                args = obj.optArray("args").map { parseNormArg(it, ctx) },
+                storageKey = obj.optString("storageKey"),
             )
-            "LinkedField" -> NormalizationSelection.LinkedField(
-                name = obj["name"]!!.jsonPrimitive.content,
-                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseNormArg(it.jsonObject) } ?: emptyList(),
-                storageKey = obj["storageKey"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                plural = obj["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
-                concreteType = obj["concreteType"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
-            )
+            "LinkedField" -> {
+                val name = obj.reqString("name", "LinkedField in $ctx")
+                NormalizationSelection.LinkedField(
+                    name = name,
+                    alias = obj.optString("alias"),
+                    args = obj.optArray("args").map { parseNormArg(it, ctx) },
+                    storageKey = obj.optString("storageKey"),
+                    plural = obj["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    concreteType = obj.optString("concreteType"),
+                    selections = obj.optArray("selections").map {
+                        parseNormSelection(it, "$ctx > LinkedField '$name'")
+                    },
+                )
+            }
             "LinkedHandle" -> NormalizationSelection.LinkedHandle(
-                name = obj["name"]!!.jsonPrimitive.content,
-                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseNormArg(it.jsonObject) } ?: emptyList(),
-                handle = obj["handle"]!!.jsonPrimitive.content,
-                key = obj["key"]!!.jsonPrimitive.content,
-                filters = obj["filters"]?.takeUnless { it is JsonNull }?.jsonArray?.map { it.jsonPrimitive.content },
+                name = obj.reqString("name", "LinkedHandle in $ctx"),
+                alias = obj.optString("alias"),
+                args = obj.optArray("args").map { parseNormArg(it, ctx) },
+                handle = obj.reqString("handle", "LinkedHandle in $ctx"),
+                key = obj.reqString("key", "LinkedHandle in $ctx"),
+                filters = obj["filters"]?.takeUnless { it is JsonNull }?.jsonArray
+                    ?.map { it.jsonPrimitive.content },
+                handleArgs = obj.optArray("handleArgs").map { parseNormArg(it, ctx) },
             )
-            "InlineFragment" -> NormalizationSelection.InlineFragment(
-                type = obj["type"]!!.jsonPrimitive.content,
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+            "InlineFragment" -> {
+                val type = obj.reqString("type", "InlineFragment in $ctx")
+                NormalizationSelection.InlineFragment(
+                    type = type,
+                    selections = obj.optArray("selections").map {
+                        parseNormSelection(it, "$ctx > InlineFragment on '$type'")
+                    },
+                    abstractKey = obj.optString("abstractKey"),
+                )
+            }
+            "TypeDiscriminator" -> NormalizationSelection.TypeDiscriminator(
+                abstractKey = obj.reqString("abstractKey", "TypeDiscriminator in $ctx"),
             )
             "Condition" -> NormalizationSelection.Condition(
-                condition = obj["condition"]!!.jsonPrimitive.content,
-                passingValue = obj["passingValue"]!!.jsonPrimitive.boolean,
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+                condition = obj.reqString("condition", "Condition in $ctx"),
+                passingValue = obj["passingValue"]?.jsonPrimitive?.boolean
+                    ?: error("Condition in $ctx is missing 'passingValue'"),
+                selections = obj.optArray("selections").map {
+                    parseNormSelection(it, "$ctx > Condition")
+                },
             )
             "ClientExtension" -> NormalizationSelection.ClientExtension(
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+                selections = obj.optArray("selections").map {
+                    parseNormSelection(it, "$ctx > ClientExtension")
+                },
             )
             "ScalarHandle" -> NormalizationSelection.ScalarHandle(
-                name = obj["name"]!!.jsonPrimitive.content,
-                alias = obj["alias"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
-                args = obj["args"]?.takeUnless { it is JsonNull }?.jsonArray?.map { parseNormArg(it.jsonObject) } ?: emptyList(),
-                handle = obj["handle"]!!.jsonPrimitive.content,
-                key = obj["key"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: "",
-                filters = obj["filters"]?.takeUnless { it is JsonNull }?.jsonArray?.map { it.jsonPrimitive.content },
+                name = obj.reqString("name", "ScalarHandle in $ctx"),
+                alias = obj.optString("alias"),
+                args = obj.optArray("args").map { parseNormArg(it, ctx) },
+                handle = obj.reqString("handle", "ScalarHandle in $ctx"),
+                key = obj.optString("key") ?: "",
+                filters = obj["filters"]?.takeUnless { it is JsonNull }?.jsonArray
+                    ?.map { it.jsonPrimitive.content },
+                handleArgs = obj.optArray("handleArgs").map { parseNormArg(it, ctx) },
             )
             "Defer" -> NormalizationSelection.Defer(
-                label = obj["label"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: "",
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+                label = obj.optString("label") ?: "",
+                selections = obj.optArray("selections").map {
+                    parseNormSelection(it, "$ctx > Defer")
+                },
             )
             "Stream" -> NormalizationSelection.Stream(
-                label = obj["label"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: "",
-                selections = obj["selections"]?.jsonArray?.mapNotNull { parseNormSelection(it.jsonObject) } ?: emptyList(),
+                label = obj.optString("label") ?: "",
+                selections = obj.optArray("selections").map {
+                    parseNormSelection(it, "$ctx > Stream")
+                },
             )
-            else -> null
+            else -> error(
+                "Unknown normalization selection kind '$kind' in $ctx; refusing to silently drop it. " +
+                    "Supported kinds: ScalarField, LinkedField, LinkedHandle, ScalarHandle, " +
+                    "InlineFragment, TypeDiscriminator, Condition, ClientExtension, Defer, Stream",
+            )
         }
     }
 
-    private fun parseNormArg(obj: JsonObject): NormalizationArgument {
-        val name = obj["name"]!!.jsonPrimitive.content
-        return when (obj["kind"]?.jsonPrimitive?.content) {
+    private fun parseNormArg(obj: JsonObject, ctx: String): NormalizationArgument {
+        val name = obj.reqString("name", "argument in $ctx")
+        return when (val kind = obj.optString("kind")) {
             "Variable" -> NormalizationArgument.Variable(
                 name = name,
-                variableName = obj["variableName"]!!.jsonPrimitive.content,
+                variableName = obj.reqString("variableName", "Variable argument '$name' in $ctx"),
             )
-            else -> NormalizationArgument.Literal(
+            "Literal" -> NormalizationArgument.Literal(
                 name = name,
                 value = obj["value"]?.toKotlinValue(),
+            )
+            else -> error(
+                "Unknown argument kind '$kind' for argument '$name' in $ctx " +
+                    "(supported: Literal, Variable)",
             )
         }
     }

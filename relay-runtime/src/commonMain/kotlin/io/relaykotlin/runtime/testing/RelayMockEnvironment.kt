@@ -111,8 +111,15 @@ object MockPayloadGenerator {
                 is NormalizationSelection.Stream -> {
                     map.putAll(generateSelections(sel.selections, parentType, mockResolvers))
                 }
+                is NormalizationSelection.TypeDiscriminator -> {
+                    map[sel.abstractKey] = parentType
+                }
+                is NormalizationSelection.ScalarHandle -> {
+                    // Declarative directives (@deleteRecord/@deleteEdge) need
+                    // the field value in the mock payload to fire end-to-end.
+                    map[sel.responseKey] = defaultScalar(sel.name, parentType)
+                }
                 is NormalizationSelection.LinkedHandle,
-                is NormalizationSelection.ScalarHandle,
                 is NormalizationSelection.ClientExtension,
                 -> Unit
             }

@@ -3,6 +3,7 @@ package io.relaykotlin.runtime.store
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationOperation
 import io.relaykotlin.runtime.query.NormalizationSelection
+import io.relaykotlin.runtime.query.matchesInlineFragmentType
 
 /**
  * Mutable proxy over a [Record] for imperative store updaters and handlers.
@@ -42,6 +43,10 @@ class RecordProxy(
         record.setLinkedRecordIds(StorageKey.format(name, args), records.map { it?.dataID })
         return this
     }
+
+    /** Raw linked record ID without resolving it (the target may be deleted). */
+    fun getLinkedRecordId(name: String, args: Map<String, Any?>? = null): DataID? =
+        record.getLinkedRecordId(StorageKey.format(name, args))
 
     fun getLinkedRecordByStorageKey(storageKey: String): RecordProxy? {
         val id = record.getLinkedRecordId(storageKey) ?: return null
@@ -96,6 +101,15 @@ data class HandleFieldPayload(
     val handle: String,
     val args: Map<String, Any?>,
     val filters: List<String>?,
+    /**
+     * The handle field's own value as delivered by the payload (scalar value
+     * for [NormalizationSelection.ScalarHandle], linked record ID for
+     * [NormalizationSelection.LinkedHandle] when already normalized).
+     * Handlers should prefer this over re-reading the record: the record may
+     * have been deleted by an earlier handler for the same field (e.g.
+     * `@deleteRecord` running before `@deleteEdge` on the same `id`).
+     */
+    val fieldValue: Any? = null,
 )
 
 interface Handler {
@@ -204,16 +218,35 @@ class RelayResponseNormalizer(
                             fieldKey = fieldKey,
                             handleKey = handleKey,
                             handle = selection.handle,
-                            args = args,
+                            // Directive arguments (handleArgs, e.g. connections)
+                            // are what handlers read; field args remain visible.
+                            args = args + resolveArgs(selection.handleArgs, variables),
                             filters = selection.filters,
+                            fieldValue = record.getLinkedRecordId(fieldKey),
                         ),
                     )
                 }
 
                 is NormalizationSelection.InlineFragment -> {
                     val typename = (data["__typename"] as? String) ?: record.typename
-                    if (typename == selection.type || selection.type == "Node") {
+                    if (matchesInlineFragmentType(
+                            type = selection.type,
+                            typename = typename,
+                            abstractKey = selection.abstractKey,
+                            abstractKeyValue = selection.abstractKey?.let { data[it] ?: record.getScalar(it) },
+                            possibleTypes = selection.possibleTypes,
+                        )
+                    ) {
                         traverseSelections(selection.selections, record, data, variables)
+                    }
+                }
+
+                is NormalizationSelection.TypeDiscriminator -> {
+                    // Abstract-type discriminator (e.g. __isNode): persist the
+                    // payload value so inline fragments on interfaces/unions
+                    // can match against it in the reader/normalizer.
+                    if (data.containsKey(selection.abstractKey)) {
+                        record.setScalar(selection.abstractKey, data[selection.abstractKey])
                     }
                 }
 
@@ -229,20 +262,32 @@ class RelayResponseNormalizer(
                 }
 
                 is NormalizationSelection.ScalarHandle -> {
-                    val args = resolveArgs(selection.args, variables)
-                    val fieldKey = StorageKey.format(selection.name, args)
-                    val filterArgs = selection.filters?.associateWith { args[it] }
-                    val handleKey = StorageKey.formatHandle(selection.key.ifEmpty { selection.name }, filterArgs)
-                    handlePayloads.add(
-                        HandleFieldPayload(
-                            dataID = record.id,
-                            fieldKey = fieldKey,
-                            handleKey = handleKey,
-                            handle = selection.handle,
-                            args = args,
-                            filters = selection.filters,
-                        ),
-                    )
+                    // The handle field's value must be delivered even when the
+                    // field has no separate ScalarField selection (the usual
+                    // `@deleteRecord`/`@deleteEdge` shape): write it to the
+                    // record under the field key and carry it on the payload.
+                    // A field absent from the payload (partial/deferred data)
+                    // emits no payload, so handlers never act on a stale value
+                    // left on the record by an earlier response.
+                    if (data.containsKey(selection.responseKey)) {
+                        val args = resolveArgs(selection.args, variables)
+                        val fieldKey = StorageKey.format(selection.name, args)
+                        val value = data[selection.responseKey]
+                        record.setScalar(fieldKey, value)
+                        val filterArgs = selection.filters?.associateWith { args[it] }
+                        val handleKey = StorageKey.formatHandle(selection.key.ifEmpty { selection.name }, filterArgs)
+                        handlePayloads.add(
+                            HandleFieldPayload(
+                                dataID = record.id,
+                                fieldKey = fieldKey,
+                                handleKey = handleKey,
+                                handle = selection.handle,
+                                args = args + resolveArgs(selection.handleArgs, variables),
+                                filters = selection.filters,
+                                fieldValue = value,
+                            ),
+                        )
+                    }
                 }
 
                 is NormalizationSelection.Defer -> {

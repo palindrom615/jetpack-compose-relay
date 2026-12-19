@@ -12,9 +12,25 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     Incremental entries carry their own `errors`, merged with top-level chunk errors.
 - [x] 02 Reader `Condition` so `@include/@skip` fields survive reading
 - [x] 03 Typed codegen fields for `@required/@catch/@client/@relay_resolver`
-- [ ] 04 Real relay-compiler JS/TS artifact fixtures; unknown selections fail fast instead of silent drop
-- [ ] 05 Abstract inline fragment possible-types handling
-- [ ] 06 Declarative `@deleteRecord/@deleteEdge` end-to-end value delivery
+- [x] 04 Real relay-compiler JS/TS artifact fixtures; unknown selections fail fast instead of silent drop
+  - Fixtures are hand-crafted to the relay-compiler artifact shape (shared `vN` IIFE vars,
+    `.hash` stamp, Flow/TS wrappers, `params.cacheID`/`metadata`, all selection kinds incl.
+    `TypeDiscriminator`/`abstractKey`/`handleArgs`); no real relay-compiler binary was
+    available, so exact hash/cacheID computation, SignedSource tokens, and shared-variable
+    factoring choices remain unverified against actual compiler output.
+- [x] 05 Abstract inline fragment possible-types handling
+  - Match precedence: concrete typename, then `abstractKey` discriminator value
+    (`TypeDiscriminator` writes it during normalization), then AST-carried
+    `possibleTypes`, then `PossibleTypesRegistry`; the `"Node"` hardcode is gone.
+    Schema parser derives possible types from `implements` (transitive) and `union`;
+    codegen emits them onto the AST, generates a `RelayPossibleTypes` registry object,
+    and sealed `parseData` tries concrete branches before abstract possible-type branches.
+- [x] 06 Declarative `@deleteRecord/@deleteEdge` end-to-end value delivery
+  - Normalizer writes the ScalarHandle field value to the record and carries it on
+    `HandleFieldPayload.fieldValue`; `handleArgs` (e.g. `connections`) are merged into
+    handler args. Absent handle fields emit no payload (no stale-value firing).
+    `ConnectionHandler.deleteNode` compares raw linked IDs so `@deleteEdge` still works
+    after `@deleteRecord` deleted the node record. E2E test has no separate `id` selection.
 - [ ] 07 Fetch policy semantics: default, `STORE_AND_NETWORK` cached-first, stale/invalidation
 - [ ] 08 Pagination/refetch completeness: loadPrevious, refetch policy, errors, cancellation, non-hardcoded id
 - [ ] 09 Mutation/subscription callbacks, cancellation, optimisticUpdater coverage, concurrent optimistic updates
