@@ -824,7 +824,8 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
   - Benchmark (`./gradlew :benchmarks:runBenchmarks --args="--filter=json-(decode|stream)"`, Mac OS X aarch64 OpenJDK 27, 25x10):
     - Before (`json-decode-normalize-publish-1000`): median **2.546 ms/op** (p95 3.857 ms, min 2.014 ms), alloc **5.02 MiB/op**, GC 4/5
     - After (`json-stream-normalize-publish-1000`): median **1.447 ms/op** (p95 2.063 ms, min 1.119 ms), alloc **3.17 MiB/op**, GC 2/2 (**1.76x faster**, **-36.9% allocation**)
-- [ ] L3-4 Typed resolver 반환: Relay Resolver/client extension의 객체 반환이 `Any?`가 아니라 생성된 타입으로 나오게 코드젠과 런타임 확장
+- [x] L3-4 Typed resolver 반환: `KotlinCodeGenerator`를 확장해 Relay Resolver/client extension의 GraphQL 객체 반환(단일/리스트)을 `Any?` 대신 `<Type>_ResolverData` 생성 데이터 클래스(`fromMap` 파서 포함)로 생성하고, `register<Field>Resolver` 등록 헬퍼 반환 타입과 `parseData` 파싱(타입드 인스턴스 직접 통과 또는 `Map` → `fromMap` 변환)을 연결.
+  - Verified: `./gradlew :relay-compiler-adapter:test --no-configuration-cache` BUILD SUCCESSFUL (`TypedResolverReturnTest` + 기존 45개 테스트 및 `GoldenTraceReplayTest` 전체 통과).
 - [ ] L3-5 `@live`/`@client_polling` 디렉티브와 JSResource/code-split 편차: OSS `relay-compiler` 거부 부분 우회 설계 문서화 및 가능한 범위에서 디렉티브 형태 API 제공
 - [ ] L3-6 `explicitApi()` 도입: 모듈별 단계 적용, visibility/타입 명시 일괄 처리, `apiCheck` CI 연결
 - [ ] L3-7 벤치마크 재측정: 전용 하드웨어(로컬 macOS) 또는 CI 러너에서 JVM vs Node 재측정 및 `benchmarks/results.md` 갱신 (공유 VM 수치 폐기)

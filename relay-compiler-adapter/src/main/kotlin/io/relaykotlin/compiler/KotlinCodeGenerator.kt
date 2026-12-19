@@ -298,7 +298,7 @@ object KotlinCodeGenerator {
             val fnName = "register${sel.name.replaceFirstChar { it.uppercase() }}${suffix}Resolver"
             val resolved = schema?.resolveFieldType(parent, sel.name)
             val returnType = if (resolved != null && schema != null) {
-                resolved.toKotlinType(schema)
+                resolverReturnKotlinType(resolved, schema)
             } else {
                 "Any?"
             }
@@ -318,6 +318,54 @@ object KotlinCodeGenerator {
                 "        }",
                 "    }",
             )
+        }
+    }
+
+    private fun resolverReturnKotlinType(resolved: GraphQLTypeRef, schema: GraphQLSchema): String {
+        return when (resolved) {
+            is GraphQLTypeRef.Named -> {
+                val isObject = schema.types.containsKey(resolved.name) && !schema.enums.containsKey(resolved.name)
+                if (isObject) {
+                    val cls = "${kotlinIdentifier(resolved.name)}_ResolverData"
+                    if (resolved.nonNull) cls else "$cls?"
+                } else {
+                    resolved.toKotlinType(schema)
+                }
+            }
+            is GraphQLTypeRef.ListType -> {
+                val elem = resolverReturnKotlinType(resolved.element, schema)
+                if (resolved.nonNull) "List<$elem>" else "List<$elem>?"
+            }
+        }
+    }
+
+    private fun emitResolverObjectClass(className: String, typeName: String, schema: GraphQLSchema): String {
+        val fields = schema.types[typeName].orEmpty()
+        return buildString {
+            if (fields.isEmpty()) {
+                appendLine("data class $className(val raw: Map<String, Any?> = emptyMap()) {")
+                appendLine("    companion object {")
+                appendLine("        fun fromMap(raw: Map<String, Any?>): $className = $className(raw)")
+                appendLine("    }")
+                append("}")
+            } else {
+                appendLine("data class $className(")
+                for ((fieldName, fieldType) in fields) {
+                    val ktType = fieldType.toKotlinType(schema)
+                    val defaultVal = if (ktType.endsWith("?")) " = null" else ""
+                    appendLine("    val ${kotlinIdentifier(fieldName)}: $ktType$defaultVal,")
+                }
+                appendLine(") {")
+                appendLine("    companion object {")
+                appendLine("        fun fromMap(raw: Map<String, Any?>): $className = $className(")
+                for ((fieldName, fieldType) in fields) {
+                    val expr = emitScalarParseExpr("raw[${quote(fieldName)}]", fieldType, schema)
+                    appendLine("            ${kotlinIdentifier(fieldName)} = $expr,")
+                }
+                appendLine("        )")
+                appendLine("    }")
+                append("}")
+            }
         }
     }
 
@@ -513,10 +561,9 @@ object KotlinCodeGenerator {
             is ReaderSelection.RelayResolver -> {
                 responseKey = sel.responseKey
                 // Typed from the @relayField docblock return type merged
-                // into the schema (see RelayResolverDocblocks), exactly
-                // like a scalar field. Object (output) return types and
-                // unknown fields degrade to Any?: linked resolver results
-                // are not modeled yet.
+                // into the schema (see RelayResolverDocblocks). Object
+                // (output) return types generate a typed `<Type>_ResolverData`
+                // data class (loop3 L3-4) instead of degrading to Any?.
                 val resolved = schema?.resolveFieldType(parentType, sel.name)
                 val named = when (resolved) {
                     is GraphQLTypeRef.Named -> resolved
@@ -525,9 +572,35 @@ object KotlinCodeGenerator {
                 }
                 val isObjectType = named != null && schema != null &&
                     schema.types.containsKey(named.name) && !schema.enums.containsKey(named.name)
-                if (resolved == null || schema == null || isObjectType) {
+                if (resolved == null || schema == null) {
                     baseType = "Any?"
                     parseValue = { access -> access }
+                } else if (isObjectType && named != null) {
+                    val className = "${kotlinIdentifier(named.name)}_ResolverData"
+                    if (nestedClasses != null && nestedClasses.none { it.contains("data class $className(") }) {
+                        nestedClasses.add(emitResolverObjectClass(className, named.name, schema))
+                    }
+                    baseType = resolverReturnKotlinType(resolved, schema)
+                    parseValue = { access ->
+                        if (resolved is GraphQLTypeRef.ListType) {
+                            val elemNullable = !named.nonNull
+                            val itemExpr = if (elemNullable || required) {
+                                "(item as? $className) ?: (item as? Map<String, Any?>)?.let { $className.fromMap(it) }"
+                            } else {
+                                "((item as? $className) ?: (item as? Map<String, Any?>)?.let { $className.fromMap(it) }) " +
+                                    "?: error(${quote("Relay resolver list field '$responseKey' contained a null element")})"
+                            }
+                            val mapped = "($access as? List<*>)?.map { item -> $itemExpr }"
+                            if (resolved.nonNull && !required) "$mapped ?: emptyList()" else mapped
+                        } else {
+                            val single = "($access as? $className) ?: ($access as? Map<String, Any?>)?.let { $className.fromMap(it) }"
+                            if (resolved.nonNull && !required) {
+                                "($single) ?: error(${quote("Relay resolver field '$responseKey' was null")})"
+                            } else {
+                                single
+                            }
+                        }
+                    }
                 } else {
                     baseType = resolved.toKotlinType(schema)
                     val parseTypeRef = if (required) nullableTypeRef(resolved) else resolved
