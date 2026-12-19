@@ -45,7 +45,7 @@ Mirrors Meta `relay-compiler` runtime artifacts:
 - `subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable`: Subscribes to store updates. Callback fires **only** when `updatedRecordIDs` intersects `snapshot.seenRecords` and the new snapshot differs.
 - `retain(operation: OperationDescriptor): Disposable`: Increments reference count for `operation.root.dataID` and protects reachable records from GC. Disposing decrements ref count and schedules GC.
 - `gc()`: Mark-and-sweep from all retained `OperationDescriptor` roots. Deletes unreachable records.
-- `check(operation: OperationDescriptor): Availability`: Returns `AVAILABLE` if all required fields exist in store, `MISSING` otherwise.
+- `check(operation: OperationDescriptor): Availability`: `AVAILABLE` if all required fields exist and are fresh, `STALE` if present but invalidated since publish, `MISSING` otherwise.
 
 ### 3.2 Optimistic Updates
 - `applyOptimisticUpdate(updater: OptimisticUpdate): Disposable`: Layers an optimistic `RecordSource` on top of the base store. Subscribers immediately see optimistic state. Disposing reverts the layer and notifies subscribers.
@@ -60,7 +60,7 @@ Mirrors Meta `relay-compiler` runtime artifacts:
 ## 5. `ConnectionHandler` (`@connection`)
 
 - Handles `@connection(key: "Feed_posts", filters: [...])`.
-- Computes connection storage key: `__<key>` (plus serialized filters if specified).
+- Computes connection storage key as the handle storage key `__<key>_connection` (plus serialized filters if specified), matching relay-runtime's `getConnectionID` shape (e.g. `client:root:__Feed_feed_connection`).
 - On initial load (`after == null && before == null`): replaces edge list and `pageInfo`.
 - On forward pagination (`after != null`): appends new edges (deduplicating by node/edge ID) and updates `pageInfo.endCursor` & `pageInfo.hasNextPage`.
 - On backward pagination (`before != null`): prepends new edges and updates `pageInfo.startCursor` & `pageInfo.hasPreviousPage`.
@@ -73,8 +73,10 @@ Mirrors Meta `relay-compiler` runtime artifacts:
 
 ## 6. `RelayEnvironment`
 
-- Combines `Network` + `RelayStore` + `HandlerProvider`.
-- `execute(request, variables): Flow<GraphQLResponse>`
-- `executeMutation(request, variables, optimisticResponse, optimisticUpdater, updater): GraphQLResponse`
-- `executeSubscription(request, variables, updater): Flow<GraphQLResponse>`
-- `commitUpdate(updater: (RecordSourceProxy) -> Unit)`
+- Combines `Network` + `RelayStore` + `HandlerProvider` (+ optional `OperationTracker`, `RelayLogger`, resolver registry, opt-in `QueryResponseCache`).
+- `suspend execute(request: ConcreteRequest, variables: Map<String, Any?> = emptyMap()): GraphQLResponse` — single-response query/mutation-style execution (not a `Flow`); retains the operation in flight, deduplicates concurrent identical queries, throws `GraphQLResponseException` on non-empty `errors` after publishing partial data.
+- `executeIncremental(request, variables): Flow<GraphQLResponse>` — `@defer`/`@stream` chunks; partial chunk emitted before error termination.
+- `suspend executeMutation(request, variables, optimisticResponse, optimisticUpdater, updater): GraphQLResponse`
+- `executeSubscription(request, variables, updater): Flow<GraphQLResponse>` — payloads normalize under fresh `client:local:<n>` roots.
+- `executeLiveQuery(request, variables): Flow<GraphQLResponse>` — `@live` runtime equivalent; payloads publish under the query root.
+- `commitUpdate(updater: (RecordSourceProxy) -> Unit)`, `exportStoreSnapshot()` / `importStoreSnapshot(json)` hydration.

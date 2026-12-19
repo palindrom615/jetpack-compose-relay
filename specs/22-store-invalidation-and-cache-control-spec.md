@@ -2,8 +2,8 @@
 
 ## 1. Store & Record Invalidation
 
-- `store.invalidateStore()`: increments the store's global invalidation epoch. Any `OperationDescriptor` whose records were not published after the invalidation epoch returns `Availability.MISSING` from `store.check(operation)`.
-- `proxy.invalidateRecord()`: marks `record.setScalar(INVALIDATED_AT_KEY, nextEpoch)` on the record. Any `OperationDescriptor` reading that record returns `Availability.MISSING` from `store.check(operation)` until the record is freshly published.
+- `store.invalidateStore()`: increments the store's global invalidation epoch. Operations whose seen records were not republished after the epoch return `Availability.STALE` (not `MISSING`) from `store.check(operation)` when data is present; no data is deleted and subscribers are not notified — the next fetch-policy evaluation observes staleness, matching relay-runtime.
+- `proxy.invalidateRecord()` / `store.invalidateRecord(dataID)`: marks the record with `INVALIDATED_AT_KEY` (`"__invalidated_at"`). Operations reading that record return `Availability.STALE` from `store.check(operation)` until the record is republished, which clears the mark.
 
 ## 2. Delayed GC Release Buffer (`gcReleaseBufferSize`)
 
@@ -13,7 +13,7 @@
 
 ## 3. `QueryResponseCache`
 
-- `QueryResponseCache(size: Int = 100, ttlMs: Long = 60_000L, clock: () -> Long)`
+- `QueryResponseCache(size: Int = 100, ttlMs: Long = 60_000L, clock: () -> Long = { currentTimeMillis() })` — opt-in via `RelayEnvironment(queryResponseCache = ...)` / builder `queryResponseCache(size, ttlMs)`; not enabled by default.
 - `get(queryID: String, variables: Map<String, Any?>): GraphQLResponse?` (evicts expired entries)
 - `set(queryID: String, variables: Map<String, Any?>, payload: GraphQLResponse)` (evicts LRU when exceeding `size`)
 - `clear()`

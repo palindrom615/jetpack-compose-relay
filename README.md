@@ -1,6 +1,6 @@
 # jetpack-compose-relay
 
-A **Relay-compatible GraphQL client library** for **Kotlin Multiplatform (JVM / Android) + Jetpack Compose / Compose Multiplatform**, built via **Spec-Driven Development (SDD)**.
+A GraphQL client library for **Kotlin Multiplatform (JVM / Android) + Jetpack Compose / Compose Multiplatform** that aims for behavioral parity with **React Relay v21.0.1** where the Kotlin/Compose platform allows it. It is not a drop-in replacement and not 100% compatible: parity is evidenced by cross-language golden traces replayed against the official `relay-runtime` 21.0.1, artifacts produced by the official Meta `relay-compiler` 21.0.1, and recorded benchmarks — see [Known deviations](#known-deviations-from-react-relay) and `docs/parity-fix-loop.md` for the audited item-by-item status and remaining gaps.
 
 ## Architecture
 
@@ -25,7 +25,11 @@ flowchart LR
 | `:relay-compose` | `RelayEnvironmentProvider`, `useLazyLoadQuery`, `useFragment`, `usePluralFragment`, `usePaginationFragment`, `useRefetchableFragment`, `loadQuery`/`usePreloadedQuery`, `useMutation`, `useSubscription` |
 | `:relay-compiler-adapter` | Invokes the official Meta `relay-compiler` (pinned 21.0.1), parses its JS/TS/JSON artifacts + GraphQL SDL schemas, and generates type-safe Kotlin models with compile-time Data Masking (`FragmentRef`) |
 | `:relay-gradle-plugin` | Gradle plugin (`id("io.relaykotlin")`) with `@CacheableTask` (`generateRelayKotlin`) and automatic Kotlin source-set wiring |
-| `:sample-app` | Executable Compose sample app demonstrating `useLazyLoadQuery`, `useFragment`, and optimistic `useMutation` |
+| `:relay-network-okhttp` | OkHttp-backed `HttpTransport` for JVM/Android |
+| `:sample-app` | Executable JVM Compose sample demonstrating `useLazyLoadQuery`, `useFragment`, and optimistic `useMutation` (no Android target yet) |
+| `:benchmarks` | JVM benchmark suite compared against Node `relay-runtime` (not published; see `benchmarks/results.md`) |
+
+Seven modules are included by default (`settings.gradle.kts`); an eighth, `:android-benchmark`, is opt-in via `RELAY_ANDROID_BENCHMARK=1` and needs an Android SDK/device.
 
 ## Quick Start
 
@@ -119,7 +123,9 @@ fun PostCard(postRef: PostCard_post_Key) {
 }
 ```
 
-## Relay Compatibility Matrix
+## Feature coverage (vs React Relay v21.0.1)
+
+Coverage below is feature presence, not a claim of identical semantics in every case; deliberate differences are listed under [Known deviations](#known-deviations-from-react-relay).
 
 - **Store & Caching**: Normalized `RecordSource`, Structural Sharing (`recycleNodesInto`), Mark-and-Sweep GC (`retain`/`dispose`, `gcReleaseBufferSize`), Store/Record Invalidation (`invalidateStore()`, `invalidateRecord()`), In-Flight Query Deduplication, `QueryResponseCache` (LRU + TTL), `MissingFieldHandler` (`NodeMissingFieldHandler`), `OperationTracker`, Offline JSON/File Persistence
 - **Data Masking & Directives**: `FragmentRef<T>`, Polymorphic `sealed interface` codegen (`InlineFragment`), Relay Resolvers (`@relayResolver`), `@argumentDefinitions`, `@connection` (`ConnectionHandler`), `@refetchable`, `@required(action: NONE|LOG|THROW)`, `@catch(to: RESULT|NULL)`, `@inline` (`readInlineData`), `@relay(plural: true)`, `@deleteRecord`, `@appendEdge`, `@prependEdge`, `ClientExtension`, `@defer`, `@stream`
@@ -155,16 +161,29 @@ println(env.store.dumpDebugString())
 - [Compose Hooks Guide](docs/compose-hooks-guide.md) — `useLazyLoadQuery`, `useFragment`, `usePaginationFragment`, `useMutation`, `useSubscription`
 - [Testing, `@Preview` & Debugging](docs/testing-and-previews.md) — `RelayMockEnvironment`, `MockPayloadGenerator`, `dumpDebugString()`
 
-## Performance Architecture
+## Performance characteristics
 
-- **Zero-Copy `OverlayRecordSource`**: Optimistic updates, `commitUpdate`, and incoming query normalizations write only sparse deltas without copying untouched records in the store.
-- **O(1) Inverted-Index Notifications**: `RelayStore` indexes subscriptions by `seenRecords`, notifying only Composables whose records actually changed.
-- **Structural Sharing (`recycleNodesInto`) + Compose `@Immutable`/`@Stable`**: Unchanged subtrees preserve reference identity (`===`), enabling Jetpack Compose to skip recomposing untouched child Composables.
-- **Off-Main-Thread Normalization & Thread Safety**: Response normalization runs on `Dispatchers.Default` and `RelayStore` is guarded by a reentrant `StoreLock`.
+Measured numbers (shared VM, Temurin 21 vs Node 24, identical payloads) are recorded in [`benchmarks/results.md`](./benchmarks/results.md) and [`docs/benchmarks.md`](./docs/benchmarks.md); no performance claim is made beyond that data. Design points:
+
+- **Sparse-delta `OverlayRecordSource`**: optimistic updates, `commitUpdate`, and incoming normalizations write only changed records into a delta overlay instead of copying the whole store. This avoids full-store copies; it is not literally zero-copy (changed records and delta maps are allocated, and commits merge deltas back).
+- **Inverted-index notifications**: `RelayStore` indexes subscriptions by `seenRecords`, so notification work scales with the subscriptions affected by changed records rather than all subscribers. Lookup is hash-indexed, not a guaranteed O(1) bound.
+- **Structural sharing (`recycleNodesInto`) + Compose `@Immutable`/`@Stable`**: unchanged subtrees preserve reference identity (`===`), enabling Compose to skip recomposing untouched child Composables.
+- **Background normalization**: response normalization runs on `Dispatchers.Default`. `RelayStore` mutations/lookups are guarded by a reentrant `StoreLock`; this makes store operations safe to call concurrently, but user callbacks (updaters, handlers, logger) still run under the documented threading rules and must not block.
+
+## Known deviations from React Relay
+
+Deliberate or platform-driven differences from React Relay v21.0.1 (see `docs/parity-fix-loop.md` for the full audit trail):
+
+- **GraphQL `errors` throw**: a non-empty `errors` array throws/terminates with `GraphQLResponseException(errors, data)` after partial data is published (updaters/handlers run, optimistic updates roll back). React Relay instead delivers partial data with errors attached. Subscription/incremental flows emit the partial chunk first, then terminate.
+- **GC defaults**: `RelayStore(gcReleaseBufferSize = 0)` by default and no `queryCacheExpirationTime` equivalent; pass a buffer size explicitly if you want Relay-JS-like release buffering.
+- **`@live` is a runtime API, not a directive**: the OSS relay-compiler 21.0.1 rejects `@live`/`@client_polling`, so live/polling behavior is exposed as `startLiveQuery` / `executeLiveQuery` / Compose `useLiveQuery`/`usePollingQuery` instead of document directives.
+- **Resolver object returns are `Any?`**: `@relay_resolver` / client-extension resolvers returning objects surface as `Any?` in generated Kotlin rather than a generated typed model.
+- **Custom scalars are `Any`**: schema custom scalars map to `Any` in generated code unless a scalar mapping is configured; there is no per-scalar typed codec by default.
+- **Sample/Android limits**: `:sample-app` is a JVM Compose executable (no Android target, no on-device UI tests yet), and `:android-benchmark` is a compile-checked skeleton that has not been run on a device. Android library targets are compile-checked, not device-verified.
 
 ## Specifications
 
-All 36 SDD specifications live in [`specs/`](./specs).
+All 38 SDD specifications (00–37) live in [`specs/`](./specs). Specs describe intended behavior; where code and spec disagree, `docs/parity-fix-loop.md` records the audited status.
 
 ## Build & Test
 

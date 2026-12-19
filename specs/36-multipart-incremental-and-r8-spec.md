@@ -7,4 +7,4 @@
 
 ## 2. Android R8 / ProGuard Consumer Rules
 
-- Both `:relay-runtime` and `:relay-compose` AARs bundle `consumer-rules.pro` preserving Relay runtime AST, generated `FragmentRef` interfaces, and `kotlinx.serialization` serializers under `isMinifyEnabled = true`.
+- Both `:relay-runtime` and `:relay-compose` AARs bundle `consumer-rules.pro` (wired via `consumerProguardFiles`) preserving the Relay runtime AST and `FragmentRef` implementations under `isMinifyEnabled = true`. The library itself declares no `@Serializable` types (JSON is handled via `kotlinx.serialization` `JsonElement` APIs), but `:relay-runtime`'s rules also keep `$$serializer` classes and `Companion.serializer()` lookups so app/generated `@Serializable` types used with the runtime survive R8. `:relay-network-okhttp` ships no consumer rules (OkHttp ships its own).

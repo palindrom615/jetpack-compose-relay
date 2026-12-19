@@ -2,6 +2,7 @@
 
 Baseline: React Relay v21.0.1. Start commit: `5fb0c16`. Local branch: `fix/parity-loop`, pushed directly to remote `main` per user instruction (no PR).
 Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push each item to remote `main` via GitHub connector snapshot.
+Checkbox legend (item 30 audit): `[x]` implemented and verified by run tests/compiles; `[~]` implemented but verification partial in this VM (named unrun part in the item notes / final section) — not falsely checked.
 
 ## P0 correctness
 
@@ -152,7 +153,7 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     Compose `useMutationState`/`MutationResult.commitWithDisposable` added;
     `isInFlight` counts concurrent commits. Deviation: onCompleted carries
     no errors array (GraphQL errors go to onError per item 01).
-- [x] 10 Compose hook lifecycle: null fragment, missing data, variables/fetchKey changes, dispose, stale closures
+- [~] 10 Compose hook lifecycle: null fragment, missing data, variables/fetchKey changes, dispose, stale closures
   - `useFragmentOrNull`/`usePluralFragmentOrNull`/
     `usePaginationFragmentOrNull`/`useRefetchableFragmentStateOrNull`:
     null ref -> null data (pagination/refetch inert, completing with null).
@@ -232,7 +233,7 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     scalars are recorded in `GraphQLSchema.scalars` but still typed
     `Any`/`Any?` (no Kotlin scalar-mapping model).
   - Verified: verify-compiler 42/42 (4 new `SchemaParserTest` tests).
-- [x] 13 Gradle plugin: Android source wiring, external compiler inputs, cache correctness, compiler execution tests
+- [~] 13 Gradle plugin: Android source wiring, external compiler inputs, cache correctness, compiler execution tests
   - Cache correctness: compiler execution split into a cacheable
     `runRelayCompiler` task (inputs: command, config file, schema file,
     `relay.compilerInputs`; output: artifact directory) that
@@ -267,7 +268,7 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     message from the daemon`, also with `--no-daemon`), so up-to-date
     and Android wiring behavior is asserted by the new tests but
     unexecuted here.
-- [x] 14 Network: dynamic auth, status/headers, GET/batch/upload/APQ decision, persisted-query shape
+- [~] 14 Network: dynamic auth, status/headers, GET/batch/upload/APQ decision, persisted-query shape
   - Decisions documented in `docs/network.md`. Dynamic auth:
     `headerProvider` evaluated per request/connect (HTTP + graphql-ws),
     merged over static headers, one 401 retry with fresh headers, no
@@ -297,7 +298,7 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     tests over a fake transport, no TCP); OkHttp module main+test and
     Android transport compile-checked against okhttp-4.12.0 jars.
     Local-HTTP-server tests remain excluded (VM TCP) / unrun.
-- [x] 15 GraphQL-WS: connectionParams, reconnect, multiplexing, ack timeout, Android connector
+- [~] 15 GraphQL-WS: connectionParams, reconnect, multiplexing, ack timeout, Android connector
   - `GraphQLWsSubscriptionClient` rewritten as a multiplexing client: one
     lazily-opened socket for all concurrent subscriptions, closes when the
     last ends, collector cancellation sends client `complete` for that op
@@ -444,7 +445,7 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     3 new multi-threaded stress tests: subscribe/retain/gc/optimistic/
     invalidate/check churn, 8000 unique client IDs, registry churn),
     verify-compiler 45/45 (golden traces green).
-- [x] 21 Mock environment/payload generator gaps; logger events; sample app executable demo
+- [~] 21 Mock environment/payload generator gaps; logger events; sample app executable demo
   - Mock: getMostRecentOperation/resolveOperation/rejectOperation (reject
     most-recent already existed), subscription preview
     (queueSubscriptionResolver, getMostRecentSubscription,
@@ -500,7 +501,7 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
 
 ## Performance
 
-- [x] 23 Incremental payload delta overlay instead of full-store copy; true streaming multipart
+- [~] 23 Incremental payload delta overlay instead of full-store copy; true streaming multipart
   - `applyIncrementalPayload` no longer deep-copies the whole store per
     chunk: `RelayStore.applyBaseDelta` runs the chunk against an
     `OverlayRecordSource` over the live base under the store lock
@@ -608,7 +609,7 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
     delete/insert likewise), verify-compose compile OK,
     verify-compose-tests 11/11 (2 new counting tests), verify-compiler
     45/45 (golden traces incl. pagination-merge/connection-handlers).
-- [x] 27 Benchmark suite (JVM JMH-style fixtures + Android benchmark plan/module) with recorded results
+- [~] 27 Benchmark suite (JVM JMH-style fixtures + Android benchmark plan/module) with recorded results
   - JVM suite in `benchmarks/` (Gradle `:benchmarks:runBenchmarks` JavaExec
     task + `run-jvm.sh` kotlinc/JDK script): self-contained JMH-style
     harness (warmup, 25 samples, inner reps, p50/p95/min, ThreadMXBean
@@ -655,6 +656,101 @@ Rule: one issue at a time, add/adjust tests, verify, check the box, commit. Push
 
 ## Docs / hygiene
 
-- [ ] 28 Correct overstated claims (100% compatible, zero-copy/O(1), thread-safe) and stale README/spec counts
-- [ ] 29 Remove tracked `.kotlin/errors` logs, fix `.gitignore`, align specs with code/tests
-- [ ] 30 Final full verification: compile all modules, run available tests, summarize remaining gaps honestly
+- [x] 28 Correct overstated claims (100% compatible, zero-copy/O(1), thread-safe) and stale README/spec counts
+  - README: parity framing vs React Relay v21.0.1 (not drop-in/100%), module
+    table completed (`:relay-network-okhttp`, `:benchmarks`, opt-in
+    `:android-benchmark`; 7 default modules), specs 36 -> 38 (00-37),
+    performance section rewritten (sparse-delta not zero-copy, hash-indexed
+    not O(1), store-lock scope; numbers only from benchmarks/results.md),
+    new "Known deviations" section (GraphQL errors throw policy, GC
+    defaults gcReleaseBufferSize=0/no queryCacheExpirationTime, @live as
+    runtime API, resolver Any? object returns, custom scalars Any,
+    sample JVM-only/Android not device-verified).
+  - specs 00 (goal + module layout), 30 (renamed sparse-delta, O(1) removed),
+    32 (concurrent-access scope), 33 (HttpURLConnection API 24+ wording);
+    CHANGELOG Unreleased section + sample-app claim corrected to JVM tests.
+    Remaining "zero-copy/O(1)/100%" mentions are explicit negations.
+- [x] 29 Remove tracked `.kotlin/errors` logs, fix `.gitignore`, align specs with code/tests
+  - Deleted tracked `.kotlin/errors/errors-1797585809050.log` (only tracked
+    file under `.kotlin/`); `.gitignore` now covers `.kotlin/` and
+    `**/node_modules/` (previously three per-tool node_modules entries).
+  - Spec alignment: 04 test-plan rewritten to actual test classes (73
+    *Test.kt files; aspirational names removed), 01 execute signature
+    (suspend single-response, not Flow) + executeIncremental/LiveQuery +
+    connection handle key `__<key>_connection` + STALE availability,
+    17 persistence format v2 (typed scalars, legacy v1 read, atomic file
+    write, hydration API), 22 invalidation = STALE not MISSING + opt-in
+    QueryResponseCache, 29 logger StorePublish(recordCount) + emission
+    rules, 16 publishing modules (incl. :relay-network-okhttp, vanniktech,
+    release workflow; sample/benchmarks/android-benchmark excluded),
+    36 R8 rules as shipped + kotlinx-serializer keep rules added to
+    relay-runtime consumer-rules.pro (library has no @Serializable types),
+    23 explicitApi/apiCheck decision documented (not adopted yet,
+    @RelayInternalApi only, revisit pre-1.0). CONTRIBUTING module list.
+- [x] 30 Final full verification: compile all modules, run available tests, summarize remaining gaps honestly
+  - Final verification run (2026-12-19, this VM; kotlinc/JDK 21 harnesses,
+    Gradle daemon cannot start here so `./gradlew check` was NOT run):
+    - verify-runtime: runtime commonMain+jvmMain compile; JUnit
+      **185/185 successful, 0 failed** (HttpGraphQLNetworkTest excluded by
+      harness: local-socket test, VM TCP blocked).
+    - verify-compose: relay-compose commonMain compile OK;
+      verify-compose-tests: **11/11 successful, 0 failed**
+      (ComposeLifecycleTest only; compose ui-test suites unrun, no jars).
+    - verify-compiler (cwd=repo): compiler-adapter compile + tests
+      **45/45 successful, 0 failed**, including golden-trace replay vs
+      official relay-runtime 21.0.1 (RelayEndToEndIntegrationTest excluded
+      by harness).
+    - relay-network-okhttp: main + test compile OK; its single test
+      (local HTTP server) **failed to run in this VM** — loopback TCP is
+      intercepted/blocked (`ProtocolException: Unexpected status line:
+      muse: Other TCP connections is turned off...`), an environment
+      limit, not an assertion failure. Not counted as passing.
+    - relay-gradle-plugin: main compile-checked against Gradle 8.14.3 jars
+      OK (TestKit tests unrun — no Gradle daemon).
+    - benchmarks: compile OK (recorded run in benchmarks/results.md, item 27).
+    - sample-app: stub-compile OK (commonMain+jvmMain against /tmp stubs
+      for foundation/material3/ui-tooling-preview, whose jars are absent
+      here) and `main()` imperative demo executed successfully
+      (preloaded query, STORE_ONLY fetchQuery, optimistic mutation
+      likes=43, local update, connection page). FeedAppTest ui-tests unrun.
+    - Regeneration byte-identical: official relay-compiler 21.0.1 re-run in
+      tools/relay-compiler-fixtures (20 reader / 11 normalization / 20
+      operation text) and `node generate-traces.js` in tools/golden-traces
+      (11 traces) both left `git status` clean. (`npm ci` skipped: pinned
+      node_modules already installed; binaries/versions verified.)
+    - android-benchmark: not compiled/run here (no Android SDK/device);
+      skeleton only, as recorded in item 27.
+  - Checkbox audit: items 10, 13, 14, 15, 21, 23, 27 marked `[~]`
+    (implemented, verification partial as noted); all other items `[x]`
+    with run evidence in their notes. Item 04 remains `[x]` only as
+    superseded by 04b (see its note).
+
+## Final remaining gaps (honest summary, 2026-12-19)
+
+Behavioral deviations from React Relay v21.0.1 (deliberate/platform):
+- GraphQL `errors` throw `GraphQLResponseException` after partial-data
+  publish instead of Relay-JS partial-data-with-errors delivery (item 01).
+- GC defaults: `gcReleaseBufferSize = 0`, no `queryCacheExpirationTime`
+  equivalent; `QueryResponseCache` opt-in only.
+- `@live`/`@client_polling` are runtime APIs (`startLiveQuery`,
+  `useLiveQuery`/`usePollingQuery`), not directives (OSS compiler rejects
+  the directives); no JSResource/code-split module loading.
+- Resolver/client-extension object returns surface as `Any?`; custom
+  scalars map to `Any` without configured mappings (persistence of custom
+  scalars is lossy `toString()`).
+- Client edges / weak models not modeled; no per-scalar typed codecs.
+
+Verification gaps (implemented but not proven here):
+- `./gradlew check` / `publishToMavenLocal` / TestKit never run in this VM
+  (Gradle daemon cannot start); CI is the first real Gradle run.
+- Local-socket network tests unrun/blocked (HttpGraphQLNetworkTest,
+  OkHttp single test, Android transport): VM TCP interception.
+- Compose ui-test suites and sample FeedAppTest unrun (no ui-test jars);
+  only headless lifecycle tests (11) ran.
+- Android: library targets compile-checked only; no device/emulator run,
+  sample-app has no Android target, android-benchmark is a skeleton with
+  placeholder target package.
+- Benchmarks are shared-VM numbers vs Node, not Android/ART or JMH-grade;
+  no performance parity claim beyond benchmarks/results.md.
+- `explicitApi()`/`apiCheck` not adopted (spec 23 decision); public API
+  stability rests on `@RelayInternalApi` only until pre-1.0 revisit.

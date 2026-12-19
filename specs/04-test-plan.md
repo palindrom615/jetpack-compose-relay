@@ -1,21 +1,26 @@
 # Specification 04: Spec-to-Test Verification Plan
 
-Every requirement in Specs 01–03 must be verified by automated tests:
+Requirements in Specs 01–37 are verified by automated tests. The table maps the original Specs 01–03 requirements (plus later cross-cutting suites) to the test classes that actually exist in the tree; earlier revisions listed aspirational class names (`StorageKeyTest`, `UseLazyLoadQueryTest`, …) that were never created under those names.
 
-| Spec ID | Requirement | Test Suite |
+| Spec ID | Requirement | Test classes (actual) |
 | --- | --- | --- |
-| S01-1 | `StorageKey` deterministic formatting with sorted arguments | `StorageKeyTest` |
-| S01-2 | `RelayResponseNormalizer` normalizes scalars, linked records, lists, synthetic `client:` IDs | `RelayResponseNormalizerTest` |
-| S01-3 | `RelayReader` enforces Data Masking (only returns selected fields + `__fragments` pointers) | `RelayReaderTest` |
-| S01-4 | `RelayStore` publish, lookup, reactive subscribe (only fires on affected records) | `RelayStoreTest` |
-| S01-5 | `RelayStore` retain / dispose & Mark-and-Sweep GC collects unretained records | `RelayStoreGcTest` |
-| S01-6 | `RelayStore` optimistic updates apply and revert cleanly | `RelayStoreOptimisticTest` |
-| S01-7 | `ConnectionHandler` initial load, forward/backward pagination, dedup, `insertEdgeAfter`, `deleteNode` | `ConnectionHandlerTest` |
-| S01-8 | `RelayEnvironment` execute query, mutation (with optimisticResponse + updater), subscription | `RelayEnvironmentTest` |
-| S02-1 | `useLazyLoadQuery` respects all 4 `FetchPolicy` modes & reacts to store updates | `UseLazyLoadQueryTest` |
-| S02-2 | `useFragment` unmasks `FragmentRef` and updates reactively | `UseFragmentTest` |
-| S02-3 | `usePaginationFragment` `loadNext` merges edges and updates `hasNext` | `UsePaginationFragmentTest` |
-| S02-4 | `useMutation` tracks `isInFlight` and applies optimistic/store updates | `UseMutationTest` |
-| S02-5 | `useSubscription` receives events and cleans up on disposal | `UseSubscriptionTest` |
-| S03-1 | `RelayArtifactParser` parses Meta `relay-compiler` JS/JSON `ConcreteRequest` & `ReaderFragment` | `RelayArtifactParserTest` |
-| S03-2 | `KotlinCodeGenerator` generates masked Kotlin data classes, `FragmentRef`, and descriptors | `KotlinCodeGeneratorTest` |
+| S01-1 | `StorageKey` deterministic formatting with sorted arguments | `RelayRuntimeSpecTest`, `RelayStoreBehaviorTest` |
+| S01-2 | `RelayResponseNormalizer` scalars/linked/lists/synthetic `client:` IDs, JsonElement payloads | `RelayResponseNormalizerTest`, `Parity25JsonPublishReaderTest` |
+| S01-3 | `RelayReader` Data Masking, `@include/@skip` Condition, missing-field handling | `RelayReaderConditionTest`, `RelayReaderEdgeCasesTest` |
+| S01-4 | `RelayStore` publish/lookup/subscribe (affected records only), snapshot immutability | `RelayStoreBehaviorTest`, `RelayOperationTrackerAndStoreTest` |
+| S01-5 | retain/dispose, mark-and-sweep GC, release buffer, in-flight protection | `GcSchedulingProtectionTest`, `RelayStoreInvalidationAndCacheTest` |
+| S01-6 | Optimistic updates apply/revert, layered concurrent mutations | `Parity24OptimisticCacheTest`, `MutationSubscriptionTest` |
+| S01-7 | `ConnectionHandler` pagination merge/dedup/insert/delete | `ConnectionHandlerTest`, `PaginationRefetchTest`, `Parity26PaginationMergeTest` |
+| S01-8 | `RelayEnvironment` execute/mutation/subscription, GraphQL errors policy, dedup, thread safety | `RelayEnvironmentBehaviorTest`, `GraphQLErrorPolicyTest`, `RequestDeduplicationTest`, `RelayThreadSafetyTest`, `ThreadSafetyAndDedupTest` |
+| S02-1..5 | Compose hooks: fetch policies, fragment/plural/pagination/refetchable, mutation, subscription, lifecycle/stability | `RelayComposeHooksTest`, `RelayComposeSpecTest`, `FetchPolicySemanticsTest`, `ComposeLifecycleTest`, `ComposeStabilitySkippabilityTest`, `RelayPhase2HooksTest`, `RelayPhase3ComposeTest` |
+| S03-1 | Official relay-compiler 21.0.1 artifacts parsed; unknown selections fail fast; runner pipeline | `RelayCompilerArtifactFixturesTest`, `OfficialCompilerEndToEndTest`, `RelayCompilerRunnerTest`, `RelayCompilerAdapterSpecTest` |
+| S03-2 | Kotlin codegen: masked models, FragmentRef, typed directives/resolvers, generated code compiles | `KotlinCodeGenerator`-covering suites: `SchemaAwareCodegenTest`, `TypedDirectiveCodegenTest`, `ConditionCodegenTest`, `AbstractInlineFragmentCodegenTest`, `ClientExtensionResolverCodegenTest`, `CodegenHardeningTest`, `GeneratedKotlinCompilationTest` |
+| X-1 | Cross-language golden traces vs official relay-runtime 21.0.1 | `GoldenTraceReplayTest` |
+| X-2 | Network: HTTP, graphql-ws, multipart incremental, OkHttp, Android transport | `HttpGraphQLNetworkTest`, `HttpNetworkHardeningTest`, `GraphQLWsSubscriptionTest`, `JdkWebSocketConnectorTest`, `MultipartIncrementalParserTest`, `Parity23IncrementalStreamingTest`, `OkHttpRelayNetworkTest`, `AndroidHttpTransportTest` |
+| X-3 | Persistence fidelity, mock environment/payload generator, logger events | `PersistenceFidelityTest`, `RelayStorePersistenceTest`, `RelayMockEnvironmentTest`, `MockLoggerGeneratorTest` |
+
+Total: 73 `*Test.kt` files across modules at last audit (parity item 29). Full list:
+
+`AbstractInlineFragmentCodegenTest`, `AndroidHttpTransportTest`, `ClientExtensionResolverCodegenTest`, `ClientExtensionResolverRuntimeTest`, `CodegenHardeningTest`, `ComposeLifecycleTest`, `ComposeStabilitySkippabilityTest`, `ConditionCodegenTest`, `ConnectionHandlerTest`, `DeclarativeDeleteE2ETest`, `FeedAppTest`, `FetchPolicySemanticsTest`, `GcSchedulingProtectionTest`, `GeneratedKotlinCompilationTest`, `GoldenTraceReplayTest`, `GraphQLErrorPolicyTest`, `GraphQLWsSubscriptionTest`, `HttpGraphQLNetworkTest`, `HttpNetworkHardeningTest`, `JdkWebSocketConnectorTest`, `LivePollingEntrypointTest`, `MockLoggerGeneratorTest`, `MultipartIncrementalParserTest`, `MutationSubscriptionTest`, `OfficialCompilerEndToEndTest`, `OkHttpRelayNetworkTest`, `PaginationRefetchTest`, `Parity23IncrementalStreamingTest`, `Parity24OptimisticCacheTest`, `Parity25JsonPublishReaderTest`, `Parity26PaginationMergeTest`, `PersistenceFidelityTest`, `RecycleNodesIntoTest`, `RelayAbstractInlineFragmentTest`, `RelayClientExtensionTest`, `RelayCompilerAdapterSpecTest`, `RelayCompilerArtifactFixturesTest`, `RelayCompilerRunnerTest`, `RelayComposeHooksTest`, `RelayComposeSpecTest`, `RelayDirectivesTest`, `RelayDxTest`, `RelayEdgeCasesSuiteTest`, `RelayEndToEndIntegrationTest`, `RelayEnvironmentBehaviorTest`, `RelayGradlePluginTest`, `RelayImperativeApiTest`, `RelayIncrementalDeliveryTest`, `RelayMockEnvironmentTest`, `RelayOperationTrackerAndStoreTest`, `RelayPerformanceArchitectureTest`, `RelayPhase2HooksTest`, `RelayPhase3ComposeTest`, `RelayPhase3FeaturesTest`, `RelayPublishQueueAndDeclarativeHandlersTest`, `RelayReaderConditionTest`, `RelayReaderEdgeCasesTest`, `RelayResolverTest`, `RelayResponseNormalizerTest`, `RelayRuntimeSpecTest`, `RelayStoreBehaviorTest`, `RelayStoreEdgeCasesTest`, `RelayStoreInvalidationAndCacheTest`, `RelayStorePersistenceTest`, `RelayStoreStressTest`, `RelayThreadSafetyTest`, `RequestDeduplicationTest`, `SampleImperativeDemoTest`, `SchemaAwareCodegenTest`, `SchemaParserTest`, `ThreadSafetyAndDedupTest`, `TrackerPublishQueueCacheIntegrationTest`, `TypedDirectiveCodegenTest`
+
+Note: test-file count is not test-case count; JUnit summary counts from the verification harnesses are recorded in `docs/parity-fix-loop.md` (item 30).

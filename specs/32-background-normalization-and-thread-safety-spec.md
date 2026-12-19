@@ -1,4 +1,6 @@
-# Specification 32: Background Normalization & Thread-Safe `RelayStore`
+# Specification 32: Background Normalization & Concurrent `RelayStore` Access
+
+> Scope note: the store lock makes store operations safe to call concurrently; it does not make arbitrary user callbacks (updaters, handlers, logger) thread-safe or non-blocking.
 
 ## Contract
 

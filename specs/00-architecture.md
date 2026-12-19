@@ -2,7 +2,7 @@
 
 ## 1. Goal
 
-Build a **100% Relay-compatible GraphQL client library** for **Kotlin Multiplatform (JVM / Android) + Jetpack Compose / Compose Multiplatform**, developed via **Spec-Driven Development (SDD)**.
+Build a GraphQL client library aiming for behavioral parity with React Relay v21.0.1 where the Kotlin/Compose platform allows it (not 100% compatible and not a drop-in replacement; known deviations are documented in the README and `docs/parity-fix-loop.md`) for **Kotlin Multiplatform (JVM / Android) + Jetpack Compose / Compose Multiplatform**, developed via **Spec-Driven Development (SDD)**.
 
 ## 2. Core Relay Principles Preserved
 
@@ -29,11 +29,18 @@ relay-kotlin/
 │   ├── UsePaginationFragment.kt
 │   ├── UseMutation.kt
 │   └── UseSubscription.kt
-└── relay-compiler-adapter/       # JVM tool + CLI to invoke Meta relay-compiler & emit Kotlin
-    ├── RelayArtifactParser.kt    # Parses relay-compiler JSON/JS artifact AST
-    ├── KotlinCodeGenerator.kt    # Emits type-safe Kotlin ops, fragments, FragmentRef, Data Masking
-    └── RelayCompilerRunner.kt    # Invokes Meta relay-compiler binary/npx
+├── relay-compiler-adapter/       # JVM tool + CLI to invoke Meta relay-compiler & emit Kotlin
+│   ├── RelayArtifactParser.kt    # Parses relay-compiler JSON/JS artifact AST
+│   ├── KotlinCodeGenerator.kt    # Emits type-safe Kotlin ops, fragments, FragmentRef, Data Masking
+│   └── RelayCompilerRunner.kt    # Invokes Meta relay-compiler binary/npx
+├── relay-gradle-plugin/          # Gradle plugin (id "io.relaykotlin"), generateRelayKotlin task
+├── relay-network-okhttp/         # OkHttp HttpTransport (JVM/Android)
+├── sample-app/                   # JVM Compose sample (no Android target yet)
+├── benchmarks/                   # JVM benchmarks vs Node relay-runtime (not published)
+└── android-benchmark/            # Opt-in (RELAY_ANDROID_BENCHMARK=1) Android benchmark skeleton
 ```
+
+Seven modules are included by default; `:android-benchmark` is opt-in. 38 specifications (00–37) live in `specs/`.
 
 ## 4. Phase 1 (MVP) Compatibility Matrix
 

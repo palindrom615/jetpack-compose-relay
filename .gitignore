@@ -5,11 +5,7 @@ build/
 *.iml
 .DS_Store
 local.properties
+.kotlin/
 
-# Official relay-compiler fixture tooling (see tools/relay-compiler-fixtures)
-tools/relay-compiler-fixtures/node_modules/
-# Cross-language golden-trace tooling (see tools/golden-traces)
-tools/golden-traces/node_modules/
-
-# Node benchmark comparison tooling (see tools/benchmarks-node)
-tools/benchmarks-node/node_modules/
+# Node tooling (official relay-compiler fixtures, golden traces, benchmarks)
+**/node_modules/
