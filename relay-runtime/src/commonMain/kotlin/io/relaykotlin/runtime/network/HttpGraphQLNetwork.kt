@@ -781,7 +781,7 @@ private class HttpExecutor(
             if (raw.status != null && raw.status !in 200..299) {
                 // GraphQL errors payloads still go through the error policy.
                 val decoded = runCatching {
-                    GraphQLJsonCodec.decodeResponse(raw.body).also { it.errors }
+                    decodeErrorPayload(raw.body)
                 }.getOrNull()
                 if (decoded?.errors.isNullOrEmpty()) {
                     throw GraphQLHttpException(raw.status, raw.headers, raw.body)
@@ -819,7 +819,7 @@ private class HttpExecutor(
             streaming.body.collect { bodyBytes.add(it) }
             val bodyText = bodyBytes.fold(ByteArray(0)) { acc, chunk -> acc + chunk }.decodeToString()
             val decoded = runCatching {
-                GraphQLJsonCodec.decodeResponse(bodyText).also { it.errors }
+                decodeErrorPayload(bodyText)
             }.getOrNull()
             if (decoded?.errors.isNullOrEmpty()) {
                 throw GraphQLHttpException(status, headers, bodyText)
@@ -856,10 +856,28 @@ private class HttpExecutor(
         }
     }
 
+    /**
+     * Probes a non-2xx body for a GraphQL errors payload. The raw
+     * response keeps its text (so the environment's streaming/tree
+     * policy still decides normalization); forcing [GraphQLResponse.errors]
+     * validates the envelope. When the streaming scan rejects the body
+     * (duplicate `"data"` key, nesting deeper than its limit) the tree
+     * decoder gets a chance to prime envelope + data instead, so a
+     * `useStreamingJsonNormalization = false` environment still sees
+     * the GraphQL errors rather than a bare HTTP exception. Returns
+     * null when neither decoder accepts the body.
+     */
+    private fun decodeErrorPayload(body: String): GraphQLResponse? =
+        runCatching {
+            GraphQLJsonCodec.decodeResponse(body).also { it.errors }
+        }.getOrNull() ?: runCatching {
+            GraphQLJsonCodec.decodeResponse(body).also { it.primeRawTreeFromText() }
+        }.getOrNull()
+
     private fun decodeWithHttpMetadata(raw: HttpResponseData): GraphQLResponse {
         if (raw.status != null && raw.status !in 200..299) {
             val decoded = runCatching {
-                GraphQLJsonCodec.decodeResponse(raw.body).also { it.errors }
+                decodeErrorPayload(raw.body)
             }.getOrNull()
             if (decoded == null || decoded.errors.isNullOrEmpty()) {
                 throw GraphQLHttpException(raw.status, raw.headers, raw.body)
@@ -871,7 +889,10 @@ private class HttpExecutor(
     }
 
     private fun isPersistedQueryNotFound(response: GraphQLResponse): Boolean =
-        response.errors?.any { error ->
+        // A payload the streaming envelope scan rejects (duplicate
+        // "data", over-deep nesting) is not an APQ miss; leave it for
+        // the environment, whose streaming/tree-fallback policy decides.
+        runCatching { response.errors }.getOrNull()?.any { error ->
             error.message.contains("PersistedQueryNotFound") ||
                 error.extensions?.get("code") == "PERSISTED_QUERY_NOT_FOUND"
         } ?: false

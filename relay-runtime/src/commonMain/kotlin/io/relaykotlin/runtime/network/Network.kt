@@ -188,6 +188,25 @@ public class GraphQLResponse(
     @kotlin.concurrent.Volatile
     private var rawEnvelope: RawResponseEnvelope? = null
 
+    /**
+     * Tree-decoded `data` primed by [primeRawTreeFromText] (the
+     * `useStreamingJsonNormalization = false` fallback). When
+     * [treePrimed] is true, [data] is served from this element (null
+     * when the tree had no non-null `data` object) and never touches
+     * the streaming reader.
+     */
+    @kotlin.concurrent.Volatile
+    private var primedTreeDataJson: JsonObject? = null
+
+    @kotlin.concurrent.Volatile
+    private var treePrimed: Boolean = false
+
+    /** True once [primeRawTreeFromText] has decoded this raw response. */
+    internal val isTreePrimed: Boolean get() = treePrimed
+
+    /** Tree-decoded `data` element when [isTreePrimed], else null. */
+    internal val treeDataJson: JsonObject? get() = primedTreeDataJson
+
     private fun envelope(): RawResponseEnvelope =
         rawEnvelope ?: GraphQLJsonCodec.scanRawEnvelope(rawJson!!).also { rawEnvelope = it }
 
@@ -199,6 +218,36 @@ public class GraphQLResponse(
      */
     internal fun primeRawEnvelope(envelope: RawResponseEnvelope) {
         if (rawJson != null && rawEnvelope == null) rawEnvelope = envelope
+    }
+
+    /**
+     * Tree-decodes this raw response once and primes BOTH the envelope
+     * and the `data` element from the tree, so [data] / [hasData] /
+     * [errors] / [incremental] / [hasNext] / [extensions] all bypass
+     * the streaming reader (`FastJsonReader`) afterwards. This is what
+     * makes the `useStreamingJsonNormalization = false` fallback
+     * consistent: payloads the streaming reader rejects (duplicate
+     * top-level `"data"` keys — tree decoding is last-wins — or nesting
+     * deeper than its limit) are handled entirely by the tree path,
+     * including mutation updaters reading [data]. Idempotent; no-op
+     * for non-raw responses. Tree-decoder failures (malformed JSON)
+     * propagate with the tree decoder's exception type.
+     */
+    internal fun primeRawTreeFromText() {
+        val text = rawJson ?: return
+        if (treePrimed) return
+        val tree = GraphQLJsonCodec.decodeResponseTree(text)
+        primedTreeDataJson = tree.dataJson
+        rawEnvelope = RawResponseEnvelope(
+            errors = tree.errors,
+            incremental = tree.incremental,
+            hasNext = tree.hasNext,
+            extensions = tree.extensions,
+            hasData = tree.hasData,
+        )
+        // Publish last: readers that observe treePrimed also observe
+        // primedTreeDataJson/rawEnvelope above.
+        treePrimed = true
     }
 
     /** GraphQL `errors`, or null when absent. Lazily scanned for raw responses. */
@@ -219,10 +268,19 @@ public class GraphQLResponse(
 
     /** Response `data` as a Map; materialized lazily, once, on first read. */
     public val data: Map<String, Any?>? by lazy {
-        providedData ?: dataJson?.let {
-            @Suppress("UNCHECKED_CAST")
-            GraphQLJsonCodec.fromJsonElement(it) as Map<String, Any?>
-        } ?: rawJson?.let { GraphQLJsonCodec.decodeRawDataMap(it) }
+        if (treePrimed) {
+            // Tree fallback primed this response: serve data from the
+            // tree element, never from the streaming reader.
+            primedTreeDataJson?.let {
+                @Suppress("UNCHECKED_CAST")
+                GraphQLJsonCodec.fromJsonElement(it) as Map<String, Any?>
+            }
+        } else {
+            providedData ?: dataJson?.let {
+                @Suppress("UNCHECKED_CAST")
+                GraphQLJsonCodec.fromJsonElement(it) as Map<String, Any?>
+            } ?: rawJson?.let { GraphQLJsonCodec.decodeRawDataMap(it) }
+        }
     }
 
     /**
@@ -234,9 +292,15 @@ public class GraphQLResponse(
      */
     @RelayInternalApi
     public val hasData: Boolean
-        get() = providedData != null || dataJson != null ||
-            (rawEnvelope?.hasData ?: false) ||
-            (rawJson?.let { GraphQLJsonCodec.rawHasData(it) } ?: false)
+        get() {
+            // A primed envelope is authoritative (rawJson takes
+            // precedence over constructor arguments): answer from it
+            // directly instead of rescanning the text when it says
+            // hasData == false (e.g. errors-only responses).
+            rawEnvelope?.let { return it.hasData }
+            return providedData != null || dataJson != null ||
+                (rawJson?.let { GraphQLJsonCodec.rawHasData(it) } ?: false)
+        }
 
     /**
      * Copy with HTTP metadata attached, preserving the raw representation
@@ -253,7 +317,15 @@ public class GraphQLResponse(
                 httpStatus = status,
                 httpHeaders = headers,
                 rawJson = rawJson,
-            ).also { copy -> rawEnvelope?.let { copy.primeRawEnvelope(it) } }
+            ).also { copy ->
+                if (treePrimed) {
+                    copy.primedTreeDataJson = primedTreeDataJson
+                    copy.rawEnvelope = rawEnvelope
+                    copy.treePrimed = true
+                } else {
+                    rawEnvelope?.let { copy.primeRawEnvelope(it) }
+                }
+            }
         }
         return GraphQLResponse(
             data = if (dataJson == null) providedData else null,

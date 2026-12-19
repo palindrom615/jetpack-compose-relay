@@ -592,4 +592,145 @@ class StreamingProductionPathTest {
             GraphQLJsonCodec.decodeResponse("""[{"data":{}}]""")
         }
     }
+
+    @Test
+    fun treeFallbackDuplicateDataNullFirstSucceeds() = runTest {
+        // Regression (loop4 review): with streaming off, the first
+        // "data" being null must not hide the second one. Previously
+        // hasData/rawHasData saw only the first key, the tree fallback
+        // never ran, and the errors scan threw Duplicate "data" key
+        // despite the flag being off.
+        val body = """{"data":null,"data":{"user":{"id":"u1","name":"Second","bio":null}}}"""
+        val fallbackEnv = httpEnv(FakeTransport(ok(body)), streaming = false)
+        val response = fallbackEnv.execute(userQuery)
+        assertEquals("Second", scalar(fallbackEnv, "u1", "name"))
+        assertTrue(response.errors.isNullOrEmpty())
+        assertTrue(response.hasData)
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("Second", (response.data?.get("user") as Map<String, Any?>)["name"])
+
+        // Streaming still rejects the same bytes.
+        assertFailsWith<IllegalArgumentException> {
+            httpEnv(FakeTransport(ok(body))).execute(userQuery)
+        }
+
+        // Errors-only duplicate-"data" body, flag off: hasData answers
+        // false from the primed tree envelope (no streaming rescan, no
+        // Duplicate-key throw) and the GraphQL errors surface.
+        val errorsBody = """{"data":null,"data":null,"errors":[{"message":"nope"}]}"""
+        val errorsEnv = httpEnv(
+            FakeTransport(ok(errorsBody)),
+            streaming = false,
+            errorPolicy = GraphQLErrorPolicy.DELIVER,
+        )
+        val ex = assertFailsWith<GraphQLResponseException> { errorsEnv.execute(userQuery) }
+        assertEquals(listOf("nope"), ex.errors.map { it.message })
+        assertNull(ex.data)
+
+        // Same payload as a non-2xx body: GraphQL errors, not a bare
+        // HTTP exception, on the tree fallback.
+        val httpErrorsEnv = httpEnv(
+            FakeTransport(ok(errorsBody, status = 400)),
+            streaming = false,
+        )
+        val httpEx = assertFailsWith<GraphQLResponseException> {
+            httpErrorsEnv.execute(userQuery)
+        }
+        assertEquals(listOf("nope"), httpEx.errors.map { it.message })
+    }
+
+    @Test
+    fun treeFallbackMutationUpdaterReadsPrimedData() = runTest {
+        // Regression (loop4 review): the tree fallback primed only the
+        // envelope, so updater(proxy, response.data) re-parsed via the
+        // streaming reader and failed on duplicate "data" keys / deep
+        // nesting even with streaming off.
+        val duplicateBody = """{"data":null,"data":{"renameUser":{"id":"u1","name":"Server"}}}"""
+        val env = httpEnv(FakeTransport(ok(duplicateBody)), streaming = false)
+        var updaterData: Map<String, Any?>? = null
+        var updaterCalled = false
+        val response = env.executeMutation(
+            renameMutation,
+            updater = { _, data ->
+                updaterCalled = true
+                updaterData = data
+            },
+        )
+        assertTrue(updaterCalled)
+        @Suppress("UNCHECKED_CAST")
+        assertEquals(
+            "Server",
+            (updaterData?.get("renameUser") as Map<String, Any?>)["name"],
+        )
+        // Caller-side data read after execution uses the primed tree too.
+        @Suppress("UNCHECKED_CAST")
+        assertEquals(
+            "Server",
+            (response.data?.get("renameUser") as Map<String, Any?>)["name"],
+        )
+        assertEquals("Server", scalar(env, "u1", "name"))
+
+        // Nesting deeper than the streaming reader's limit (512) in an
+        // unselected field: tree fallback handles normalization and the
+        // updater's data Map.
+        val depth = 600
+        val deep = "[".repeat(depth) + "1" + "]".repeat(depth)
+        val deepBody = """{"data":{"renameUser":{"id":"u1","name":"Deep"},"deep":$deep}}"""
+        val deepEnv = httpEnv(FakeTransport(ok(deepBody)), streaming = false)
+        var deepUpdaterData: Map<String, Any?>? = null
+        deepEnv.executeMutation(
+            renameMutation,
+            updater = { _, data -> deepUpdaterData = data },
+        )
+        @Suppress("UNCHECKED_CAST")
+        assertEquals(
+            "Deep",
+            (deepUpdaterData?.get("renameUser") as Map<String, Any?>)["name"],
+        )
+        assertEquals("Deep", scalar(deepEnv, "u1", "name"))
+
+        // Streaming rejects the deep payload.
+        assertFailsWith<IllegalArgumentException> {
+            httpEnv(FakeTransport(ok(deepBody))).executeMutation(renameMutation)
+        }
+    }
+
+    @Test
+    fun treeFallbackSubscriptionAndIncrementalChunks() = runTest {
+        // Flag-off priming also covers subscription / incremental chunk
+        // receipt, not just execute/executeMutation.
+        val chunk = GraphQLJsonCodec.decodeResponse(
+            """{"data":null,"data":{"user":{"id":"u1","name":"Sub","bio":null}}}""",
+        )
+        val subEnv = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ -> GraphQLResponse() },
+                subscribeFn = { _, _ -> flowOf(chunk) },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+            useStreamingJsonNormalization = false,
+        )
+        val emitted = subEnv.executeSubscription(userQuery).toList()
+        assertEquals(1, emitted.size)
+        assertEquals("Sub", scalar(subEnv, "u1", "name"))
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("Sub", (emitted[0].data?.get("user") as Map<String, Any?>)["name"])
+
+        val incChunk = GraphQLJsonCodec.decodeResponse(
+            """{"data":null,"data":{"user":{"id":"u1","name":"Inc","bio":null}},"hasNext":false}""",
+        )
+        val incEnv = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ -> GraphQLResponse() },
+                streamFetchFn = { _, _ -> flowOf(incChunk) },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+            useStreamingJsonNormalization = false,
+        )
+        val incEmitted = incEnv.executeIncremental(userQuery).toList()
+        assertEquals(1, incEmitted.size)
+        assertEquals("Inc", scalar(incEnv, "u1", "name"))
+    }
 }

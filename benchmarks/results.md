@@ -55,6 +55,20 @@ that wiring and measure the normalizers directly, not end-to-end
 environment execution; `environment-execute-flat-1000` still uses a
 Map-payload fake network.
 
+**Measurement point (loop4 review)**: the
+`json-stream-normalize-publish-1000` row also predates loop4 L4-1
+(strict `FastJsonReader` grammar, per-object identity peek,
+missing-field alignment), so its median/allocation advantage over the
+tree row is not established for the current code. A spot-check on
+2026-12-20 in a shared Linux VM (Kotlin 2.1.20, OpenJDK 21.0.13.1,
+4 processors, `-Xms512m -Xmx1g`, same harness/filter, 3 runs) gave
+stream medians 4.28–4.49 ms/op with 5.37–5.41 MiB/op allocation vs
+tree medians 4.20–4.34 ms/op with 5.42–5.45 MiB/op — i.e. roughly
+parity there, with the recorded allocation advantage mostly gone.
+Those VM numbers are not comparable to the dedicated-hardware table
+below and do not replace it; re-measure on dedicated hardware before
+quoting a streaming speed/allocation advantage for post-L4-1 code.
+
 | Benchmark | Records | Fields | Median/op | p95/op | Min/op | Alloc/op | GC (count/ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `json-decode-normalize-publish-1000` (kotlinx tree) | 1001 | 8002 | 2.687 ms | 3.890 ms | 2.201 ms | 5.02 MiB | 4/9 |

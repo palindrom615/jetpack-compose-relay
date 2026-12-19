@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Added
-- **Streaming JSON Normalizer**: `StreamingJsonNormalizer` + `FastJsonReader` (`relay-runtime`) bypassing kotlinx.serialization intermediate JSON trees (-36.5% allocation on 1,000-record payloads).
+- **Streaming JSON Normalizer**: `StreamingJsonNormalizer` + `FastJsonReader` (`relay-runtime`) bypassing kotlinx.serialization intermediate JSON trees (-36.5% allocation on 1,000-record payloads in the pre-L4-1 recording; see `benchmarks/results.md` measurement-point note).
 - **Typed Relay Resolver Object Returns**: `KotlinCodeGenerator` now generates per-artifact `<Artifact>_<Type>_ResolverData` classes (with `fromMap`; namespaced so same-package artifacts returning the same type do not redeclare it) and typed `register<Field>Resolver` helpers for object-returning Relay Resolvers instead of `Any?`. Nested object/list fields (including `[[Type]]` and recursive types) are typed and parsed recursively; interface returns expose `__typename` + common fields, union returns retain the raw map, and fields requiring arguments are excluded.
 - **Directive-style Live/Polling & Entrypoint Resource API**: `QueryDirective.Live` / `QueryDirective.ClientPolling`, `RelayQuery.withLive()` / `RelayQuery.withClientPolling(intervalMs)`, `startDirectedQuery`, `LazyEntryPointResource<T>`, and deviation design guide (`docs/live-polling-and-entrypoints.md`).
 - **Runtime parity options**: `GraphQLErrorPolicy.DELIVER` opt-in, `gcReleaseBufferSize = 10` default, `queryCacheExpirationTimeMillis`, `ScalarCodecRegistry`, weak linked records (`setWeakLinkedRecord` / `getWeakLinkedRecord`).

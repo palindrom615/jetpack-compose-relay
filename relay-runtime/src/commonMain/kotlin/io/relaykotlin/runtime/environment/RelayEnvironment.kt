@@ -10,7 +10,6 @@ import io.relaykotlin.runtime.handlers.DeleteRecordHandler
 import io.relaykotlin.runtime.handlers.PrependEdgeHandler
 import io.relaykotlin.runtime.handlers.PrependNodeHandler
 import io.relaykotlin.runtime.network.GraphQLError
-import io.relaykotlin.runtime.network.GraphQLJsonCodec
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.GraphQLResponseException
@@ -121,6 +120,21 @@ public open class RelayEnvironment(
         runCatching { logger?.log(event) }
     }
 
+    /**
+     * Prepares a freshly received response for envelope/data reads.
+     * With [useStreamingJsonNormalization] off, a raw-text response is
+     * tree-decoded and primed (envelope + `data`) BEFORE any
+     * `hasData`/`errors`/`data` read, so the tree fallback is
+     * consistent end to end: the streaming reader never sees payloads
+     * it would reject (duplicate `"data"` keys, depth > its limit),
+     * not even via the early `hasData` check or a mutation updater
+     * reading `response.data`. With the flag on this is a no-op and
+     * reads keep their lazy streaming behavior.
+     */
+    private fun prepareResponse(response: GraphQLResponse) {
+        if (!useStreamingJsonNormalization) response.primeRawTreeFromText()
+    }
+
     private val inFlightLock = StoreLock()
     private val inFlightQueries = mutableMapOf<String, CompletableDeferred<GraphQLResponse>>()
 
@@ -168,6 +182,7 @@ public open class RelayEnvironment(
     ): GraphQLResponse {
         if (request.params.operationKind != OperationKind.QUERY) {
             val response = network.execute(request.params, variables)
+            prepareResponse(response)
             if (response.hasData) {
                 publishResponse(request, variables, response, rootID = generateUniqueClientID())
             }
@@ -177,6 +192,7 @@ public open class RelayEnvironment(
 
         val cacheID = request.params.id ?: request.params.name
         queryResponseCache?.get(cacheID, variables)?.let { cached ->
+            prepareResponse(cached)
             if (cached.hasData) {
                 publishResponse(request, variables, cached)
             }
@@ -206,6 +222,7 @@ public open class RelayEnvironment(
             val shared = sharedScope.async {
                 logSafely(RelayLogEvent.QueryFetch(request.params.name, variables))
                 val response = network.execute(request.params, variables)
+                prepareResponse(response)
                 if (response.hasData) {
                     withContext(normalizationDispatcher) {
                         publishResponse(request, variables, response)
@@ -247,6 +264,7 @@ public open class RelayEnvironment(
         val completeTracking = trackPending(operation)
         try {
         network.executeStream(request.params, variables).collect { chunk ->
+            prepareResponse(chunk)
             if (chunk.hasData) {
                 publishResponse(request, variables, chunk)
             }
@@ -425,6 +443,7 @@ public open class RelayEnvironment(
 
         return try {
             val response = network.execute(request.params, variables)
+            prepareResponse(response)
             when {
                 response.hasData -> {
                     val delta = normalizeToDelta(request, variables, response, updater, rootID = mutationRootID)
@@ -475,6 +494,7 @@ public open class RelayEnvironment(
         val completeTracking = trackPending(operation)
         try {
         network.subscribe(request.params, variables).collect { response ->
+            prepareResponse(response)
             if (response.hasData) {
                 // Each subscription payload gets a fresh client:local root,
                 // mirroring relay-runtime's requestSubscription.
@@ -509,6 +529,7 @@ public open class RelayEnvironment(
         val completeTracking = trackPending(operation)
         try {
         network.subscribe(request.params, variables).collect { response ->
+            prepareResponse(response)
             if (response.hasData) {
                 publishResponse(
                     request, variables, response,
@@ -529,6 +550,7 @@ public open class RelayEnvironment(
      * See [GraphQLResponseException] for the full policy.
      */
     private fun throwIfErrors(response: GraphQLResponse) {
+        prepareResponse(response)
         val errors = response.errors
         if (!errors.isNullOrEmpty() &&
             (graphQLErrorPolicy == GraphQLErrorPolicy.THROW || !response.hasData)
@@ -605,23 +627,20 @@ public open class RelayEnvironment(
             rawJson != null -> {
                 // Tree fallback: identical records/handlers, pre-L4-2
                 // decoder behavior (duplicate keys last-wins, etc.).
-                val tree = GraphQLJsonCodec.decodeResponseTree(rawJson)
-                response.primeRawEnvelope(
-                    RawResponseEnvelope(
-                        errors = tree.errors,
-                        incremental = tree.incremental,
-                        hasNext = tree.hasNext,
-                        extensions = tree.extensions,
-                        hasData = tree.hasData,
-                    ),
-                )
+                // prepareResponse already tree-decoded + primed the
+                // response (envelope and data) before any hasData /
+                // errors / data read; prime again here defensively so
+                // direct publish paths stay consistent, then normalize
+                // from the primed tree element. The updater below reads
+                // response.data from that same tree.
+                response.primeRawTreeFromText()
                 val normalizer = RelayResponseNormalizer(overlay, store.scalarCodecs)
-                val result = tree.dataJson?.let {
+                val result = response.treeDataJson?.let {
                     normalizer.normalize(request.operation, variables, it, rootID = rootID)
                 } ?: normalizer.normalize(
-                    request.operation, variables, tree.data.orEmpty(), rootID = rootID,
+                    request.operation, variables, response.data.orEmpty(), rootID = rootID,
                 )
-                result.handlePayloads to tree.errors.orEmpty()
+                result.handlePayloads to response.errors.orEmpty()
             }
             response.dataJson != null -> {
                 val result = RelayResponseNormalizer(overlay, store.scalarCodecs)
