@@ -1,6 +1,8 @@
 package io.relaykotlin.runtime
 
 import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.environment.relayEnvironment
+import io.relaykotlin.runtime.environment.requestSubscriptionDisposable
 import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.environment.commitMutation
 import io.relaykotlin.runtime.environment.commitMutationDisposable
@@ -35,8 +37,12 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * Parity item 01: GraphQL `errors` are surfaced as [GraphQLResponseException]
- * on every execution path, after any partial data has been published.
+ * GraphQL `errors` policy (parity item 01; default flipped to
+ * [GraphQLErrorPolicy.DELIVER] in loop6 L6-10): partial-data errors are
+ * delivered by default and thrown only under opt-in
+ * [GraphQLErrorPolicy.THROW] (pinned explicitly in the throw tests
+ * below, assertions unchanged); errors without data always throw.
+ * Partial data is published before either outcome.
  */
 class GraphQLErrorPolicyTest {
 
@@ -76,6 +82,8 @@ class GraphQLErrorPolicyTest {
                     )
                 },
             ),
+            // Opt-in THROW (default is DELIVER since loop6 L6-10).
+            graphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         )
         val ex = assertFailsWith<GraphQLResponseException> {
             env.execute(greetingQuery.request)
@@ -160,6 +168,8 @@ class GraphQLErrorPolicyTest {
                     )
                 },
             ),
+            // Opt-in THROW (default is DELIVER since loop6 L6-10).
+            graphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         )
         var updaterData: String? = null
         assertFailsWith<GraphQLResponseException> {
@@ -190,6 +200,8 @@ class GraphQLErrorPolicyTest {
                     )
                 },
             ),
+            // Opt-in THROW (default is DELIVER since loop6 L6-10).
+            graphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         )
         val received = mutableListOf<String?>()
         val ex = assertFailsWith<GraphQLResponseException> {
@@ -264,6 +276,8 @@ class GraphQLErrorPolicyTest {
                     )
                 },
             ),
+            // Opt-in THROW (default is DELIVER since loop6 L6-10).
+            graphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         )
         val chunks = mutableListOf<GraphQLResponse>()
         val ex = assertFailsWith<GraphQLResponseException> {
@@ -356,5 +370,95 @@ class GraphQLErrorPolicyTest {
         assertEquals(null, completed)
         assertEquals(null, completedWithErrors)
         assertTrue(errored is GraphQLResponseException)
+    }
+
+    @Test
+    fun defaultPolicyDeliversPartialDataWithErrors() = runTest {
+        // Loop6 L6-10: no graphQLErrorPolicy configured anywhere.
+        val mutation = object : RelayMutation<String?> {
+            override val request = scalarRequest("RenameMutation", OperationKind.MUTATION, "renamed")
+            override fun parseData(raw: Map<String, Any?>): String? = raw["renamed"] as? String
+        }
+        val subscription = object : RelaySubscription<String?> {
+            override val request = scalarRequest("TickSubscription", OperationKind.SUBSCRIPTION, "tick")
+            override fun parseData(raw: Map<String, Any?>): String? = raw["tick"] as? String
+        }
+        val env = RelayEnvironment(
+            Network.create(
+                fetchFn = { params, _ ->
+                    when (params.operationKind) {
+                        OperationKind.MUTATION -> GraphQLResponse(
+                            data = mapOf("renamed" to "Bob"),
+                            errors = listOf(GraphQLError("audit log failed")),
+                        )
+                        else -> GraphQLResponse(
+                            data = mapOf("greeting" to "partial"),
+                            errors = listOf(GraphQLError("email failed")),
+                        )
+                    }
+                },
+                subscribeFn = { _, _ ->
+                    flowOf(
+                        GraphQLResponse(
+                            data = mapOf("tick" to "one"),
+                            errors = listOf(GraphQLError("stream broke")),
+                        ),
+                        GraphQLResponse(data = mapOf("tick" to "two")),
+                    )
+                },
+            ),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        assertEquals(GraphQLErrorPolicy.DELIVER, env.graphQLErrorPolicy)
+
+        // Query: delivered, errors intact on the response.
+        val queryResponse = env.execute(greetingQuery.request)
+        assertEquals("partial", queryResponse.data?.get("greeting"))
+        assertEquals(listOf("email failed"), queryResponse.errors?.map { it.message })
+
+        // Mutation: onCompleted AND onCompletedWithErrors fire, no onError.
+        var completed: String? = null
+        var completedWithErrors: Pair<String?, List<String>>? = null
+        var errored: Throwable? = null
+        commitMutationDisposable(
+            env, this, mutation,
+            onCompleted = { completed = it },
+            onError = { errored = it },
+            onCompletedWithErrors = { data, errors ->
+                completedWithErrors = data to errors.map { it.message }
+            },
+        )
+        advanceUntilIdle()
+        assertEquals("Bob", completed)
+        assertEquals("Bob" to listOf("audit log failed"), completedWithErrors)
+        assertEquals(null, errored)
+
+        // Subscription: partial payload reaches onNext, flow continues
+        // and completes normally.
+        val received = mutableListOf<String?>()
+        var subError: Throwable? = null
+        var subCompleted = false
+        requestSubscriptionDisposable(
+            env, this, subscription,
+            onNext = { received.add(it) },
+            onError = { subError = it },
+            onCompleted = { subCompleted = true },
+        )
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("one", "two"), received)
+        assertEquals(null, subError)
+        assertTrue(subCompleted)
+    }
+
+    @Test
+    fun builderDefaultsToDeliverAndAcceptsThrowOptIn() {
+        val network = Network.create(fetchFn = { _, _ -> GraphQLResponse() })
+        val defaultEnv = relayEnvironment { network(network) }
+        assertEquals(GraphQLErrorPolicy.DELIVER, defaultEnv.graphQLErrorPolicy)
+        val throwEnv = relayEnvironment {
+            network(network)
+            graphQLErrorPolicy = GraphQLErrorPolicy.THROW
+        }
+        assertEquals(GraphQLErrorPolicy.THROW, throwEnv.graphQLErrorPolicy)
     }
 }

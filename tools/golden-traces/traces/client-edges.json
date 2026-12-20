@@ -1,0 +1,503 @@
+{
+  "scenario": "client-edges",
+  "description": "Client edges: weak LocalProfile model, strong SavedFilter, plural weak profiles, server edges bestFriend/profile.friend fetched via ClientEdgeQuery operations",
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesClientEdgeQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Ada"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:LocalProfile:client:root:$r:profiles:0": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:0",
+            "__relay_model_instance": {
+              "displayName": "P1",
+              "friend": null,
+              "score": 1
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:root:$r:profiles:2": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:2",
+            "__relay_model_instance": {
+              "displayName": "P2",
+              "friend": null,
+              "score": 2
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:SavedFilter:f1": {
+            "__id": "client:SavedFilter:f1",
+            "__typename": "SavedFilter",
+            "id": "f1"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Ada"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "profiles": [
+              {
+                "displayName": "P1",
+                "score": 1
+              },
+              {
+                "displayName": "P2",
+                "score": 2
+              }
+            ],
+            "savedFilter": {
+              "label": "Filter f1",
+              "owner": {
+                "id": "u1",
+                "name": "Ada"
+              }
+            },
+            "viewer": {
+              "__fragments": [
+                "FixturesClientEdgeUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "edge-user",
+        "artifact": "FixturesClientEdgeUser_user",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:LocalProfile:client:root:$r:profiles:0": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:0",
+            "__relay_model_instance": {
+              "displayName": "P1",
+              "friend": null,
+              "score": 1
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:root:$r:profiles:2": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:2",
+            "__relay_model_instance": {
+              "displayName": "P2",
+              "friend": null,
+              "score": 2
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:u1:$r:profile": {
+            "__id": "client:LocalProfile:client:u1:$r:profile",
+            "__relay_model_instance": {
+              "displayName": "Ada",
+              "friend": {
+                "id": "u2"
+              },
+              "score": 7
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:SavedFilter:f1": {
+            "__id": "client:SavedFilter:f1",
+            "__typename": "SavedFilter",
+            "id": "f1"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Ada"
+          }
+        },
+        "snapshots": {
+          "edge-user": {
+            "data": {
+              "id": "u1",
+              "name": "Ada",
+              "profile": {
+                "displayName": "Ada",
+                "score": 7
+              }
+            },
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend",
+        "variables": {
+          "id": "u2"
+        },
+        "payload": {
+          "data": {
+            "node": {
+              "__typename": "User",
+              "id": "u2",
+              "name": "Bob"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:LocalProfile:client:root:$r:profiles:0": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:0",
+            "__relay_model_instance": {
+              "displayName": "P1",
+              "friend": null,
+              "score": 1
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:root:$r:profiles:2": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:2",
+            "__relay_model_instance": {
+              "displayName": "P2",
+              "friend": null,
+              "score": 2
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:u1:$r:profile": {
+            "__id": "client:LocalProfile:client:u1:$r:profile",
+            "__relay_model_instance": {
+              "displayName": "Ada",
+              "friend": {
+                "id": "u2"
+              },
+              "score": 7
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:SavedFilter:f1": {
+            "__id": "client:SavedFilter:f1",
+            "__typename": "SavedFilter",
+            "id": "f1"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Ada"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Bob"
+          }
+        },
+        "snapshots": {
+          "edge-user": {
+            "data": {
+              "bestFriend": {
+                "__fragments": [
+                  "FixturesClientEdgeFriend_user"
+                ],
+                "__id": "u2"
+              },
+              "id": "u1",
+              "name": "Ada",
+              "profile": {
+                "displayName": "Ada",
+                "friend": {
+                  "id": "u2",
+                  "name": "Bob"
+                },
+                "score": 7
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "edge-user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "node": {
+              "__fragments": [
+                "RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend"
+              ],
+              "__id": "u2"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "ClientEdgeQuery_FixturesClientEdgeUser_user_profile__friend",
+        "variables": {
+          "id": "u2"
+        },
+        "payload": {
+          "data": {
+            "node": {
+              "__typename": "User",
+              "id": "u2",
+              "name": "Bob"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:LocalProfile:client:root:$r:profiles:0": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:0",
+            "__relay_model_instance": {
+              "displayName": "P1",
+              "friend": null,
+              "score": 1
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:root:$r:profiles:2": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:2",
+            "__relay_model_instance": {
+              "displayName": "P2",
+              "friend": null,
+              "score": 2
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:u1:$r:profile": {
+            "__id": "client:LocalProfile:client:u1:$r:profile",
+            "__relay_model_instance": {
+              "displayName": "Ada",
+              "friend": {
+                "id": "u2"
+              },
+              "score": 7
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:SavedFilter:f1": {
+            "__id": "client:SavedFilter:f1",
+            "__typename": "SavedFilter",
+            "id": "f1"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Ada"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Bob"
+          }
+        },
+        "snapshots": {
+          "edge-user": {
+            "data": {
+              "bestFriend": {
+                "__fragments": [
+                  "FixturesClientEdgeFriend_user"
+                ],
+                "__id": "u2"
+              },
+              "id": "u1",
+              "name": "Ada",
+              "profile": {
+                "displayName": "Ada",
+                "friend": {
+                  "id": "u2",
+                  "name": "Bob"
+                },
+                "score": 7
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "node": {
+              "__fragments": [
+                "RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_profile__friend"
+              ],
+              "__id": "u2"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesClientEdgeQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:LocalProfile:client:root:$r:profiles:0": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:0",
+            "__relay_model_instance": {
+              "displayName": "P1",
+              "friend": null,
+              "score": 1
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:root:$r:profiles:2": {
+            "__id": "client:LocalProfile:client:root:$r:profiles:2",
+            "__relay_model_instance": {
+              "displayName": "P2",
+              "friend": null,
+              "score": 2
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:LocalProfile:client:u1:$r:profile": {
+            "__id": "client:LocalProfile:client:u1:$r:profile",
+            "__relay_model_instance": {
+              "displayName": "Ada",
+              "friend": {
+                "id": "u2"
+              },
+              "score": 7
+            },
+            "__typename": "LocalProfile"
+          },
+          "client:SavedFilter:f1": {
+            "__id": "client:SavedFilter:f1",
+            "__typename": "SavedFilter",
+            "id": "f1"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Ada"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Bob"
+          }
+        },
+        "snapshots": {
+          "edge-user": {
+            "data": {
+              "bestFriend": {
+                "__fragments": [
+                  "FixturesClientEdgeFriend_user"
+                ],
+                "__id": "u2"
+              },
+              "id": "u1",
+              "name": "Ada",
+              "profile": {
+                "displayName": "Ada",
+                "friend": {
+                  "id": "u2",
+                  "name": "Bob"
+                },
+                "score": 7
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

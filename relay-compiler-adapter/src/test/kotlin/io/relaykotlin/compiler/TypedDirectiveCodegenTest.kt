@@ -1,6 +1,7 @@
 package io.relaykotlin.compiler
 
 import io.relaykotlin.runtime.query.RelayResult
+import io.relaykotlin.runtime.query.RequiredFieldMissingException
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
@@ -172,11 +173,13 @@ class TypedDirectiveCodegenTest {
         assertEquals(RelayResult.Ok(null), caught.getter("nickname"))
         assertIs<RelayResult.Err>(caught.getter("bio"))
 
-        // @required null throws instead of silently producing a value.
+        // @required(action: THROW) null throws RequiredFieldMissingException
+        // (loop6 L6-5) instead of silently producing a value.
         val ex = assertFailsWith<InvocationTargetException> {
             parse(base + mapOf("name" to null, "nickname" to "ally", "bio" to "hi", "bioOrNull" to "hi"))
         }
-        assertIs<IllegalStateException>(ex.cause)
+        val requiredEx = assertIs<RequiredFieldMissingException>(ex.cause)
+        assertEquals("name", requiredEx.path)
         assertFailsWith<InvocationTargetException> {
             parse(base + mapOf("avatar" to null, "nickname" to "ally", "bio" to "hi", "bioOrNull" to "hi"))
         }

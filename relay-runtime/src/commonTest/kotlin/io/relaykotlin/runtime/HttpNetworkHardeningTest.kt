@@ -61,9 +61,21 @@ class HttpNetworkHardeningTest {
         assertTrue(legacy.contains("\"id\":\"doc-123\""), legacy)
         assertTrue(legacy.contains("\"query\":\"query FeedQuery { ping }\""), legacy)
 
+        // APQ hash is computed from the text (loop6 L6-7), NOT the
+        // compiler doc_id: sha256("query FeedQuery { ping }").
         val apq = GraphQLJsonCodec.encodeRequest(persisted, emptyMap(), PersistedQueryMode.APQ)
-        assertTrue(apq.contains("\"sha256Hash\":\"doc-123\""), apq)
+        assertTrue(
+            apq.contains(
+                "\"sha256Hash\":\"47e76eaaf3871b6c3f761966566d75b26cee6e2fc7f99f75cc7c55e3a9f8e8c8\"",
+            ),
+            apq,
+        )
         assertTrue(!apq.contains("\"query\""), apq)
+        // Text-less persisted operation falls back to params.id as hash.
+        val apqIdOnly = GraphQLJsonCodec.encodeRequest(
+            persisted.copy(text = null), emptyMap(), PersistedQueryMode.APQ,
+        )
+        assertTrue(apqIdOnly.contains("\"sha256Hash\":\"doc-123\""), apqIdOnly)
     }
 
     @Test
@@ -153,7 +165,12 @@ class HttpNetworkHardeningTest {
         assertEquals(2, transport.requests.size)
         assertTrue(!transport.requests[0].body!!.contains("\"query\""), transport.requests[0].body)
         assertTrue(transport.requests[1].body!!.contains("\"query\""), transport.requests[1].body)
-        assertTrue(transport.requests[1].body!!.contains("\"sha256Hash\":\"abc123\""))
+        assertTrue(
+            transport.requests[1].body!!.contains(
+                "\"sha256Hash\":\"47e76eaaf3871b6c3f761966566d75b26cee6e2fc7f99f75cc7c55e3a9f8e8c8\"",
+            ),
+            transport.requests[1].body,
+        )
     }
 
     @Test

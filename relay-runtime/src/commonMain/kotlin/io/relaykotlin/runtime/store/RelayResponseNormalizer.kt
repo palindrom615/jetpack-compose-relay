@@ -58,6 +58,17 @@ public class RecordProxy(
         return RecordProxy(source, target)
     }
 
+    /** Plural weak linked records (loop6 L6-1); see [setWeakLinkedRecord]. */
+    public fun setWeakLinkedRecords(records: List<RecordProxy?>, name: String, args: Map<String, Any?>? = null): RecordProxy {
+        record.setWeakLinkedRecordIds(StorageKey.format(name, args), records.map { it?.dataID })
+        return this
+    }
+
+    public fun getWeakLinkedRecords(name: String, args: Map<String, Any?>? = null): List<RecordProxy?>? {
+        val ids = record.getWeakLinkedRecordIds(StorageKey.format(name, args)) ?: return null
+        return ids.map { id -> id?.let { source.getForWrite(it)?.let { r -> RecordProxy(source, r) } } }
+    }
+
     public fun getLinkedRecords(name: String, args: Map<String, Any?>? = null): List<RecordProxy?>? {
         val ids = record.getLinkedRecordIds(StorageKey.format(name, args)) ?: return null
         return ids.map { id -> id?.let { source.getForWrite(it)?.let { r -> RecordProxy(source, r) } } }
@@ -398,6 +409,16 @@ public class RelayResponseNormalizer(
                     // payload; the resolver field itself is computed at
                     // read time and is never written from the payload.
                     selection.fragment?.let { frag ->
+                        traverseSelections(frag.selections, record, data, variables)
+                    }
+                }
+
+                is NormalizationSelection.ClientEdgeToClientObject -> {
+                    // Client edge (loop6 L6-1): only the backing
+                    // field's root fragment normalizes from the
+                    // payload; linked sub-selections are client-only
+                    // and materialize at read time.
+                    selection.backingField.fragment?.let { frag ->
                         traverseSelections(frag.selections, record, data, variables)
                     }
                 }

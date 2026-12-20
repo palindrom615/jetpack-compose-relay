@@ -38,6 +38,8 @@ import io.relaykotlin.runtime.store.jsonScalarValue
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.PayloadNode
 import io.relaykotlin.runtime.store.RelayStore
+import io.relaykotlin.runtime.store.SingularReaderSelector
+import io.relaykotlin.runtime.store.Snapshot
 import io.relaykotlin.runtime.store.StorageKey
 import io.relaykotlin.runtime.store.StoreLock
 import kotlinx.coroutines.CompletableDeferred
@@ -88,10 +90,12 @@ public open class RelayEnvironment(
     public val queryResponseCache: QueryResponseCache? = null,
     /**
      * GraphQL `errors` delivery policy; see [GraphQLErrorPolicy].
-     * Default [GraphQLErrorPolicy.THROW] preserves item-01 behavior;
-     * [GraphQLErrorPolicy.DELIVER] matches relay-runtime JS.
+     * Default [GraphQLErrorPolicy.DELIVER] (loop6 L6-10) matches
+     * relay-runtime JS: errors accompanying partial data are
+     * delivered, not thrown. [GraphQLErrorPolicy.THROW] is the opt-in
+     * pre-0.2.0 behavior.
      */
-    public val graphQLErrorPolicy: GraphQLErrorPolicy = GraphQLErrorPolicy.THROW,
+    public val graphQLErrorPolicy: GraphQLErrorPolicy = GraphQLErrorPolicy.DELIVER,
     /**
      * Streaming JSON normalization for raw-text responses (loop4 L4-2).
      * Default true: responses carrying undecoded JSON text (built-in
@@ -113,6 +117,9 @@ public open class RelayEnvironment(
         if (logger != null) {
             store.onStorePublish = { count -> logSafely(RelayLogEvent.StorePublish(count)) }
             store.onGcCompleted = { remaining -> logSafely(RelayLogEvent.GcCompleted(remaining)) }
+            // @required(action: LOG) events (loop6 L6-5) are emitted by
+            // the reader; the reader guards the call itself.
+            store.relayLogger = logger
         }
     }
 
@@ -175,6 +182,63 @@ public open class RelayEnvironment(
             }
         }
     }
+
+    /**
+     * Fetches client edges to server objects that [selector]'s
+     * snapshot is missing (loop6 L6-1), mirroring the React layer's
+     * handling of `snapshot.missingClientEdges`: each missing edge's
+     * compiler-generated `ClientEdgeQuery_*` operation is executed
+     * with `{id: targetID}`, then the snapshot is re-read; nested
+     * edges (an edge target selecting another edge) are fetched in
+     * later rounds. Already-fetched (operation, target) pairs are not
+     * re-fetched within one call, so an edge whose target stays
+     * missing (e.g. `node(id:)` returns null) terminates instead of
+     * looping; at most [MAX_CLIENT_EDGE_FETCHES] edge fetches run per
+     * call. Returns the final snapshot (which may still be missing
+     * non-edge data, or edges whose operation was referenced by name
+     * only — those fail fast with guidance).
+     *
+     * [execute] deliberately does not call this (relay-runtime's
+     * `environment.execute` does not fetch client edges either);
+     * `fetchQuery` and the Compose query/fragment hooks do.
+     */
+    public suspend fun fetchMissingClientEdges(selector: SingularReaderSelector): Snapshot {
+        var snapshot = store.lookup(selector)
+        val fetched = mutableSetOf<Pair<String, DataID>>()
+        var fetches = 0
+        while (snapshot.missingClientEdges.isNotEmpty()) {
+            val pending = snapshot.missingClientEdges.filter { edge ->
+                val key = (edge.operation?.params?.name ?: edge.operationName ?: "") to
+                    edge.targetID
+                key !in fetched
+            }
+            if (pending.isEmpty()) break
+            for (edge in pending) {
+                val operation = edge.operation ?: error(
+                    "Missing client edge '${edge.fieldName}' to record '${edge.targetID}' " +
+                        "references operation '${edge.operationName}' by name only; generate " +
+                        "the artifact set with RelayCompilerRunner so the client-edge " +
+                        "operation resolves to the generated query object, or fetch it " +
+                        "manually with execute()",
+                )
+                fetched.add(operation.params.name to edge.targetID)
+                if (++fetches > MAX_CLIENT_EDGE_FETCHES) {
+                    error(
+                        "Client-edge waterfall for '${selector.node.name}' exceeded " +
+                            "$MAX_CLIENT_EDGE_FETCHES fetches; a resolver is likely " +
+                            "returning a new target id on every read",
+                    )
+                }
+                execute(operation, edge.variables)
+            }
+            snapshot = store.lookup(selector)
+        }
+        return snapshot
+    }
+
+    /** [fetchMissingClientEdges] for an operation's root selector. */
+    public suspend fun fetchMissingClientEdges(operation: OperationDescriptor): Snapshot =
+        fetchMissingClientEdges(operation.root)
 
     private suspend fun executeRetained(
         request: ConcreteRequest,
@@ -733,8 +797,7 @@ public open class RelayEnvironment(
      * with the query's own parameters and publishes each pushed payload
      * under the query root ([ROOT_ID]), unlike [executeSubscription] whose
      * payloads normalize under fresh `client:local:<n>` roots. GraphQL
-     * `errors` publish partial data, then terminate the flow (item-01
-     * policy).
+     * `errors` follow [graphQLErrorPolicy] (DELIVER by default).
      */
     public fun executeLiveQuery(
         request: ConcreteRequest,
@@ -886,7 +949,7 @@ public open class RelayEnvironment(
      * `__errors: { <field>: [{message: ...}] }`, mirroring relay-runtime.
      * Errors without a path, or whose path cannot be resolved to a record
      * (e.g. the field's parent is null), are not stored; they still surface
-     * through [GraphQLResponseException] per the item-01 error policy.
+     * through [GraphQLResponseException] per the error policy.
      */
     private fun applyFieldErrors(
         source: RecordSource,
@@ -927,6 +990,7 @@ public open class RelayEnvironment(
                 is io.relaykotlin.runtime.store.RecordValue.LinkedRecordRef -> value.dataId == null
                 is io.relaykotlin.runtime.store.RecordValue.LinkedRecordListRef -> false
                 is io.relaykotlin.runtime.store.RecordValue.WeakLinkedRecordRef -> value.dataId == null
+                is io.relaykotlin.runtime.store.RecordValue.WeakLinkedRecordListRef -> false
             }
             if (!fieldIsNull) continue
             val errorsKey = fieldEntry.key
@@ -972,6 +1036,8 @@ public open class RelayEnvironment(
                             currentID = value.dataId ?: return null
                             currentList = null
                         }
+                        is io.relaykotlin.runtime.store.RecordValue.WeakLinkedRecordListRef ->
+                            currentList = value.dataIds
                         is io.relaykotlin.runtime.store.RecordValue.ScalarValue -> return null
                     }
                 }
@@ -992,6 +1058,9 @@ public open class RelayEnvironment(
     }
 
     public companion object {
+        /** Cap on client-edge waterfall fetches per [fetchMissingClientEdges] call. */
+        public const val MAX_CLIENT_EDGE_FETCHES: Int = 100
+
         public fun defaultHandlerProvider(): HandlerProvider = HandlerProvider { name ->
             when (name) {
                 ConnectionHandler.HANDLE_NAME -> ConnectionHandler

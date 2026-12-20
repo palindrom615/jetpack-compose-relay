@@ -18,6 +18,12 @@ kotlin {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
     }
+    // iOS phase 1 (loop6 L6-3): commonMain depends only on
+    // compose.runtime (Compose Multiplatform supports iOS) and
+    // relay-runtime, so the hooks compile for iOS. No expect/actual
+    // declarations live in this module.
+    iosArm64()
+    iosSimulatorArm64()
 
     sourceSets {
         commonMain.dependencies {
@@ -47,5 +53,15 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// See relay-runtime/build.gradle.kts: iOS klibs need a macOS host;
+// skip iOS Maven-Local publishing elsewhere, fail loudly for remote
+// publishing from a non-mac host.
+val isMacOsHost = System.getProperty("os.name").lowercase().contains("mac")
+tasks.withType<org.gradle.api.publish.maven.tasks.PublishToMavenLocal>().configureEach {
+    if (!isMacOsHost && name.contains("Ios")) {
+        enabled = false
     }
 }

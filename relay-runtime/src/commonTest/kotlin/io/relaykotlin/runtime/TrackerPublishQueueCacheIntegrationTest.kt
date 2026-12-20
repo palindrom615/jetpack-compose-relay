@@ -3,7 +3,6 @@ package io.relaykotlin.runtime
 import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.network.GraphQLResponse
-import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.network.QueryResponseCache
 import io.relaykotlin.runtime.query.ConcreteRequest
@@ -219,8 +218,14 @@ class TrackerPublishQueueCacheIntegrationTest {
         assertEquals(2, fetchCount, "mutations always hit the network")
 
         val bad = request("BadQuery", OperationKind.QUERY)
-        assertFailsWith<GraphQLResponseException> { env.execute(bad) }
-        assertFailsWith<GraphQLResponseException> { env.execute(bad) }
+        // Default DELIVER (loop6 L6-10): partial data + errors are
+        // delivered, not thrown — and still never cached, so the
+        // second execute hits the network again.
+        val first = env.execute(bad)
+        assertEquals("partial", first.data?.get("title"))
+        assertEquals(listOf("nope"), first.errors?.map { it.message })
+        val second = env.execute(bad)
+        assertEquals(listOf("nope"), second.errors?.map { it.message })
         assertEquals(4, fetchCount, "error responses are not cached")
     }
 

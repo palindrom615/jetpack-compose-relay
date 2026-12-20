@@ -3,6 +3,7 @@ package io.relaykotlin.network.okhttp
 import io.relaykotlin.runtime.network.GraphQLHttpException
 import io.relaykotlin.runtime.network.GraphQLWsSubscriptionClient
 import io.relaykotlin.runtime.network.HttpGraphQLNetwork
+import io.relaykotlin.runtime.network.HttpRetryPolicy
 import io.relaykotlin.runtime.network.HttpRequestData
 import io.relaykotlin.runtime.network.HttpResponseData
 import io.relaykotlin.runtime.network.HttpStreamingResponse
@@ -248,6 +249,10 @@ public object OkHttpRelayNetwork {
         reconnectJitterRatio: Double = 0.2,
         minConnectionLifetimeMs: Long = 10_000,
         fatalCloseCodes: Set<Int> = setOf(4401, 4403),
+        /** Single-flight 401 auth refresh hook; see [HttpGraphQLNetwork.create]. */
+        authRefresh: (suspend () -> Unit)? = null,
+        /** Opt-in 429/5xx retry; null (default) disables it. */
+        retryPolicy: HttpRetryPolicy? = null,
     ): Network {
         val transport = OkHttpTransport(client)
         val httpNet = HttpGraphQLNetwork.create(
@@ -260,6 +265,8 @@ public object OkHttpRelayNetwork {
             batchWindowMs = batchWindowMs,
             maxBatchSize = maxBatchSize,
             incrementalMultipart = true,
+            authRefresh = authRefresh,
+            retryPolicy = retryPolicy,
         )
         val subFn = wsUrl?.let {
             GraphQLWsSubscriptionClient(

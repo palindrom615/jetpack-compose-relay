@@ -1297,6 +1297,69 @@
           }
         }
       ]
+    },
+    {
+      "name": "client-edges",
+      "description": "Client edges: weak LocalProfile model, strong SavedFilter, plural weak profiles, server edges bestFriend/profile.friend fetched via ClientEdgeQuery operations",
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientEdgeQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Ada"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "edge-user",
+          "artifact": "FixturesClientEdgeUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend",
+          "variables": {
+            "id": "u2"
+          },
+          "payload": {
+            "data": {
+              "node": {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Bob"
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "ClientEdgeQuery_FixturesClientEdgeUser_user_profile__friend",
+          "variables": {
+            "id": "u2"
+          },
+          "payload": {
+            "data": {
+              "node": {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Bob"
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesClientEdgeQuery",
+          "variables": {}
+        }
+      ]
     }
   ]
 }

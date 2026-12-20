@@ -289,6 +289,35 @@ internal object JsArtifactExtractor {
                 }
                 value = "$value.${member.name}"
             }
+            // Client-edge resolverModule (loop6 L6-1):
+            // `require('relay-runtime/experimental').resolverDataInjector(
+            //   require('./LocalProfile____relay_model_instance.graphql'),
+            //   require('../src/Edges').displayName,
+            //   '__relay_model_instance', true)`
+            // The injector wraps a field/model resolver on a client type;
+            // Kotlin registers the implementation directly, so reduce to
+            // the wrapped resolver module ("Edges.displayName").
+            if (peekPunct("(")) {
+                val callee = value as? String
+                require(callee != null && callee.endsWith(".resolverDataInjector")) {
+                    "Unsupported function call '$callee' in Relay artifact; only " +
+                        "relay-runtime/experimental resolverDataInjector(...) is modeled"
+                }
+                pos++
+                val args = mutableListOf<Any?>()
+                if (!peekPunct(")")) {
+                    while (true) {
+                        args.add(parseExpression(scope))
+                        if (peekPunct(",")) pos++ else break
+                    }
+                }
+                expectPunct(")")
+                require(args.size >= 2 && args[1] is String) {
+                    "resolverDataInjector in Relay artifact must wrap a resolver " +
+                        "module require, was: $args"
+                }
+                value = args[1]
+            }
             // TS `expr as Type` cast.
             if (peekIdent("as")) {
                 pos++

@@ -190,6 +190,7 @@ class IncrementalRealWorldTest {
 
     private fun env(
         network: Network,
+        // Pinned THROW for throw assertions; env default is DELIVER (L6-10).
         policy: GraphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         cache: QueryResponseCache? = null,
     ) = RelayEnvironment(

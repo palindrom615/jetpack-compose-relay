@@ -64,14 +64,65 @@ public inline fun <T> RelayResult<T>.getOrElse(onError: (List<Throwable>) -> T):
     is RelayResult.Err -> onError(errors)
 }
 
+/**
+ * `@required(action:)` values, mirroring relay-compiler 21.0.1's
+ * `RequiredFieldAction` enum (loop6 L6-5). All four make the generated
+ * property non-null; they differ only in what happens when the field is
+ * null at read time:
+ *
+ * - [NONE]: the parent object reads as null, silently.
+ * - [LOG]: a `RelayLogEvent.MissingRequiredField` is logged through the
+ *   environment logger (relay-runtime's `relayFieldLogger` equivalent)
+ *   and the parent object reads as null.
+ * - [THROW]: reading throws [RequiredFieldMissingException].
+ * - [DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD]: behaves exactly
+ *   like [THROW]; it only bypasses the compiler's optional
+ *   `disallow_required_action_throw_on_semantically_nullable_fields`
+ *   validation, so the adapter preserves it instead of rejecting the
+ *   artifact (the previous parser errored on this action).
+ */
 public enum class RequiredAction {
     NONE,
     LOG,
     THROW,
+    DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD,
 }
 
-public class RequiredFieldMissingException(public val path: String) :
-    RuntimeException("Relay @required field at path '$path' was null")
+/**
+ * Thrown when an `@required(action: THROW)` (or
+ * `DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD`) field is null.
+ * [path] is the response-key path from the fragment root (e.g.
+ * `viewer.name`); [owner] is the fragment/operation name when known.
+ * The message matches relay-runtime 21.0.1:
+ * `Relay: Missing @required value at path 'viewer.name' in 'MyQuery'.`
+ */
+public class RequiredFieldMissingException(
+    public val path: String,
+    public val owner: String? = null,
+) : RuntimeException(
+    if (owner != null) {
+        "Relay: Missing @required value at path '$path' in '$owner'."
+    } else {
+        "Relay: Missing @required value at path '$path'."
+    },
+)
+
+/**
+ * Thrown when reading a field that carries a stored GraphQL field error
+ * (`__errors` on its record) under `@throwOnFieldError` — on the
+ * query/fragment (artifact `metadata.throwOnFieldError`, loop6 L6-4) or
+ * on the individual field selection. The message matches relay-runtime
+ * 21.0.1; [fieldPath] is the response-key path of the errored field and
+ * [errors] the server error messages stored for it. `@catch` converts
+ * this into `RelayResult.Err` / null instead of letting it propagate,
+ * matching relay-runtime.
+ */
+public class FieldErrorException(
+    public val fieldPath: String,
+    public val errors: List<String>,
+) : RuntimeException(
+    "Relay: Unexpected response payload - check server logs for details.",
+)
 
 public sealed interface ReaderSelection {
     public data class ScalarField(
@@ -81,6 +132,17 @@ public sealed interface ReaderSelection {
         val storageKey: String? = null,
         /** GraphQL scalar type name when known (codegen, from schema); drives [io.relaykotlin.runtime.store.ScalarCodec] decode. */
         val concreteType: String? = null,
+        /**
+         * Field-level `@throwOnFieldError` (loop6 L6-4): codegen sets this
+         * when the SDL field definition carries the directive, and the
+         * reader throws [FieldErrorException] if the field has a stored
+         * GraphQL error. Note relay-compiler 21.0.1 only defines
+         * `@throwOnFieldError` on QUERY | FRAGMENT_DEFINITION (see
+         * [ReaderFragment.throwOnFieldError]) and ignores it on field
+         * definitions; honoring the field-level form is a deliberate
+         * Kotlin-side extension for schemas that annotate fields.
+         */
+        val throwOnFieldError: Boolean = false,
     ) : ReaderSelection {
         val responseKey: String get() = alias ?: name
     }
@@ -93,6 +155,8 @@ public sealed interface ReaderSelection {
         val plural: Boolean = false,
         val concreteType: String? = null,
         val selections: List<ReaderSelection> = emptyList(),
+        /** Field-level `@throwOnFieldError`; see [ScalarField.throwOnFieldError]. */
+        val throwOnFieldError: Boolean = false,
     ) : ReaderSelection {
         val responseKey: String get() = alias ?: name
     }
@@ -170,8 +234,66 @@ public sealed interface ReaderSelection {
         /** e.g. `FixturesClient.greeting` from `require('../src/FixturesClient').greeting`. */
         val resolverModule: String? = null,
         val path: String? = null,
+        /**
+         * Compiler `normalizationInfo` (loop6 L6-1): set on the backing
+         * field of a client edge to a `@weak` client type
+         * (`{kind: "WeakModel", concreteType, plural}`); null otherwise.
+         */
+        val normalizationInfo: ResolverNormalizationInfo? = null,
     ) : ReaderSelection {
         val responseKey: String get() = alias ?: name
+    }
+
+    /**
+     * Client edge to a client-defined type (loop6 L6-1): an
+     * object-returning Relay Resolver selected with sub-selections,
+     * lowered by relay-compiler to
+     * `{kind: "ClientEdgeToClientObject", concreteType, modelResolvers,
+     * serverObjectOperations, backingField, linkedField}`.
+     *
+     * [backingField] is the resolver field; its return value is the
+     * target model: for a `@weak` type ([ReaderSelection.RelayResolver.normalizationInfo]
+     * set) the full model object, for a strong type an `{id}` reference
+     * whose model is produced by [modelResolvers] (keyed by concrete
+     * type; the `__relay_model_instance` resolver). [linkedField]
+     * carries the sub-selections read against the materialized client
+     * record (`client:<Type>:<id>` strong,
+     * `client:<Type>:<parentId>:$r:<field>[:<index>]` weak, mirroring
+     * relay-runtime). [serverObjectOperations] is carried for artifact
+     * fidelity; the pinned compiler emits null there (server edges
+     * nested inside client objects carry their own operation).
+     */
+    public data class ClientEdgeToClientObject(
+        val backingField: RelayResolver,
+        val linkedField: LinkedField,
+        val concreteType: String? = null,
+        val modelResolvers: Map<String, RelayResolver> = emptyMap(),
+        val serverObjectOperations: List<ConcreteRequest> = emptyList(),
+    ) : ReaderSelection {
+        val responseKey: String get() = linkedField.responseKey
+    }
+
+    /**
+     * Client edge to a server `Node` type (loop6 L6-1): lowered to
+     * `{kind: "ClientEdgeToServerObject", operation, backingField,
+     * linkedField}`. The backing resolver returns `{id}` (or the id
+     * string); [linkedField] sub-selections are read from that server
+     * record. When the record (or its selected fields) is not in the
+     * store the snapshot is missing data and carries a
+     * [io.relaykotlin.runtime.store.MissingClientEdge] for [operation]
+     * (the compiler-generated `ClientEdgeQuery_*` `node(id:)` query;
+     * consuming selections require `@waterfall` in the document).
+     * [operationName] is set when the artifact references the operation
+     * by `require(...)` and generated code has not resolved it to the
+     * generated query object.
+     */
+    public data class ClientEdgeToServerObject(
+        val backingField: RelayResolver,
+        val linkedField: LinkedField,
+        val operation: ConcreteRequest? = null,
+        val operationName: String? = null,
+    ) : ReaderSelection {
+        val responseKey: String get() = linkedField.responseKey
     }
 
     /**
@@ -197,6 +319,31 @@ public data class ReaderFragment(
     val type: String,
     val argumentDefinitions: List<ReaderArgumentDefinition> = emptyList(),
     val selections: List<ReaderSelection> = emptyList(),
+    /**
+     * `@throwOnFieldError` on the query/fragment definition (loop6
+     * L6-4): the compiler lowers it to artifact
+     * `metadata: {throwOnFieldError: true}` (verified against
+     * relay-compiler 21.0.1; the directive is stripped from the
+     * operation text). When true, reading any field under this fragment
+     * that carries a stored GraphQL error throws [FieldErrorException]
+     * instead of returning null, and codegen types
+     * `@semanticNonNull` fields as non-null. `@catch` still converts
+     * field errors to `RelayResult.Err` / null.
+     */
+    val throwOnFieldError: Boolean = false,
+)
+
+/**
+ * relay-compiler `normalizationInfo` on a client-edge backing field
+ * (loop6 L6-1). The pinned compiler emits only
+ * `{kind: "WeakModel", concreteType, plural}` for edges to `@weak`
+ * client types; [kind] is carried verbatim so unknown future kinds
+ * fail fast in the reader instead of being silently misread.
+ */
+public data class ResolverNormalizationInfo(
+    val kind: String,
+    val concreteType: String? = null,
+    val plural: Boolean = false,
 )
 
 // --- Normalization AST (used by RelayResponseNormalizer) ---
@@ -297,8 +444,10 @@ public sealed interface NormalizationSelection {
      * from the server payload like ordinary selections. The resolver field
      * itself is computed at read time and never written from the payload
      * (the compiler strips it from the operation text). [isOutputType]
-     * marks resolvers whose return type is an object type; those are not
-     * modeled yet (see docs/client-extensions-and-resolvers.md).
+     * is the compiler's flag: true for scalar-output and weak-model
+     * backing fields, false for edges to server/strong types (verified
+     * against relay-compiler 21.0.1 artifacts; see
+     * docs/client-extensions-and-resolvers.md).
      */
     public data class RelayResolver(
         val name: String,
@@ -309,6 +458,23 @@ public sealed interface NormalizationSelection {
         val isOutputType: Boolean = false,
     ) : NormalizationSelection {
         val responseKey: String get() = alias ?: name
+    }
+
+    /**
+     * Normalization side of a client edge to a client type (loop6
+     * L6-1): `{kind: "ClientEdgeToClientObject", backingField,
+     * linkedField}`. Only the backing field's root-fragment selections
+     * normalize from the server payload; [linkedField] sub-selections
+     * are client-only (resolver fields on the materialized client
+     * record) and never write from the payload. Client edges to server
+     * types have no normalization wrapper: the backing field appears
+     * as a plain [RelayResolver].
+     */
+    public data class ClientEdgeToClientObject(
+        val backingField: RelayResolver,
+        val linkedField: LinkedField,
+    ) : NormalizationSelection {
+        val responseKey: String get() = linkedField.responseKey
     }
 
     public data class Defer(

@@ -7,6 +7,9 @@ import io.relaykotlin.runtime.store.DataID
 object SampleViewerQuery : RelayQuery<SampleViewerQuery.Data> {
     data class Data_Viewer(val id: String, override val __id: DataID, override val __fragments: Map<String, Map<String, Any?>>) : SampleViewer_user_Key
     data class Data(val viewer: Data_Viewer?)
+    data object Variables : RelayVariables<SampleViewerQuery> {
+        override fun toVariablesMap(): Map<String, Any?> = emptyMap()
+    }
 
     override val request: ConcreteRequest = ConcreteRequest(
         params = RequestParameters(

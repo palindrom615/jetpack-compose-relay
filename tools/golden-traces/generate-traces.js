@@ -25,6 +25,15 @@
 
 const fs = require('fs');
 const path = require('path');
+// Client-edge artifacts (loop6 L6-1) require('relay-runtime/experimental')
+// at load time, resolved relative to the fixtures directory, which has
+// no node_modules of its own. Point NODE_PATH at this harness's pinned
+// relay-runtime so those requires resolve to the same copy.
+process.env.NODE_PATH = [
+  path.join(__dirname, 'node_modules'),
+  process.env.NODE_PATH,
+].filter(Boolean).join(path.delimiter);
+require('module').Module._initPaths();
 const RR = require('relay-runtime');
 const {
   Environment,
@@ -59,6 +68,9 @@ function canonicalize(value) {
     const out = {};
     for (const key of Object.keys(value).sort()) {
       if (key === '__fragmentOwner') continue;
+      // Client-edge traversal metadata on fragment refs (loop6 L6-1):
+      // reader implementation detail, like __fragmentOwner.
+      if (key === '__clientEdgeTraversalPath') continue;
       if (key === '__fragments') {
         out[key] = Object.keys(value[key] ?? {}).sort();
       } else {

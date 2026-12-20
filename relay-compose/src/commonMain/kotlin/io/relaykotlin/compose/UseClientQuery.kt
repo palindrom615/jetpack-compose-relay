@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.Snapshot
 
@@ -44,3 +45,10 @@ public fun <TData> useClientQuery(
     }
     return query.parseData(snapshot.data ?: emptyMap())
 }
+
+/** Typed-variables [useClientQuery] (loop6 L6-2); see [RelayVariables]. */
+@Composable
+public fun <TData, TQuery : RelayQuery<TData>> useClientQuery(
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+): TData = useClientQuery(query, variables.toVariablesMap())

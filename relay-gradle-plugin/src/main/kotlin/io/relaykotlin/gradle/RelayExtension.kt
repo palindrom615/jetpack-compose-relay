@@ -14,16 +14,26 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
     public val packageName: Property<String> = objects.property(String::class.java)
         .convention("io.relaykotlin.generated")
 
-    /** Directory relay-compiler writes artifacts to (`artifactDirectory` in relay.config). */
+    /**
+     * Directory relay-compiler writes artifacts to. Convention:
+     * `artifactDirectory` from the auto-read relay config
+     * ([readRelayConfig]), else `__generated__` in the project directory.
+     */
     public val artifactDirectory: DirectoryProperty = objects.directoryProperty()
 
     public val outputDirectory: DirectoryProperty = objects.directoryProperty()
 
+    /**
+     * GraphQL SDL schema for typed codegen. Convention: `schema` from
+     * the auto-read relay config ([readRelayConfig]) when present.
+     */
     public val schemaFile: RegularFileProperty = objects.fileProperty()
 
     /**
      * Client schema extension SDL files (the same files passed to
-     * relay-compiler via `schemaExtensions`); merged with [schemaFile] so
+     * relay-compiler via `schemaExtensions`; convention is the
+     * auto-read config's `schemaExtensions`, see [readRelayConfig]);
+     * merged with [schemaFile] so
      * client-extension fields are typed in generated Kotlin. Tracked as
      * an input of both the compiler task and codegen, so editing one
      * re-runs relay-compiler, not just codegen over stale artifacts.
@@ -55,6 +65,26 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
 
     /** Explicit relay.config file; when unset the compiler searches upward from [compilerWorkingDirectory]. */
     public val compilerConfigFile: RegularFileProperty = objects.fileProperty()
+
+    /**
+     * Auto-read the relay-compiler config (loop6 L6-6, default true):
+     * `schema`, `artifactDirectory`, and `schemaExtensions` from
+     * [compilerConfigFile], or from the first `relay.config.json` /
+     * `.js` / `.cjs` / `.mjs` (then a `package.json` `relay` key) found
+     * searching upward from [compilerWorkingDirectory], become the
+     * conventions for [schemaFile], [artifactDirectory], and
+     * [clientSchemaFiles] — declare paths once, in the config the
+     * compiler already reads. Explicit DSL values always override the
+     * config (`schemaFile.set(...)`, `artifactDirectory.set(...)`;
+     * `clientSchemaFiles.from(...)` replaces the config's
+     * `schemaExtensions` wholesale). JSON configs are parsed fully; JS
+     * configs are never executed — only plain string/array literals are
+     * extracted, dynamic values and multi-project (`projects`) configs
+     * are skipped with a warning. Set to false to disable auto-read
+     * entirely (the compiler still reads its own config).
+     */
+    public val readRelayConfig: Property<Boolean> = objects.property(Boolean::class.java)
+        .convention(true)
 
     /**
      * Working directory for the compiler process; convention is the

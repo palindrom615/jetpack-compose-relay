@@ -18,14 +18,46 @@ fun FeedScreen() {
 ```
 
 GraphQL field errors accompanying partial data: under the default
-`GraphQLErrorPolicy.THROW` they surface as `QueryResult.Error` (partial
-data is published to the store first). Under
-`GraphQLErrorPolicy.DELIVER` they arrive on
-`QueryResult.Success(data, errors)` instead (`errors` is empty
+`GraphQLErrorPolicy.DELIVER` (since 0.2.0, matching React Relay) they
+arrive on `QueryResult.Success(data, errors)` (`errors` is empty
 otherwise); mutation completions similarly gain
 `MutationConfig.onCompletedWithErrors = { data, errors -> ... }`
-alongside the legacy `onCompleted`. See the README "Known deviations"
-section for the migration path.
+alongside the legacy `onCompleted`, and subscription partial payloads
+reach `onNext`. Errors with no data still surface as
+`QueryResult.Error` / `onError`. Opt into the pre-0.2.0 behavior with
+`graphQLErrorPolicy = GraphQLErrorPolicy.THROW` on the environment
+(partial data is still published to the store before the throw).
+
+## Typed variables
+
+Generated operations carry a nested `Variables` class implementing
+`RelayVariables<Operation>` (loop6 L6-2), and every hook/imperative API
+has a typed overload requiring the variables bound to that exact
+operation — another operation's `Variables` is a compile error:
+
+```kotlin
+useLazyLoadQuery(FeedQuery, FeedQuery.Variables(first = 20))
+useSubscription(BannerSubscription, BannerSubscription.Variables(channel = "news"))
+commitLike(MutationConfig(variables = LikePostMutation.Variables(id = post.id)))
+loader.load(FeedQuery.Variables(first = 20))          // useQueryLoader
+pagination.refetch(FeedRefetchQuery.Variables(first = 20))
+fetchQuery(env, FeedQuery, FeedQuery.Variables(first = 20))   // imperative
+loadQuery(env, scope, FeedQuery, FeedQuery.Variables(first = 20))
+commitMutation(env, LikePostMutation, LikePostMutation.Variables(id = post.id))
+```
+
+Operations without variables generate a `data object Variables` with an
+empty map (`NoVariables` is the hand-written equivalent), so the typed
+overloads work uniformly. The `Map<String, Any?>` forms remain
+available everywhere for dynamic variables and are not deprecated.
+Two surfaces cannot verify ownership because their result type does not
+carry the operation type — `MutationConfig(variables = ...)` and
+`QueryLoader.load(...)` / refetch `refetch(...)` check the variable
+*fields* at compile time but accept any operation's `Variables`; pass
+the owning operation's own. The runtime `commitMutation`/`loadQuery`/
+`fetchQuery` overloads do bind. `startDirectedQuery` has no typed
+overload (`DirectedRelayQuery` erases the concrete query type); use
+typed `startLiveQuery`/`startPollingQuery` or the Map form.
 
 ## `useFragment` (Data Masking)
 
@@ -63,7 +95,7 @@ Button(
     onClick = {
         commitLike(
             MutationConfig(
-                variables = mapOf("id" to post.id),
+                variables = LikePostMutation.Variables(id = post.id),
                 optimisticResponse = mapOf("likePost" to mapOf("id" to post.id, "likes" to post.likes + 1)),
             ),
         )
@@ -79,3 +111,23 @@ useSubscription(
     onNext = { banner -> showSnackbar(banner) },
 )
 ```
+
+### Unmount policy
+
+In-flight commits follow `MutationUnmountPolicy` (loop6 L6-9a), chosen
+per hook: `useMutation(mutation, unmountPolicy = ...)` /
+`useMutationState(mutation, unmountPolicy = ...)`. The policy value in
+effect at commit time governs that commit.
+
+- `CONTINUE_ON_UNMOUNT` (default, React Relay parity): a commit is an
+  environment-level operation, so unmounting does not cancel it. It
+  runs to completion in a detached scope (same dispatcher as the
+  composition scope), publishes its result to the store, and still
+  invokes `onCompleted`/`onError` after unmount — callbacks must not
+  assume the composable is alive. `commitWithDisposable`'s handle
+  still cancels that commit at any time.
+- `CANCEL_ON_UNMOUNT`: unmounting (or the hook's mutation/environment
+  changing) disposes every in-flight commit — request cancelled,
+  optimistic layer rolled back, late response not published, neither
+  callback fires. This was the implicit pre-L6-9a behavior; choose it
+  when the result is only meaningful while the screen is alive.

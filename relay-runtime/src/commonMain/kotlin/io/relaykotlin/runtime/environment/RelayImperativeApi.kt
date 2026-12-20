@@ -5,6 +5,7 @@ import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.query.RelaySubscription
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.RecordSourceProxy
@@ -52,6 +53,10 @@ public suspend fun <TData> fetchQuery(
         FetchPolicy.STORE_AND_NETWORK, FetchPolicy.NETWORK_ONLY -> Unit
     }
     environment.execute(query.request, variables)
+    // Client edges to server objects (loop6 L6-1): fetch the
+    // compiler-generated ClientEdgeQuery operations the root snapshot
+    // is missing, like the React layer does for missingClientEdges.
+    environment.fetchMissingClientEdges(operation)
     return cachedData(environment, query, operation)
         ?: error("Query ${query.request.params.name} returned empty data")
 }
@@ -99,6 +104,7 @@ public fun <TData> fetchQueryFlow(
         FetchPolicy.NETWORK_ONLY -> Unit
     }
     environment.execute(query.request, variables)
+    environment.fetchMissingClientEdges(operation)
     emit(
         cachedData(environment, query, operation)
             ?: error("Query ${query.request.params.name} returned empty data"),
@@ -128,10 +134,15 @@ public fun commitLocalUpdate(
 /**
  * Imperative `commitMutation` matching `relay-runtime`.
  *
- * GraphQL `errors` (with or without partial data) throw
- * [io.relaykotlin.runtime.network.GraphQLResponseException] after partial
- * data is published and the updater has run; this never returns `null`
- * merely because the server reported errors.
+ * GraphQL `errors` follow the environment's
+ * [GraphQLErrorPolicy]: under the default DELIVER, errors accompanying
+ * partial data are delivered (inspect them via
+ * [commitMutationDisposable]'s `onCompletedWithErrors` or
+ * `RelayEnvironment.executeMutation`'s response) and the parsed data
+ * is returned; errors without data, and any errors under opt-in
+ * THROW, throw
+ * [io.relaykotlin.runtime.network.GraphQLResponseException] after
+ * partial data is published and the updater has run.
  */
 public suspend fun <TData> commitMutation(
     environment: RelayEnvironment,
@@ -156,8 +167,11 @@ public suspend fun <TData> commitMutation(
 /**
  * Imperative `requestSubscription` matching `relay-runtime`.
  *
- * A payload with GraphQL `errors` first emits its partial data (if any),
- * then terminates the flow with
+ * A payload with GraphQL `errors` follows the environment's
+ * [GraphQLErrorPolicy]: under the default DELIVER its partial data is
+ * emitted and the flow continues (errors without data terminate it);
+ * under opt-in THROW the partial data is emitted, then the flow
+ * terminates with
  * [io.relaykotlin.runtime.network.GraphQLResponseException].
  */
 public fun <TData> requestSubscription(
@@ -180,13 +194,14 @@ public fun <TData> requestSubscription(
  * `commitMutation(environment, config): Disposable`. Runs in [scope];
  * disposing the returned handle cancels the mutation: the optimistic layer
  * is rolled back, a late server response is not published, and neither
- * callback is invoked. [onCompleted] fires only on success; GraphQL
- * `errors` and network failures go to [onError] exactly once under the
- * default [GraphQLErrorPolicy.THROW]. Under
- * [GraphQLErrorPolicy.DELIVER] (loop5 L5-8) a response with partial data
- * and errors completes normally: [onCompleted] still fires (compat) and
- * [onCompletedWithErrors] receives `(data, errors)` like
- * relay-runtime's `onCompleted(response, errors)`.
+ * callback is invoked. Under the default [GraphQLErrorPolicy.DELIVER]
+ * (loop6 L6-10) a response with partial data and errors completes
+ * normally: [onCompleted] fires (compat) and [onCompletedWithErrors]
+ * receives `(data, errors)` like relay-runtime's
+ * `onCompleted(response, errors)`; errors without data and network
+ * failures go to [onError] exactly once. Under opt-in
+ * [GraphQLErrorPolicy.THROW], GraphQL `errors` go to [onError] and
+ * [onCompleted] fires only on error-free success.
  */
 public fun <TData> commitMutationDisposable(
     environment: RelayEnvironment,
@@ -228,10 +243,12 @@ public fun <TData> commitMutationDisposable(
  * relay-runtime's `requestSubscription(environment, config): Disposable`.
  * [onNext] receives parsed data, or `null` for a data-less payload without
  * errors (e.g. a keepalive), which the [Flow] variant drops. A payload with
- * GraphQL `errors` publishes partial data, then terminates via [onError]
- * (no [onNext] for that payload) under the default
- * [GraphQLErrorPolicy.THROW]; under [GraphQLErrorPolicy.DELIVER] the
- * partial data reaches [onNext] and the subscription continues.
+ * GraphQL `errors` and partial data reaches [onNext] and the
+ * subscription continues under the default [GraphQLErrorPolicy.DELIVER]
+ * (loop6 L6-10); under opt-in [GraphQLErrorPolicy.THROW] it publishes
+ * the partial data, then terminates via [onError] (no [onNext] for
+ * that payload). Errors without data terminate via [onError] either
+ * way.
  * [onCompleted] fires when the subscription
  * completes normally. Disposing cancels collection; neither [onError] nor
  * [onCompleted] fires for disposal.
@@ -294,3 +311,89 @@ public fun <TData> readClientQuery(
     }
     return query.parseData(snapshot.data ?: emptyMap())
 }
+
+// --- Typed-variables overloads (loop6 L6-2) ---
+//
+// Each overload requires the generated `Variables` bound to the exact
+// operation type (`RelayVariables<TQuery>` etc.) and delegates to the
+// Map overload above with `variables.toVariablesMap()`. The Map
+// overloads remain for dynamic variables and are not deprecated.
+
+/** Typed-variables [fetchQuery]; see [RelayVariables]. */
+public suspend fun <TData, TQuery : RelayQuery<TData>> fetchQuery(
+    environment: RelayEnvironment,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+): TData = fetchQuery(environment, query, variables.toVariablesMap(), fetchPolicy)
+
+/** Typed-variables [fetchQueryFlow]; see [RelayVariables]. */
+public fun <TData, TQuery : RelayQuery<TData>> fetchQueryFlow(
+    environment: RelayEnvironment,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+): Flow<TData> = fetchQueryFlow(environment, query, variables.toVariablesMap(), fetchPolicy)
+
+/** Typed-variables [commitMutation]; see [RelayVariables]. */
+public suspend fun <TData, TMutation : RelayMutation<TData>> commitMutation(
+    environment: RelayEnvironment,
+    mutation: TMutation,
+    variables: RelayVariables<TMutation>,
+    optimisticResponse: Map<String, Any?>? = null,
+    optimisticUpdater: ((RecordSourceProxy) -> Unit)? = null,
+    updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
+): TData? = commitMutation(
+    environment, mutation, variables.toVariablesMap(),
+    optimisticResponse, optimisticUpdater, updater,
+)
+
+/** Typed-variables [commitMutationDisposable]; see [RelayVariables]. */
+public fun <TData, TMutation : RelayMutation<TData>> commitMutationDisposable(
+    environment: RelayEnvironment,
+    scope: kotlinx.coroutines.CoroutineScope,
+    mutation: TMutation,
+    variables: RelayVariables<TMutation>,
+    optimisticResponse: Map<String, Any?>? = null,
+    optimisticUpdater: ((RecordSourceProxy) -> Unit)? = null,
+    updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
+    onCompleted: ((TData?) -> Unit)? = null,
+    onError: ((Throwable) -> Unit)? = null,
+    onCompletedWithErrors: ((TData?, List<GraphQLError>) -> Unit)? = null,
+): io.relaykotlin.runtime.store.Disposable = commitMutationDisposable(
+    environment, scope, mutation, variables.toVariablesMap(),
+    optimisticResponse, optimisticUpdater, updater,
+    onCompleted, onError, onCompletedWithErrors,
+)
+
+/** Typed-variables [requestSubscription]; see [RelayVariables]. */
+public fun <TData, TSubscription : RelaySubscription<TData>> requestSubscription(
+    environment: RelayEnvironment,
+    subscription: TSubscription,
+    variables: RelayVariables<TSubscription>,
+    updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
+): Flow<TData> = requestSubscription(
+    environment, subscription, variables.toVariablesMap(), updater,
+)
+
+/** Typed-variables [requestSubscriptionDisposable]; see [RelayVariables]. */
+public fun <TData, TSubscription : RelaySubscription<TData>> requestSubscriptionDisposable(
+    environment: RelayEnvironment,
+    scope: kotlinx.coroutines.CoroutineScope,
+    subscription: TSubscription,
+    variables: RelayVariables<TSubscription>,
+    updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
+    onNext: ((TData?) -> Unit)? = null,
+    onError: ((Throwable) -> Unit)? = null,
+    onCompleted: (() -> Unit)? = null,
+): io.relaykotlin.runtime.store.Disposable = requestSubscriptionDisposable(
+    environment, scope, subscription, variables.toVariablesMap(),
+    updater, onNext, onError, onCompleted,
+)
+
+/** Typed-variables [readClientQuery]; see [RelayVariables]. */
+public fun <TData, TQuery : RelayQuery<TData>> readClientQuery(
+    environment: RelayEnvironment,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+): TData = readClientQuery(environment, query, variables.toVariablesMap())

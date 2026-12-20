@@ -3,6 +3,7 @@ package io.relaykotlin.runtime.environment
 import io.relaykotlin.runtime.RelayInternalApi
 import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.Disposable
 import io.relaykotlin.runtime.store.OperationDescriptor
@@ -41,8 +42,9 @@ public class PreloadedQuery<TData>(
     /**
      * Suspends until the preload fetch completes (no-op if none was
      * started) and returns the GraphQL `errors` delivered with its data
-     * under `GraphQLErrorPolicy.DELIVER` (loop5 L5-8); empty otherwise.
-     * Under THROW the fetch failure is thrown here instead.
+     * under `GraphQLErrorPolicy.DELIVER` (the default since loop6
+     * L6-10); empty for error-free fetches. Under opt-in THROW (or for
+     * errors without data) the fetch failure is thrown here instead.
      */
     @OptIn(RelayInternalApi::class)
     public suspend fun awaitFetch(): List<GraphQLError> =
@@ -95,7 +97,10 @@ public fun <TData> loadQuery(
     }
     val deferred = if (shouldFetch) {
         scope.async {
-            environment.execute(query.request, variables).errors.orEmpty()
+            val errors = environment.execute(query.request, variables).errors.orEmpty()
+            // Client edges selected directly on the query (loop6 L6-1).
+            environment.fetchMissingClientEdges(operation)
+            errors
         }
     } else {
         null
@@ -123,3 +128,21 @@ public fun <TData> loadQuery(
     }
     return preloaded
 }
+
+/**
+ * Typed-variables [loadQuery] (loop6 L6-2): [variables] must be the
+ * generated `Variables` bound to [query]'s exact type. Delegates to the
+ * Map overload; see [RelayVariables].
+ */
+public fun <TData, TQuery : RelayQuery<TData>> loadQuery(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    enableDirectiveLivePolling: Boolean = true,
+    onDirectiveError: ((Throwable) -> Unit)? = null,
+): PreloadedQuery<TData> = loadQuery(
+    environment, scope, query, variables.toVariablesMap(), fetchPolicy,
+    enableDirectiveLivePolling, onDirectiveError,
+)

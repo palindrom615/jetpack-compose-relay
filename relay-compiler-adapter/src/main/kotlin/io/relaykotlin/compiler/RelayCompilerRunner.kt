@@ -195,8 +195,20 @@ public class RelayCompilerRunner(
             }
             sources.flatMap { RelayResolverDocblocks.parse(it.readText()) }
         }
-        if (resolverDefs.isNotEmpty()) {
-            schema = (schema ?: GraphQLSchema()).withResolverFields(resolverDefs)
+        val resolverTypeDefs = resolverSourceFiles.flatMap { file ->
+            val sources = if (file.isDirectory) {
+                file.walkTopDown().filter {
+                    it.isFile && (it.name.endsWith(".js") || it.name.endsWith(".ts") ||
+                        it.name.endsWith(".tsx") || it.name.endsWith(".jsx"))
+                }.sortedBy { it.path }.toList()
+            } else {
+                listOf(file).filter { it.exists() }
+            }
+            sources.flatMap { RelayResolverDocblocks.parseTypes(it.readText()) }
+        }
+        if (resolverDefs.isNotEmpty() || resolverTypeDefs.isNotEmpty()) {
+            schema = (schema ?: GraphQLSchema())
+                .withResolverFields(resolverDefs, resolverTypeDefs)
         }
         if (schema != null && (schema.enums.isNotEmpty() || schema.inputs.isNotEmpty() || schema.possibleTypes.isNotEmpty())) {
             val schemaTypesFile = File(packageDir, "RelaySchemaTypes.kt")
@@ -267,6 +279,16 @@ public class RelayCompilerRunner(
                     }
                     is io.relaykotlin.runtime.query.ReaderSelection.InlineFragment ->
                         walk(sel.selections, sel.type)
+                    is io.relaykotlin.runtime.query.ReaderSelection.ClientEdgeToClientObject ->
+                        walk(
+                            sel.linkedField.selections,
+                            sel.concreteType ?: sel.linkedField.concreteType ?: parentType,
+                        )
+                    is io.relaykotlin.runtime.query.ReaderSelection.ClientEdgeToServerObject ->
+                        walk(
+                            sel.linkedField.selections,
+                            sel.linkedField.concreteType ?: parentType,
+                        )
                     is io.relaykotlin.runtime.query.ReaderSelection.Condition ->
                         walk(sel.selections, parentType)
                     is io.relaykotlin.runtime.query.ReaderSelection.ClientExtension ->

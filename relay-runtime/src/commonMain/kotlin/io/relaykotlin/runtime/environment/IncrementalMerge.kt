@@ -291,11 +291,13 @@ internal class IncrementalMerger(
                                     currentID = record.getLinkedRecordId(key) ?: return null
                                     selections = emptyList()
                                 }
-                                is RecordValue.LinkedRecordListRef -> {
+                                is RecordValue.LinkedRecordListRef,
+                                is RecordValue.WeakLinkedRecordListRef,
+                                -> {
                                     pendingList = PendingList(
                                         parentID = currentID,
                                         storageKey = key,
-                                        ids = value.dataIds,
+                                        ids = record.getLinkedRecordIds(key).orEmpty(),
                                         selections = emptyList(),
                                         concreteType = null,
                                     )
@@ -556,6 +558,8 @@ internal class IncrementalMerger(
                     is NormalizationSelection.Stream -> visit(selection.selections)
                     is NormalizationSelection.RelayResolver ->
                         selection.fragment?.let { visit(it.selections) }
+                    is NormalizationSelection.ClientEdgeToClientObject ->
+                        selection.backingField.fragment?.let { visit(it.selections) }
                     is NormalizationSelection.ClientExtension -> Unit
                     else -> out.add(selection)
                 }
@@ -686,6 +690,8 @@ internal fun operationHasIncremental(request: ConcreteRequest): Boolean {
                 is NormalizationSelection.ClientExtension -> visit(selection.selections)
                 is NormalizationSelection.RelayResolver ->
                     selection.fragment?.let { visit(it.selections) } ?: false
+                is NormalizationSelection.ClientEdgeToClientObject ->
+                    selection.backingField.fragment?.let { visit(it.selections) } ?: false
                 else -> false
             }
         }

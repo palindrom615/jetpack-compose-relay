@@ -3,6 +3,7 @@
 package io.relaykotlin.runtime.store
 
 import io.relaykotlin.runtime.RelayInternalApi
+import io.relaykotlin.runtime.environment.RelayLogger
 import io.relaykotlin.runtime.network.currentTimeMillis
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.NormalizationArgument
@@ -160,11 +161,14 @@ public class RelayStore(
 
     /** [lookup] plus the [changeVersion] the snapshot was read at, atomically. */
     @RelayInternalApi
-    public fun lookupWithVersion(selector: SingularReaderSelector): Pair<Snapshot, Long> =
-        lock.withLock {
-            RelayReader(currentSource(), missingFieldHandlers, relayResolvers)
-                .read(selector) to changeVersionCounter
+    public fun lookupWithVersion(selector: SingularReaderSelector): Pair<Snapshot, Long> {
+        val (result, callbacks) = lock.withLock {
+            val (snapshot, pending) = readLocked(selector)
+            (snapshot to changeVersionCounter) to pending
         }
+        callbacks.forEach { (cb, snap) -> cb(snap) }
+        return result
+    }
     private var globalInvalidatedAt: Long = -1L
     private val recordPublishedEpoch = mutableMapOf<DataID, Long>()
 
@@ -185,6 +189,14 @@ public class RelayStore(
      */
     internal var onStorePublish: ((recordCount: Int) -> Unit)? = null
     internal var onGcCompleted: ((remainingRecords: Int) -> Unit)? = null
+
+    /**
+     * Logger handed to every [RelayReader] this store creates, for
+     * `@required(action: LOG)` events (loop6 L6-5). Wired by
+     * `RelayEnvironment` alongside the hooks above; last environment
+     * sharing the store wins.
+     */
+    internal var relayLogger: RelayLogger? = null
 
     private fun emitStorePublish(recordCount: Int) {
         if (recordCount > 0) runCatching { onStorePublish?.invoke(recordCount) }
@@ -509,8 +521,88 @@ public class RelayStore(
         return updatedIDs
     }
 
-    public fun lookup(selector: SingularReaderSelector): Snapshot = lock.withLock {
-        RelayReader(currentSource(), missingFieldHandlers, relayResolvers).read(selector)
+    public fun lookup(selector: SingularReaderSelector): Snapshot {
+        val (snapshot, callbacks) = lock.withLock { readLocked(selector) }
+        callbacks.forEach { (cb, snap) -> cb(snap) }
+        return snapshot
+    }
+
+    /**
+     * Reader over the current source with the client-edge
+     * materialization sink installed (loop6 L6-1): weak/strong client
+     * records produced by a read are persisted (into the optimistic
+     * overlay when one is active, else the base source) so fragment
+     * refs to them resolve in later reads, and changed client records
+     * are collected into [materializedChanged] for notification.
+     * Caller must hold [lock].
+     */
+    private fun readerLocked(
+        source: RecordSource,
+        materializedChanged: MutableSet<DataID>,
+    ): RelayReader {
+        val reader = RelayReader(source, missingFieldHandlers, relayResolvers, relayLogger)
+        reader.materializationSink = { materializations ->
+            applyMaterializationsLocked(source, materializations, materializedChanged)
+        }
+        return reader
+    }
+
+    private fun applyMaterializationsLocked(
+        source: RecordSource,
+        materializations: List<ClientEdgeMaterialization>,
+        changed: MutableSet<DataID>,
+    ) {
+        for (materialization in materializations) {
+            for (record in materialization.records) {
+                val existing = source.getForWrite(record.id)
+                if (existing == null) {
+                    source.set(record.id, record.copyDeep())
+                    changed.add(record.id)
+                    if (source === baseSource) {
+                        recordPublishedEpoch[record.id] = globalEpoch
+                    }
+                } else if (existing.typename != record.typename ||
+                    existing.fields != record.fields
+                ) {
+                    val copy = record.copyDeep()
+                    existing.fields.clear()
+                    existing.fields.putAll(copy.fields)
+                    changed.add(record.id)
+                    if (source === baseSource) {
+                        recordPublishedEpoch[record.id] = globalEpoch
+                    }
+                }
+            }
+            val parent = source.getForWrite(materialization.parentID)
+            if (parent != null &&
+                parent.fields[materialization.parentStorageKey] != materialization.parentRef
+            ) {
+                parent.fields[materialization.parentStorageKey] = materialization.parentRef
+                changed.add(materialization.parentID)
+            }
+        }
+        if (changed.isNotEmpty() && source === baseSource) {
+            changeVersionCounter++
+        }
+    }
+
+    /**
+     * [lookup] under [lock], plus notifications for subscribers whose
+     * seen records changed because the read materialized/updated a
+     * client-edge record (e.g. a fragment subscribed on a weak record
+     * whose model changed). Caller fires callbacks outside [lock].
+     */
+    private fun readLocked(
+        selector: SingularReaderSelector,
+    ): Pair<Snapshot, List<Pair<(Snapshot) -> Unit, Snapshot>>> {
+        val changed = mutableSetOf<DataID>()
+        val snapshot = readerLocked(currentSource(), changed).read(selector)
+        val callbacks = if (changed.isEmpty()) {
+            emptyList()
+        } else {
+            collectNotificationsLocked(changed)
+        }
+        return snapshot to callbacks
     }
 
     public fun check(operation: OperationDescriptor): Availability =
@@ -524,10 +616,29 @@ public class RelayStore(
     @RelayInternalApi
     public fun checkAndLookup(
         operation: OperationDescriptor,
-    ): Pair<Availability, Snapshot> = lock.withLock {
-        val source = currentSource()
-        val snapshot = RelayReader(source, missingFieldHandlers, relayResolvers)
-            .read(operation.root)
+    ): Pair<Availability, Snapshot> {
+        val (result, callbacks) = lock.withLock {
+            val source = currentSource()
+            val materializedChanged = mutableSetOf<DataID>()
+            val snapshot = readerLocked(source, materializedChanged)
+                .read(operation.root)
+            val availability = checkAvailabilityLocked(operation, source, snapshot)
+            val pending = if (materializedChanged.isEmpty()) {
+                emptyList()
+            } else {
+                collectNotificationsLocked(materializedChanged)
+            }
+            (availability to snapshot) to pending
+        }
+        callbacks.forEach { (cb, snap) -> cb(snap) }
+        return result
+    }
+
+    private fun checkAvailabilityLocked(
+        operation: OperationDescriptor,
+        source: RecordSource,
+        snapshot: Snapshot,
+    ): Availability {
         val seenRecords = snapshot.seenRecords.toMutableSet()
         var missing = snapshot.isMissingData || snapshot.data == null
         if (operation.request.operation.selections.isNotEmpty()) {
@@ -545,21 +656,21 @@ public class RelayStore(
             ) || missing
         }
         if (missing) {
-            return@withLock Availability.MISSING to snapshot
+            return Availability.MISSING
         }
         for (id in seenRecords) {
             val rec = source.get(id)
             if (rec?.getScalar(INVALIDATED_AT_KEY) == true) {
-                return@withLock Availability.STALE to snapshot
+                return Availability.STALE
             }
             if (globalInvalidatedAt >= 0L) {
                 val pubEpoch = recordPublishedEpoch[id] ?: -1L
                 if (pubEpoch <= globalInvalidatedAt) {
-                    return@withLock Availability.STALE to snapshot
+                    return Availability.STALE
                 }
             }
         }
-        Availability.AVAILABLE to snapshot
+        return Availability.AVAILABLE
     }
 
     public fun subscribe(snapshot: Snapshot, callback: (Snapshot) -> Unit): Disposable {
@@ -939,8 +1050,23 @@ public class RelayStore(
                 is NormalizationSelection.ClientExtension -> Unit
                 is NormalizationSelection.RelayResolver -> {
                     // Resolver value is computed at read; only its root
-                    // fragment selections can be missing.
+                    // fragment selections can be missing. This also
+                    // covers client edges to server types, whose backing
+                    // field is a plain RelayResolver here: the target
+                    // record's availability is a reader concern
+                    // (missingClientEdges), not operation availability.
                     val frag = selection.fragment
+                    if (frag != null && checkNormalizationSelections(
+                            source, dataID, frag.selections, variables, seenRecords,
+                        )
+                    ) {
+                        missing = true
+                    }
+                }
+                is NormalizationSelection.ClientEdgeToClientObject -> {
+                    // Only the backing field's root fragment can be
+                    // missing; linked sub-selections are client-only.
+                    val frag = selection.backingField.fragment
                     if (frag != null && checkNormalizationSelections(
                             source, dataID, frag.selections, variables, seenRecords,
                         )
@@ -1043,10 +1169,53 @@ public class RelayStore(
                 }
                 is NormalizationSelection.ClientExtension ->
                     markNormalizationSelections(dataID, selection.selections, variables, reachable)
-                is NormalizationSelection.RelayResolver ->
+                is NormalizationSelection.RelayResolver -> {
                     selection.fragment?.let {
                         markNormalizationSelections(dataID, it.selections, variables, reachable)
                     }
+                    // Client edge to a server type: retain the target
+                    // record the reader materialized a weak ref to
+                    // ($r:<storageKey>), so a retained operation does
+                    // not lose its edge target to GC (loop6 L6-1).
+                    val key = selection.storageKey ?: StorageKey.format(
+                        selection.name,
+                        resolveNormalizationArgs(selection.args, variables),
+                    )
+                    record.getLinkedRecordId("\$r:$key")?.let { targetID ->
+                        if (baseSource.get(targetID) != null) reachable.add(targetID)
+                    }
+                }
+                is NormalizationSelection.ClientEdgeToClientObject -> {
+                    selection.backingField.fragment?.let {
+                        markNormalizationSelections(dataID, it.selections, variables, reachable)
+                    }
+                    // Retain materialized client records reachable
+                    // through the weak $r: ref, marking their linked
+                    // sub-selections (nested client edges included).
+                    val linked = selection.linkedField
+                    val key = linked.storageKey ?: StorageKey.format(
+                        linked.name,
+                        resolveNormalizationArgs(
+                            linked.args.ifEmpty { selection.backingField.args },
+                            variables,
+                        ),
+                    )
+                    if (linked.plural) {
+                        for (childID in record.getLinkedRecordIds("\$r:$key").orEmpty()) {
+                            if (childID != null) {
+                                markNormalizationSelections(
+                                    childID, linked.selections, variables, reachable,
+                                )
+                            }
+                        }
+                    } else {
+                        record.getLinkedRecordId("\$r:$key")?.let { childID ->
+                            markNormalizationSelections(
+                                childID, linked.selections, variables, reachable,
+                            )
+                        }
+                    }
+                }
                 is NormalizationSelection.ScalarHandle -> Unit
                 is NormalizationSelection.Defer ->
                     markNormalizationSelections(dataID, selection.selections, variables, reachable)
@@ -1082,6 +1251,7 @@ public class RelayStore(
                     is RecordValue.ScalarValue -> Unit
                     // Weak refs do not mark their target (loop2 L2-5).
                     is RecordValue.WeakLinkedRecordRef -> Unit
+                    is RecordValue.WeakLinkedRecordListRef -> Unit
                 }
             }
         }
@@ -1251,6 +1421,7 @@ public class RelayStore(
         is RecordValue.LinkedRecordRef -> this
         is RecordValue.LinkedRecordListRef -> RecordValue.LinkedRecordListRef(dataIds.toList())
         is RecordValue.WeakLinkedRecordRef -> this
+        is RecordValue.WeakLinkedRecordListRef -> RecordValue.WeakLinkedRecordListRef(dataIds.toList())
     }
 
     private fun RecordValue.isNullValue(): Boolean = when (this) {
@@ -1258,37 +1429,48 @@ public class RelayStore(
         is RecordValue.LinkedRecordRef -> dataId == null
         is RecordValue.LinkedRecordListRef -> false
         is RecordValue.WeakLinkedRecordRef -> dataId == null
+        is RecordValue.WeakLinkedRecordListRef -> false
     }
 
     private fun collectNotificationsLocked(updatedIDs: Set<DataID>): List<Pair<(Snapshot) -> Unit, Snapshot>> {
         if (updatedIDs.isEmpty() || subscribers.isEmpty()) return emptyList()
-        val affected = mutableSetOf<Subscription>()
-        for (id in updatedIDs) {
-            subscribersByRecord[id]?.let { affected.addAll(it) }
-        }
-        if (affected.isEmpty()) return emptyList()
-        val source = currentSource()
-        val reader = RelayReader(source, missingFieldHandlers, relayResolvers)
-        val pending = mutableListOf<Pair<(Snapshot) -> Unit, Snapshot>>()
-        for (sub in affected) {
-            val rawNext = reader.read(sub.snapshot.selector)
-            @Suppress("UNCHECKED_CAST")
-            val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
-            val next = rawNext.copy(data = recycledData)
-            updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
-            if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
-                sub.snapshot = next
-                pending.add(sub.callback to next)
+        val pending = linkedMapOf<Subscription, Snapshot>()
+        var queue: Set<DataID> = updatedIDs
+        // Re-reading a subscriber can materialize/update a client-edge
+        // record (loop6 L6-1), which can affect other subscribers
+        // (e.g. a fragment on the weak record): loop until a round
+        // materializes nothing new, capped so an impure resolver that
+        // returns a different model on every read cannot spin forever.
+        var rounds = 0
+        while (queue.isNotEmpty() && rounds < 10) {
+            rounds++
+            val affected = mutableSetOf<Subscription>()
+            for (id in queue) {
+                subscribersByRecord[id]?.let { affected.addAll(it) }
             }
+            if (affected.isEmpty()) break
+            val materializedChanged = mutableSetOf<DataID>()
+            val reader = readerLocked(currentSource(), materializedChanged)
+            for (sub in affected) {
+                val rawNext = reader.read(sub.snapshot.selector)
+                @Suppress("UNCHECKED_CAST")
+                val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
+                val next = rawNext.copy(data = recycledData)
+                updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
+                if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
+                    sub.snapshot = next
+                    pending[sub] = next
+                }
+            }
+            queue = materializedChanged
         }
-        return pending
+        return pending.entries.map { (sub, snap) -> sub.callback to snap }
     }
 
     /** Re-reads every subscriber; caller holds [lock], callbacks fire outside it. */
     private fun collectAllNotificationsLocked(): List<Pair<(Snapshot) -> Unit, Snapshot>> {
         if (subscribers.isEmpty()) return emptyList()
-        val source = currentSource()
-        val reader = RelayReader(source, missingFieldHandlers, relayResolvers)
+        val reader = readerLocked(currentSource(), mutableSetOf())
         val pending = mutableListOf<Pair<(Snapshot) -> Unit, Snapshot>>()
         for (sub in subscribers.toList()) {
             val rawNext = reader.read(sub.snapshot.selector)

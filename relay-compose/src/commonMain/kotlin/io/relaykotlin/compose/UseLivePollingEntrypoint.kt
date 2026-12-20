@@ -10,11 +10,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.PreloadedEntryPoint
+import io.relaykotlin.runtime.environment.PreloadedTypedEntryPoint
 import io.relaykotlin.runtime.environment.RelayEntryPoint
+import io.relaykotlin.runtime.environment.TypedRelayEntryPoint
 import io.relaykotlin.runtime.environment.preloadEntryPoint
+import io.relaykotlin.runtime.environment.preloadTypedEntryPoint
 import io.relaykotlin.runtime.environment.startLiveQuery
 import io.relaykotlin.runtime.environment.startPollingQuery
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
 
 /**
  * `@client_polling(interval)` equivalent (parity item 17): loads [query]
@@ -147,4 +151,93 @@ public fun <TProps> EntryPointContainer(
     content: @Composable (queries: Map<String, PreloadedQuery<*>>, props: TProps) -> Unit,
 ) {
     content(preloadedEntryPoint.queries, preloadedEntryPoint.props)
+}
+
+/** Typed-variables [usePollingQuery] (loop6 L6-2); see [RelayVariables]. */
+@Composable
+public fun <TData, TQuery : RelayQuery<TData>> usePollingQuery(
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    intervalMs: Long,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onPollError: ((Throwable) -> Unit)? = null,
+): QueryResult<TData> = usePollingQuery(
+    query, variables.toVariablesMap(), intervalMs, fetchPolicy, onPollError,
+)
+
+/** Typed-variables [useLiveQuery] (loop6 L6-2); see [RelayVariables]. */
+@Composable
+public fun <TData, TQuery : RelayQuery<TData>> useLiveQuery(
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onLiveError: ((Throwable) -> Unit)? = null,
+): QueryResult<TData> = useLiveQuery(
+    query, variables.toVariablesMap(), fetchPolicy, onLiveError,
+)
+
+/** Loader returned by [useTypedEntryPointLoader]. */
+public class TypedEntryPointLoader<TProps, TQueries, TExtraProps>(
+    public val preloadedEntryPoint: PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>?,
+    public val loadEntryPoint: (props: TProps) -> Unit,
+    public val disposeEntryPoint: () -> Unit,
+)
+
+/**
+ * Typed counterpart of [useEntryPointLoader] (loop6 L6-9b): preloads a
+ * [TypedRelayEntryPoint]'s queries on demand, disposing the previous
+ * preload when loading again and the active preload on unmount. The
+ * preloaded queries/extra props keep their app-chosen types — no
+ * string keys or unchecked casts at the render site.
+ */
+@Composable
+public fun <TProps, TQueries, TExtraProps> useTypedEntryPointLoader(
+    entryPoint: TypedRelayEntryPoint<TProps, TQueries, TExtraProps>,
+): TypedEntryPointLoader<TProps, TQueries, TExtraProps> {
+    val environment = useRelayEnvironment()
+    val scope = rememberCoroutineScope()
+    var preloaded by remember(entryPoint) {
+        mutableStateOf<PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>?>(null)
+    }
+    val holder = remember(entryPoint) {
+        object { var ref: PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>? = null }
+    }
+    DisposableEffect(entryPoint) {
+        onDispose { holder.ref?.dispose() }
+    }
+    val load: (TProps) -> Unit = remember(environment, entryPoint) {
+        { props ->
+            holder.ref?.dispose()
+            val next = preloadTypedEntryPoint(environment, scope, entryPoint, props)
+            holder.ref = next
+            preloaded = next
+        }
+    }
+    val dispose: () -> Unit = remember(entryPoint) {
+        {
+            holder.ref?.dispose()
+            holder.ref = null
+            preloaded = null
+        }
+    }
+    return TypedEntryPointLoader(preloaded, load, dispose)
+}
+
+/**
+ * Typed counterpart of [EntryPointContainer] (loop6 L6-9b): renders
+ * [content] with the preloaded entrypoint's typed queries, extra
+ * props, and props. Disposal is owned by whoever preloaded
+ * ([useTypedEntryPointLoader] disposes on unmount / reload), not by
+ * the container.
+ */
+@Composable
+public fun <TProps, TQueries, TExtraProps> TypedEntryPointContainer(
+    preloadedEntryPoint: PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>,
+    content: @Composable (
+        queries: TQueries,
+        extraProps: TExtraProps,
+        props: TProps,
+    ) -> Unit,
+) {
+    content(preloadedEntryPoint.queries, preloadedEntryPoint.extraProps, preloadedEntryPoint.props)
 }

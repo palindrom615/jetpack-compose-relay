@@ -54,6 +54,12 @@ public object RelayStorePersistence {
                         is RecordValue.WeakLinkedRecordRef -> JsonObject(
                             mapOf("k" to JsonPrimitive("w"), "v" to (v.dataId?.let { JsonPrimitive(it) } ?: JsonNull)),
                         )
+                        is RecordValue.WeakLinkedRecordListRef -> JsonObject(
+                            mapOf(
+                                "k" to JsonPrimitive("wl"),
+                                "v" to JsonArray(v.dataIds.map { it?.let { idStr -> JsonPrimitive(idStr) } ?: JsonNull }),
+                            ),
+                        )
                         is RecordValue.LinkedRecordListRef -> JsonObject(
                             mapOf(
                                 "k" to JsonPrimitive("l"),
@@ -131,6 +137,9 @@ public object RelayStorePersistence {
                     )
                     "w" -> RecordValue.WeakLinkedRecordRef(
                         rawVal.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+                    )
+                    "wl" -> RecordValue.WeakLinkedRecordListRef(
+                        rawVal.jsonArray.map { it.takeUnless { x -> x is JsonNull }?.jsonPrimitive?.content },
                     )
                     "l" -> RecordValue.LinkedRecordListRef(
                         rawVal.jsonArray.map { it.takeUnless { x -> x is JsonNull }?.jsonPrimitive?.content },

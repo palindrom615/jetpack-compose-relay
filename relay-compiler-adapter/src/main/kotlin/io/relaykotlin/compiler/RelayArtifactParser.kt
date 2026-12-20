@@ -15,6 +15,7 @@ import io.relaykotlin.runtime.query.ReaderArgument
 import io.relaykotlin.runtime.query.ReaderArgumentDefinition
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.ResolverNormalizationInfo
 import io.relaykotlin.runtime.query.RequestMetadata
 import io.relaykotlin.runtime.query.RequestParameters
 import io.relaykotlin.runtime.query.RequiredAction
@@ -268,11 +269,19 @@ public object RelayArtifactParser {
         val selections = obj.optArray("selections").map {
             parseReaderSelection(it, "fragment '$name'")
         }
+        // `@throwOnFieldError` on the query/fragment definition lowers
+        // to fragment metadata (loop6 L6-4, verified against
+        // relay-compiler 21.0.1); other metadata keys are modeled
+        // elsewhere (refetch/plural/inline) or ignored.
+        val throwOnFieldError = obj["metadata"]?.takeUnless { it is JsonNull }
+            ?.jsonObject?.get("throwOnFieldError")
+            ?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false
         return ReaderFragment(
             name = name,
             type = type,
             argumentDefinitions = argDefs,
             selections = selections,
+            throwOnFieldError = throwOnFieldError,
         )
     }
 
@@ -319,7 +328,15 @@ public object RelayArtifactParser {
                     "THROW" -> RequiredAction.THROW
                     "LOG" -> RequiredAction.LOG
                     "NONE", null -> RequiredAction.NONE
-                    else -> error("Unknown RequiredField action '$raw' in $ctx (supported: THROW, LOG, NONE)")
+                    // relay-compiler 21.0.1 RequiredFieldAction value
+                    // that bypasses semantic-nullability validation;
+                    // runtime behavior is identical to THROW (loop6 L6-5).
+                    "DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD" ->
+                        RequiredAction.DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD
+                    else -> error(
+                        "Unknown RequiredField action '$raw' in $ctx (supported: THROW, LOG, NONE, " +
+                            "DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD)",
+                    )
                 }
                 ReaderSelection.RequiredField(
                     field = parseReaderSelection(obj.reqObject("field", "RequiredField in $ctx"), ctx),
@@ -343,30 +360,80 @@ public object RelayArtifactParser {
                     parseReaderSelection(it, "$ctx > ClientExtension")
                 },
             )
-            "RelayResolver" -> {
-                // Real compiler shape: fragment is a FragmentSpread naming
-                // the root fragment; resolverModule is
-                // require('<module>').<export>, reduced by the extractor to
-                // "<Module>.<export>". Hand-written artifacts may inline a
-                // full Fragment instead.
-                val fragObj = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject
-                val fragKind = fragObj?.optString("kind")
-                ReaderSelection.RelayResolver(
-                    name = obj.reqString("name", "RelayResolver in $ctx"),
-                    alias = obj.optString("alias"),
-                    fragment = if (fragKind == "Fragment") {
-                        parseReaderFragment(fragObj, "RelayResolver fragment in $ctx")
-                    } else {
-                        null
+            "RelayResolver" -> parseReaderRelayResolver(obj, ctx)
+            "ClientEdgeToClientObject" -> {
+                // Object-returning resolver with sub-selections to a
+                // client type (loop6 L6-1). modelResolvers maps concrete
+                // type -> __relay_model_instance RelayResolver (strong
+                // types; null for @weak). serverObjectOperations is
+                // null in relay-compiler 21.0.1 output; when present it
+                // is a list of require(...) operation references, kept
+                // by name (generated code resolves client-edge
+                // operations from the artifact set).
+                val backing = parseReaderRelayResolver(
+                    obj.reqObject("backingField", "ClientEdgeToClientObject in $ctx"),
+                    "$ctx > ClientEdgeToClientObject backingField",
+                )
+                val linkedObj = obj.reqObject("linkedField", "ClientEdgeToClientObject in $ctx")
+                val linked = parseReaderSelection(linkedObj, "$ctx > ClientEdgeToClientObject")
+                    as? ReaderSelection.LinkedField
+                    ?: error(
+                        "ClientEdgeToClientObject linkedField in $ctx must be a LinkedField, " +
+                            "was '${linkedObj.optString("kind")}'",
+                    )
+                val modelResolvers = obj["modelResolvers"]
+                    ?.takeUnless { it is JsonNull }
+                    ?.jsonObject
+                    ?.mapValues { (type, resolverObj) ->
+                        parseReaderRelayResolver(
+                            resolverObj.jsonObject,
+                            "$ctx > ClientEdgeToClientObject modelResolvers[$type]",
+                        )
+                    }
+                    ?: emptyMap()
+                ReaderSelection.ClientEdgeToClientObject(
+                    backingField = backing,
+                    linkedField = linked,
+                    concreteType = obj.optString("concreteType") ?: linked.concreteType,
+                    modelResolvers = modelResolvers,
+                )
+            }
+            "ClientEdgeToServerObject" -> {
+                // Client edge to a server Node type (loop6 L6-1):
+                // operation is require('./ClientEdgeQuery_....graphql'),
+                // reduced by the extractor to the file name; generated
+                // code resolves it to the generated query object.
+                val backing = parseReaderRelayResolver(
+                    obj.reqObject("backingField", "ClientEdgeToServerObject in $ctx"),
+                    "$ctx > ClientEdgeToServerObject backingField",
+                )
+                val linkedObj = obj.reqObject("linkedField", "ClientEdgeToServerObject in $ctx")
+                val linked = parseReaderSelection(linkedObj, "$ctx > ClientEdgeToServerObject")
+                    as? ReaderSelection.LinkedField
+                    ?: error(
+                        "ClientEdgeToServerObject linkedField in $ctx must be a LinkedField, " +
+                            "was '${linkedObj.optString("kind")}'",
+                    )
+                val operationRef = obj["operation"]?.takeUnless { it is JsonNull }
+                val operationName = when (operationRef) {
+                    is JsonPrimitive -> operationRef.content
+                        .removeSuffix(".graphql")
+                        .substringAfterLast('/')
+                    is JsonObject -> operationRef.reqObject("params", "ClientEdgeToServerObject operation in $ctx")
+                        .reqString("name", "ClientEdgeToServerObject operation params in $ctx")
+                    null -> null
+                    else -> error(
+                        "ClientEdgeToServerObject operation in $ctx must be a require " +
+                            "reference or inline Request, was $operationRef",
+                    )
+                }
+                ReaderSelection.ClientEdgeToServerObject(
+                    backingField = backing,
+                    linkedField = linked,
+                    operation = (operationRef as? JsonObject)?.let {
+                        parseConcreteRequest(it)
                     },
-                    fragmentName = if (fragKind == "FragmentSpread") {
-                        fragObj.reqString("name", "RelayResolver fragment spread in $ctx")
-                    } else {
-                        null
-                    },
-                    args = obj.optArray("args").map { parseReaderArg(it, ctx) },
-                    resolverModule = obj.optString("resolverModule"),
-                    path = obj.optString("path"),
+                    operationName = operationName,
                 )
             }
             "InlineDataFragmentSpread" -> ReaderSelection.InlineDataFragmentSpread(
@@ -402,7 +469,7 @@ public object RelayArtifactParser {
                 "Unknown reader selection kind '$kind' in $ctx; refusing to silently drop it. " +
                     "Supported kinds: ScalarField, LinkedField, FragmentSpread, InlineFragment, " +
                     "Condition, RequiredField, CatchField, ClientExtension, RelayResolver, " +
-                    "InlineDataFragmentSpread",
+                    "ClientEdgeToClientObject, ClientEdgeToServerObject, InlineDataFragmentSpread",
             )
         }
     }
@@ -602,23 +669,23 @@ public object RelayArtifactParser {
                     parseNormSelection(it, "$ctx > ClientExtension")
                 },
             )
-            "RelayResolver" -> NormalizationSelection.RelayResolver(
-                name = obj.reqString("name", "RelayResolver in $ctx"),
-                alias = obj.optString("alias"),
-                args = obj.optArray("args").map { parseNormArg(it, ctx) },
-                storageKey = obj.optString("storageKey"),
-                fragment = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject?.let { frag ->
-                    val type = frag.reqString("type", "RelayResolver fragment in $ctx")
-                    NormalizationSelection.InlineFragment(
-                        type = type,
-                        selections = frag.optArray("selections").map {
-                            parseNormSelection(it, "$ctx > RelayResolver fragment")
-                        },
-                        abstractKey = frag.optString("abstractKey"),
+            "RelayResolver" -> parseNormRelayResolver(obj, ctx)
+            "ClientEdgeToClientObject" -> {
+                val backingObj = obj.reqObject("backingField", "ClientEdgeToClientObject in $ctx")
+                val linkedObj = obj.reqObject("linkedField", "ClientEdgeToClientObject in $ctx")
+                val linked = parseNormSelection(linkedObj, "$ctx > ClientEdgeToClientObject")
+                    as? NormalizationSelection.LinkedField
+                    ?: error(
+                        "ClientEdgeToClientObject linkedField in $ctx must be a LinkedField, " +
+                            "was '${linkedObj.optString("kind")}'",
                     )
-                },
-                isOutputType = obj["isOutputType"]?.jsonPrimitive?.booleanOrNull ?: false,
-            )
+                NormalizationSelection.ClientEdgeToClientObject(
+                    backingField = parseNormRelayResolver(
+                        backingObj, "$ctx > ClientEdgeToClientObject backingField",
+                    ),
+                    linkedField = linked,
+                )
+            }
             "ScalarHandle" -> NormalizationSelection.ScalarHandle(
                 name = obj.reqString("name", "ScalarHandle in $ctx"),
                 alias = obj.optString("alias"),
@@ -645,10 +712,77 @@ public object RelayArtifactParser {
                 "Unknown normalization selection kind '$kind' in $ctx; refusing to silently drop it. " +
                     "Supported kinds: ScalarField, LinkedField, LinkedHandle, ScalarHandle, " +
                     "InlineFragment, TypeDiscriminator, Condition, ClientExtension, RelayResolver, " +
-                    "Defer, Stream",
+                    "ClientEdgeToClientObject, Defer, Stream",
             )
         }
     }
+
+    /**
+     * Real compiler RelayResolver shape: fragment is a FragmentSpread
+     * naming the root fragment (null for resolvers without fragment
+     * dependencies, e.g. Query.savedFilter); resolverModule is
+     * require('<module>').<export> — or, for fields/model resolvers on
+     * client types, a resolverDataInjector(...) call — reduced by the
+     * extractor to "<Module>.<export>". Hand-written artifacts may
+     * inline a full Fragment instead. Client-edge backing fields to
+     * `@weak` types additionally carry normalizationInfo.
+     */
+    private fun parseReaderRelayResolver(
+        obj: JsonObject,
+        ctx: String,
+    ): ReaderSelection.RelayResolver {
+        val fragObj = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject
+        val fragKind = fragObj?.optString("kind")
+        val normalizationInfo = obj["normalizationInfo"]
+            ?.takeUnless { it is JsonNull }
+            ?.jsonObject
+            ?.let { info ->
+                ResolverNormalizationInfo(
+                    kind = info.reqString("kind", "RelayResolver normalizationInfo in $ctx"),
+                    concreteType = info.optString("concreteType"),
+                    plural = info["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
+                )
+            }
+        return ReaderSelection.RelayResolver(
+            name = obj.reqString("name", "RelayResolver in $ctx"),
+            alias = obj.optString("alias"),
+            fragment = if (fragKind == "Fragment") {
+                parseReaderFragment(fragObj, "RelayResolver fragment in $ctx")
+            } else {
+                null
+            },
+            fragmentName = if (fragKind == "FragmentSpread") {
+                fragObj.reqString("name", "RelayResolver fragment spread in $ctx")
+            } else {
+                null
+            },
+            args = obj.optArray("args").map { parseReaderArg(it, ctx) },
+            resolverModule = obj.optString("resolverModule"),
+            path = obj.optString("path"),
+            normalizationInfo = normalizationInfo,
+        )
+    }
+
+    private fun parseNormRelayResolver(
+        obj: JsonObject,
+        ctx: String,
+    ): NormalizationSelection.RelayResolver = NormalizationSelection.RelayResolver(
+        name = obj.reqString("name", "RelayResolver in $ctx"),
+        alias = obj.optString("alias"),
+        args = obj.optArray("args").map { parseNormArg(it, ctx) },
+        storageKey = obj.optString("storageKey"),
+        fragment = obj["fragment"]?.takeUnless { it is JsonNull }?.jsonObject?.let { frag ->
+            val type = frag.reqString("type", "RelayResolver fragment in $ctx")
+            NormalizationSelection.InlineFragment(
+                type = type,
+                selections = frag.optArray("selections").map {
+                    parseNormSelection(it, "$ctx > RelayResolver fragment")
+                },
+                abstractKey = frag.optString("abstractKey"),
+            )
+        },
+        isOutputType = obj["isOutputType"]?.jsonPrimitive?.booleanOrNull ?: false,
+    )
 
     private fun parseNormArg(obj: JsonObject, ctx: String): NormalizationArgument {
         val name = obj.reqString("name", "argument in $ctx")

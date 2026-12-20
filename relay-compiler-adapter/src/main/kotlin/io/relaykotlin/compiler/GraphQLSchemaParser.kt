@@ -64,6 +64,27 @@ public data class GraphQLSchema(
      * contract of mapped types.
      */
     val scalarTypes: Map<String, String> = emptyMap(),
+    /**
+     * `@semanticNonNull` field annotations (loop6 L6-4): type name ->
+     * field name -> semantically-non-null levels (0 = the field itself,
+     * 1 = list elements, 2 = nested-list elements, ...; a bare
+     * `@semanticNonNull` means level 0). Preserved from SDL because
+     * relay-compiler 21.0.1 artifacts carry no per-field semantic
+     * nullability metadata — only the query/fragment-level
+     * `@throwOnFieldError` flag (`metadata.throwOnFieldError`), under
+     * which codegen types these levels as non-null, matching the
+     * compiler's TypeScript typegen.
+     */
+    val semanticNonNullLevels: Map<String, Map<String, Set<Int>>> = emptyMap(),
+    /**
+     * Fields annotated `@throwOnFieldError` in SDL (loop6 L6-4): type
+     * name -> field names. relay-compiler 21.0.1 defines the directive
+     * only on QUERY | FRAGMENT_DEFINITION and ignores field-definition
+     * usage; codegen preserves it onto the reader selection as a
+     * Kotlin-side extension so such fields throw on a stored field
+     * error instead of reading as null.
+     */
+    val throwOnFieldErrorFields: Map<String, Set<String>> = emptyMap(),
 ) {
     public fun resolveFieldType(parentType: String, fieldName: String): GraphQLTypeRef? {
         types[parentType]?.get(fieldName)?.let { return it }
@@ -82,6 +103,38 @@ public data class GraphQLSchema(
     }
 
     public fun isAbstract(typeName: String): Boolean = possibleTypes.containsKey(typeName)
+
+    /**
+     * `@semanticNonNull` levels for [parentType].[fieldName], falling
+     * back through implemented interfaces like [resolveFieldType];
+     * empty when the field is not annotated.
+     */
+    public fun semanticNonNullLevels(parentType: String, fieldName: String): Set<Int> {
+        semanticNonNullLevels[parentType]?.get(fieldName)?.let { return it }
+        val seen = mutableSetOf<String>()
+        val queue = ArrayDeque(interfaces[parentType].orEmpty())
+        while (queue.isNotEmpty()) {
+            val iface = queue.removeFirst()
+            if (!seen.add(iface)) continue
+            semanticNonNullLevels[iface]?.get(fieldName)?.let { return it }
+            queue.addAll(interfaces[iface].orEmpty())
+        }
+        return emptySet()
+    }
+
+    /** Whether SDL annotates [parentType].[fieldName] `@throwOnFieldError` (interface fallback included). */
+    public fun isThrowOnFieldErrorField(parentType: String, fieldName: String): Boolean {
+        if (fieldName in throwOnFieldErrorFields[parentType].orEmpty()) return true
+        val seen = mutableSetOf<String>()
+        val queue = ArrayDeque(interfaces[parentType].orEmpty())
+        while (queue.isNotEmpty()) {
+            val iface = queue.removeFirst()
+            if (!seen.add(iface)) continue
+            if (fieldName in throwOnFieldErrorFields[iface].orEmpty()) return true
+            queue.addAll(interfaces[iface].orEmpty())
+        }
+        return false
+    }
 }
 
 /**
@@ -94,7 +147,9 @@ public data class GraphQLSchema(
  * - enum values and input-object fields + defaults (generated types),
  * - custom scalar names, `implements` clauses and union members
  *   (abstract-type possible types),
- * - directive definitions (name -> locations) and root type names.
+ * - directive definitions (name -> locations) and root type names,
+ * - `@semanticNonNull(levels:)` and field-level `@throwOnFieldError`
+ *   field annotations (loop6 L6-4), which artifacts do not carry.
  *
  * Everything else in the SDL is parsed and skipped correctly rather than
  * modeled: descriptions (string and block-string, including ones containing
@@ -321,6 +376,8 @@ private class SdlParser(sdl: String) {
     private val directiveDefinitions = mutableMapOf<String, List<String>>()
     private val rootTypes = mutableMapOf<String, String>()
     private val fieldsWithRequiredArguments = mutableMapOf<String, MutableSet<String>>()
+    private val semanticNonNullLevels = mutableMapOf<String, MutableMap<String, Set<Int>>>()
+    private val throwOnFieldErrorFields = mutableMapOf<String, MutableSet<String>>()
 
     private fun peek(): SdlToken = tokens[pos]
     private fun next(): SdlToken = tokens[pos++]
@@ -431,7 +488,27 @@ private class SdlParser(sdl: String) {
             }
             expectPunct(':')
             fields[fieldName] = parseTypeRef()
-            skipDirectives()
+            // Preserve the directives codegen acts on (loop6 L6-4);
+            // everything else is parsed and skipped as before. A later
+            // `extend type` redeclaring the field without the directive
+            // clears the annotation, matching field-type replacement.
+            val directives = parseDirectives()
+            val semantic = directives.firstOrNull { it.first == "semanticNonNull" }
+            if (semantic != null) {
+                val levels = (semantic.second["levels"] as? List<*>)
+                    ?.mapNotNull { (it as? Number)?.toInt() }
+                    ?.toSet()
+                    ?: setOf(0)
+                semanticNonNullLevels.getOrPut(name) { mutableMapOf() }[fieldName] =
+                    levels.ifEmpty { setOf(0) }
+            } else {
+                semanticNonNullLevels[name]?.remove(fieldName)
+            }
+            if (directives.any { it.first == "throwOnFieldError" }) {
+                throwOnFieldErrorFields.getOrPut(name) { mutableSetOf() }.add(fieldName)
+            } else {
+                throwOnFieldErrorFields[name]?.remove(fieldName)
+            }
         }
         next() // }
     }
@@ -549,20 +626,29 @@ private class SdlParser(sdl: String) {
     }
 
     private fun skipDirectives() {
+        parseDirectives()
+    }
+
+    /** `@name(arg: value, ...) @other` — directive name -> argument values. */
+    private fun parseDirectives(): List<Pair<String, Map<String, Any?>>> {
+        val directives = mutableListOf<Pair<String, Map<String, Any?>>>()
         while (peekPunct('@')) {
             next()
-            expectName("a directive name after '@'")
+            val directiveName = expectName("a directive name after '@'")
+            val args = mutableMapOf<String, Any?>()
             if (peekPunct('(')) {
                 next()
                 while (!peekPunct(')')) {
                     if (peek() is SdlToken.End) fail("Unterminated directive arguments")
-                    expectName("a directive argument name")
+                    val argName = expectName("a directive argument name")
                     expectPunct(':')
-                    parseValue()
+                    args[argName] = parseValue()
                 }
                 next() // )
             }
+            directives.add(directiveName to args)
         }
+        return directives
     }
 
     private fun parseTypeRef(): GraphQLTypeRef {
@@ -666,6 +752,12 @@ private class SdlParser(sdl: String) {
             directiveDefinitions = directiveDefinitions.toMap(),
             rootTypes = rootTypes.toMap(),
             fieldsWithRequiredArguments = fieldsWithRequiredArguments
+                .filterValues { it.isNotEmpty() }
+                .mapValues { it.value.toSet() },
+            semanticNonNullLevels = semanticNonNullLevels
+                .filterValues { it.isNotEmpty() }
+                .mapValues { it.value.toMap() },
+            throwOnFieldErrorFields = throwOnFieldErrorFields
                 .filterValues { it.isNotEmpty() }
                 .mapValues { it.value.toSet() },
         )

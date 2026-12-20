@@ -13,6 +13,7 @@ import io.relaykotlin.runtime.environment.RefetchOptions
 import io.relaykotlin.runtime.query.FragmentRef
 import io.relaykotlin.runtime.query.RelayRefetchableFragment
 import io.relaykotlin.runtime.store.Disposable
+import io.relaykotlin.runtime.query.RelayVariables
 
 public typealias RefetchFn = (variables: Map<String, Any?>, fetchPolicy: FetchPolicy) -> Unit
 
@@ -110,3 +111,17 @@ public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragment(
     val result = useRefetchableFragmentState(fragment, fragmentRef)
     return result.data to result.refetch
 }
+
+/**
+ * Typed-variables refetch (loop6 L6-2):
+ * `result.refetch(RefetchQuery.Variables(...))` — pass the refetch
+ * query's generated `Variables` (its fields are compile-checked; the
+ * result type does not carry the refetch query type, so ownership is
+ * by convention here, unlike the bound `loadQuery`/`fetchQuery`
+ * overloads). Merged over the fragment's base variables exactly like
+ * the Map form.
+ */
+public fun <TData> RefetchableResult<TData>.refetch(
+    variables: RelayVariables<*>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+): Unit = refetch(variables.toVariablesMap(), fetchPolicy)

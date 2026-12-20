@@ -353,6 +353,13 @@ public object MockPayloadGenerator {
                         map.putAll(generateSelections(it.selections, it.type, mockResolvers, pluralCount))
                     }
                 }
+                is NormalizationSelection.ClientEdgeToClientObject -> {
+                    // Client edge (loop6 L6-1): mock only the backing
+                    // root fragment's server fields.
+                    sel.backingField.fragment?.let {
+                        map.putAll(generateSelections(it.selections, it.type, mockResolvers, pluralCount))
+                    }
+                }
                 is NormalizationSelection.LinkedHandle,
                 is NormalizationSelection.ClientExtension,
                 -> Unit

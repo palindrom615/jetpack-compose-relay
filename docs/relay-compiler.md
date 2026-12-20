@@ -73,6 +73,28 @@ Entry points:
   buildscript classpath and the plugin is a subproject of the same
   build; external users apply `id("io.relaykotlin")` from the plugins
   block.
+- Relay config auto-read (loop6 L6-6): the plugin reads the same config
+  the compiler reads — `relay.compilerConfigFile` when set, else the
+  first `relay.config.json` / `.js` / `.cjs` / `.mjs`, then a
+  `package.json` `relay` key, searching upward from
+  `relay.compilerWorkingDirectory` — and uses `schema`,
+  `artifactDirectory`, and `schemaExtensions` as the conventions for
+  `relay.schemaFile`, `relay.artifactDirectory`, and
+  `relay.clientSchemaFiles` (paths resolved relative to the config
+  file). Explicit DSL values override the config
+  (`clientSchemaFiles.from(...)` replaces `schemaExtensions` wholesale);
+  `relay.readRelayConfig.set(false)` disables auto-read. JSON configs
+  are parsed fully (invalid JSON fails fast with guidance); JS configs
+  are never executed — only plain string/array literals are extracted,
+  dynamic values (`path.join(...)`, template interpolation, spreads)
+  and multi-project (`projects`) configs are skipped with a warning
+  telling you to declare those paths in the DSL. `src`/`language` are
+  parsed but not wired (`compilerInputs` already tracks sources;
+  `.graphql.js`/`.graphql.ts` artifacts are both recognized). The
+  config is read through a Gradle `ValueSource`, so editing it
+  invalidates the configuration cache instead of reusing stale
+  conventions, and a discovered `relay.config.*` is passed to the
+  compiler explicitly and tracked as a compiler-task input.
 - Programmatic: `RelayCompilerRunner.compileAndGenerate(...)` (primary path)
   or `generateKotlinFromArtifacts(...)` for existing artifacts.
   `runCompiler` captures compiler output, enforces a timeout, and throws
@@ -85,9 +107,18 @@ Entry points:
   compiler first. Exit codes: 0 success/`--help`, 2 usage error,
   1 compiler/generation failure.
 
-Generated operations carry a typed `Variables` data class with
-`toVariablesMap()` (enum/input/list values converted to wire form; the
-enum `UNKNOWN__` fallback becomes null). Variable types are read from the
+Generated operations carry a typed `Variables` data class implementing
+`RelayVariables<Operation>` (loop6 L6-2: the phantom type parameter
+binds the variables to their operation, so typed hook/imperative
+overloads reject another operation's variables at compile time) with
+`toVariablesMap()` / `toMap()` (enum/input/list values converted to
+wire form; the enum `UNKNOWN__` fallback becomes null). Operations
+without variables generate a `data object Variables :
+RelayVariables<Operation>` with an empty map, and fragments with
+`@argumentDefinitions` generate `Variables : RelayVariables<Fragment>`;
+generated input-object types keep a plain `toVariablesMap()` (they are
+nested values, not an operation's variable set). See the Compose hooks
+guide "Typed variables" section for the overload list. Variable types are read from the
 compiler-printed operation text — artifacts carry only names + defaults —
 so persisted queries without text, and fragment `@argumentDefinitions`
 (types are not in artifacts at all), fall back to types inferred from
@@ -118,6 +149,63 @@ built-in scalar, mapping an enum/input name, or a non-FQN type name
 fails fast. Field typing needs the SDL schema (variables are typed
 from the operation text even without one).
 
+## Semantic nullability, `@throwOnFieldError`, `@required` actions
+
+Verified against the pinned relay-compiler/relay-runtime 21.0.1
+(loop6 L6-4/L6-5; fixtures in `FixturesSemantic.js`):
+
+- `@throwOnFieldError` is a compiler built-in on
+  `QUERY | FRAGMENT_DEFINITION` (do not redeclare it in your schema —
+  that is a duplicate-definition error, and using it on a field
+  selection fails validation). It lowers to artifact fragment
+  `metadata: {throwOnFieldError: true}` and is stripped from the
+  operation text. At read time, any field under the annotated
+  query/fragment that carries a stored GraphQL error throws
+  `FieldErrorException` ("Relay: Unexpected response payload - check
+  server logs for details.", matching relay-runtime) instead of
+  reading as null. `@catch(to: RESULT|NULL)` still converts field
+  errors to `RelayResult.Err` / null, with or without
+  `@throwOnFieldError`. Errors accompanying non-null partial data and
+  list-element errors do not throw — the same cases relay-runtime
+  does not throw for, because field errors are only stored for null
+  field values.
+- `@semanticNonNull(levels: [Int] = [0])` on a field definition is
+  schema-side only: artifacts carry no per-field metadata, so the
+  adapter preserves the levels from SDL
+  (`GraphQLSchema.semanticNonNullLevels`). Codegen honors them
+  **only** under `@throwOnFieldError` — the annotated levels type as
+  non-null (`labels: [String] @semanticNonNull(levels: [0, 1])` is
+  `List<String>`, levels `[0]` is `List<String?>`), including fields
+  nested under linked fields and inline fragments — exactly like the
+  compiler's TypeScript typegen. Without `@throwOnFieldError` the
+  annotation is ignored and the field stays nullable. A null at an
+  annotated level with no field error passes through relay-runtime
+  (a type-level lie); Kotlin cannot hold it in a non-null property,
+  so generated `parseData` throws `IllegalStateException` naming the
+  field instead. `@catch(to: NULL)` and `@include`/`@skip` keep the
+  property nullable and a null stays null.
+- A field definition annotated `@throwOnFieldError` in SDL is ignored
+  by relay-compiler; the adapter preserves it
+  (`GraphQLSchema.throwOnFieldErrorFields`) onto the generated reader
+  selection as a Kotlin-side extension, so such a field throws
+  `FieldErrorException` on a stored error even without the
+  query/fragment annotation.
+- `@required(action:)` types the property non-null for **every**
+  action. At read time: `THROW` (and
+  `DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD`, which the
+  compiler lowers to plain `THROW` in artifacts) throws
+  `RequiredFieldMissingException` with the response-key path and
+  owner; `LOG` emits `RelayLogEvent.MissingRequiredField(fieldPath,
+  owner)` through the environment `RelayLogger` (the
+  `relayFieldLogger` equivalent) and the parent object reads as null;
+  `NONE` nulls the parent silently. With no logger configured, `LOG`
+  still nulls the parent, silently — no dev-mode configuration error
+  like relay-runtime's. Generated `parseData` on raw data that
+  bypassed the reader throws `RequiredFieldMissingException` for
+  THROW and an `IllegalStateException` naming the action for
+  LOG/NONE (unreachable through a store snapshot, where the reader
+  has already nulled the parent).
+
 ## What remains Kotlin-side, and why
 
 | Piece | Why it cannot be the compiler's |
@@ -135,7 +223,8 @@ schema/document set covering query/fragment/mutation, `@connection`,
 `@refetchable`, `@arguments`/`@argumentDefinitions`, `@include`/`@skip`,
 `@required`, `@catch`, `@appendEdge`/`@deleteRecord`, `@relay(plural: true)`,
 inline fragments on interface/union, client extensions/Relay Resolvers/
-`@inline`, and `@live`/`@client_polling` (declared in the fixture schema;
+`@inline`, `@throwOnFieldError`/`@semanticNonNull`/`@required` actions,
+and `@live`/`@client_polling` (declared in the fixture schema;
 polling lowers to `params.metadata.live.polling_interval`, `@live` alone
 to no metadata — see docs/live-polling-and-entrypoints.md). The committed
 `__generated__/*.graphql.js` files are unmodified compiler output.

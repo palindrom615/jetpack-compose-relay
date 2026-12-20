@@ -30,6 +30,14 @@ type User implements Node & Actor {
   id: ID!
   name: String!
   bio: String
+  # Semantic nullability fixtures (loop6 L6-4); see the
+  # @semanticNonNull directive declaration at the end of this file.
+  nickname: String @semanticNonNull
+  labels: [String] @semanticNonNull(levels: [0, 1])
+  # (Not `bestFriend`: that name is the loop6 L6-1 client-edge resolver
+  # field on User; a schema field of the same name duplicates it.)
+  semanticBestFriend: User @semanticNonNull
+  riskyBio: String
   avatarUrl(size: Int): String
   friends(first: Int, after: String): UserConnection
   posts(first: Int, after: String, last: Int, before: String): PostConnection
@@ -174,3 +182,14 @@ type Hardening {
 # text and the artifact is indistinguishable from a plain query.
 directive @live on QUERY
 directive @client_polling(interval: Int!) on QUERY
+
+# --- Semantic nullability / @throwOnFieldError (loop6 L6-4) ---
+# @semanticNonNull is a schema-side annotation: relay-compiler 21.0.1
+# artifacts carry no per-field metadata for it, and typegen only honors
+# it under a query/fragment-level @throwOnFieldError (which lowers to
+# fragment metadata {throwOnFieldError: true}). The Kotlin adapter
+# preserves the levels from this SDL. @throwOnFieldError itself is a
+# compiler built-in (QUERY | FRAGMENT_DEFINITION) and must NOT be
+# redeclared here (duplicate-definition error).
+directive @semanticNonNull(levels: [Int] = [0]) on FIELD_DEFINITION
+

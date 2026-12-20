@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import io.relaykotlin.runtime.query.RelaySubscription
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.store.RecordSourceProxy
 import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import kotlinx.coroutines.launch
@@ -22,9 +23,10 @@ import kotlinx.coroutines.launch
  * [onCompleted] fires when the subscription completes normally, not on
  * disposal, and never after [onError] (loop5 L5-1). A payload carrying
  * GraphQL `errors` with partial data invokes [onNext] with that data
- * under [GraphQLErrorPolicy.DELIVER]; under the default
- * [GraphQLErrorPolicy.THROW] it terminates via [onError] instead
- * (partial data is still published to the store first).
+ * under [GraphQLErrorPolicy.DELIVER] (the default since loop6 L6-10);
+ * under opt-in [GraphQLErrorPolicy.THROW] it terminates via [onError]
+ * instead (partial data is still published to the store first).
+ * Errors without data terminate via [onError] either way.
  */
 @Composable
 public fun <TData> useSubscription(
@@ -81,4 +83,24 @@ public fun <TData> useSubscription(
         }
         onDispose { job.cancel() }
     }
+}
+
+/** Typed-variables [useSubscription] (loop6 L6-2); see [RelayVariables]. */
+@Composable
+public fun <TData, TSubscription : RelaySubscription<TData>> useSubscription(
+    subscription: TSubscription,
+    variables: RelayVariables<TSubscription>,
+    updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
+    onNext: ((TData) -> Unit)? = null,
+    onError: ((Throwable) -> Unit)? = null,
+    onCompleted: (() -> Unit)? = null,
+) {
+    useSubscription(
+        subscription = subscription,
+        variables = variables.toVariablesMap(),
+        updater = updater,
+        onNext = onNext,
+        onError = onError,
+        onCompleted = onCompleted,
+    )
 }

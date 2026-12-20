@@ -38,6 +38,10 @@ public object AndroidOkHttpRelayNetwork {
         reconnectJitterRatio: Double = 0.2,
         minConnectionLifetimeMs: Long = 10_000,
         fatalCloseCodes: Set<Int> = setOf(4401, 4403),
+        /** Single-flight 401 auth refresh hook; see [HttpGraphQLNetwork.create]. */
+        authRefresh: (suspend () -> Unit)? = null,
+        /** Opt-in 429/5xx retry; null (default) disables it. */
+        retryPolicy: HttpRetryPolicy? = null,
     ): Network {
         val httpNet = HttpGraphQLNetwork.create(
             url = url,
@@ -49,6 +53,8 @@ public object AndroidOkHttpRelayNetwork {
             batchWindowMs = batchWindowMs,
             maxBatchSize = maxBatchSize,
             incrementalMultipart = true,
+            authRefresh = authRefresh,
+            retryPolicy = retryPolicy,
         )
         val subFn = wsUrl?.let {
             GraphQLWsSubscriptionClient(

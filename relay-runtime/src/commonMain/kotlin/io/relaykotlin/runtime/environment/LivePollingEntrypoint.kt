@@ -1,6 +1,7 @@
 package io.relaykotlin.runtime.environment
 
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.store.Disposable
 import io.relaykotlin.runtime.store.OperationDescriptor
 import kotlinx.coroutines.CancellationException
@@ -439,4 +440,147 @@ public class LazyEntryPointResource<T>(
         }
         return deferred.await()
     }
+}
+
+// --- Typed-variables overloads (loop6 L6-2) ---
+
+/** Typed-variables [startPollingQuery]; see [RelayVariables]. */
+public fun <TData, TQuery : RelayQuery<TData>> startPollingQuery(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    intervalMs: Long,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onError: ((Throwable) -> Unit)? = null,
+): Disposable = startPollingQuery(
+    environment, scope, query, variables.toVariablesMap(), intervalMs, fetchPolicy, onError,
+)
+
+/** Typed-variables [startLiveQuery]; see [RelayVariables]. */
+public fun <TData, TQuery : RelayQuery<TData>> startLiveQuery(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onError: ((Throwable) -> Unit)? = null,
+): Disposable = startLiveQuery(
+    environment, scope, query, variables.toVariablesMap(), fetchPolicy, onError,
+)
+
+// No typed startDirectedQuery overload: DirectedRelayQuery<TData>
+// erases the concrete query type the variables would bind to. Use the
+// typed startLiveQuery/startPollingQuery overloads, or the Map form.
+
+/** Typed-variables [startMetadataDirectedQuery]; see [RelayVariables]. */
+public fun <TData, TQuery : RelayQuery<TData>> startMetadataDirectedQuery(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onError: ((Throwable) -> Unit)? = null,
+): Disposable? = startMetadataDirectedQuery(
+    environment, scope, query, variables.toVariablesMap(), fetchPolicy, onError,
+)
+
+// --- Typed entrypoints (loop6 L6-9b) ---
+//
+// The untyped RelayEntryPoint above mirrors JS entrypoints: queries in
+// a Map<String, PreloadedQuery<*>> (retrieved with an unchecked
+// query<TData>(name) cast) and extra props in a Map<String, Any?>.
+// The typed variant below keeps TProps and adds TQueries / TExtraProps
+// type parameters chosen by the app — typically a data class holding
+// one PreloadedQuery<TData> field per query (started with the typed
+// loadQuery overload) and a data class (or Unit) for extra props — so
+// neither retrieval nor props need casts or string keys. The untyped
+// entrypoint remains for dynamic/route-driven query sets.
+
+/**
+ * Props returned by [TypedRelayEntryPoint.getPreloadProps]: the typed
+ * [queries] bundle, typed [extraProps], and every [Disposable] whose
+ * lifecycle the preload owns (normally each `PreloadedQuery` in
+ * [queries]; a single-query bundle needs no list when [queries] itself
+ * is that `PreloadedQuery`, since it is [Disposable] and is disposed
+ * automatically).
+ */
+public class TypedEntryPointPreloadProps<TQueries, TExtraProps>(
+    public val queries: TQueries,
+    public val extraProps: TExtraProps,
+    public val disposables: List<Disposable> = emptyList(),
+)
+
+/**
+ * Typed counterpart of [RelayEntryPoint] (loop6 L6-9b): [getPreloadProps]
+ * starts the entrypoint's queries for [TProps] and returns them as the
+ * app-chosen [TQueries] type with [TExtraProps] extra props, instead of
+ * string-keyed maps. [rootResource] behaves exactly as on
+ * [RelayEntryPoint] and is declared first so the trailing-lambda form
+ * keeps working.
+ */
+public class TypedRelayEntryPoint<TProps, TQueries, TExtraProps>(
+    public val rootResource: LazyEntryPointResource<*>? = null,
+    public val getPreloadProps: (
+        environment: RelayEnvironment,
+        scope: CoroutineScope,
+        props: TProps,
+    ) -> TypedEntryPointPreloadProps<TQueries, TExtraProps>,
+)
+
+/**
+ * A preloaded typed entrypoint: owns the disposables declared by
+ * [TypedRelayEntryPoint.getPreloadProps] (plus [queries] itself when it
+ * is [Disposable], e.g. a lone `PreloadedQuery`). [dispose] disposes
+ * all of them — cancelling in-flight fetches, releasing retains — is
+ * idempotent, and, like [PreloadedEntryPoint.dispose], does not cancel
+ * the shared [rootResource] load.
+ */
+public class PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>(
+    public val props: TProps,
+    public val queries: TQueries,
+    public val extraProps: TExtraProps,
+    public val rootResource: LazyEntryPointResource<*>? = null,
+    private val disposables: List<Disposable> = emptyList(),
+) : Disposable {
+    public var isDisposed: Boolean = false
+        private set
+
+    override fun dispose() {
+        if (isDisposed) return
+        isDisposed = true
+        disposables.forEach { it.dispose() }
+        (queries as? Disposable)?.dispose()
+    }
+}
+
+/**
+ * Starts preloading [entryPoint] for [props]; see [TypedRelayEntryPoint].
+ * Root-resource kickoff/failure semantics match [preloadEntryPoint].
+ */
+public fun <TProps, TQueries, TExtraProps> preloadTypedEntryPoint(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    entryPoint: TypedRelayEntryPoint<TProps, TQueries, TExtraProps>,
+    props: TProps,
+): PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps> {
+    entryPoint.rootResource?.let { resource ->
+        scope.launch {
+            try {
+                resource.load()
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                // Surfaced (and retryable) via the next load() await.
+            }
+        }
+    }
+    val preloadProps = entryPoint.getPreloadProps(environment, scope, props)
+    return PreloadedTypedEntryPoint(
+        props = props,
+        queries = preloadProps.queries,
+        extraProps = preloadProps.extraProps,
+        rootResource = entryPoint.rootResource,
+        disposables = preloadProps.disposables,
+    )
 }

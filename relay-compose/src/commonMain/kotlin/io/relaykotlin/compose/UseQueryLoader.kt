@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
 
 @Stable
 public data class QueryLoader<TData>(
@@ -33,6 +34,20 @@ public data class QueryLoader<TData>(
     /** Loads [variables] with the default fetch policy (store-or-network). */
     public fun load(variables: Map<String, Any?>): Unit =
         loadQueryWithDefaults(variables, FetchPolicy.STORE_OR_NETWORK)
+
+    /**
+     * Typed-variables [load] (loop6 L6-2):
+     * `loader.load(ViewerQuery.Variables(id = id))`. The loader is
+     * generic only over the query's data type, so it cannot verify the
+     * variables belong to its query — pass that query's own generated
+     * `Variables` (the runtime/Compose `loadQuery` overloads do bind).
+     */
+    public fun load(variables: RelayVariables<*>): Unit =
+        loadQueryWithDefaults(variables.toVariablesMap(), FetchPolicy.STORE_OR_NETWORK)
+
+    /** Typed-variables [load] with an explicit [fetchPolicy]; see above. */
+    public fun load(variables: RelayVariables<*>, fetchPolicy: FetchPolicy): Unit =
+        loadQueryWithDefaults(variables.toVariablesMap(), fetchPolicy)
 }
 
 /**

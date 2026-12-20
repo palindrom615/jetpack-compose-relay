@@ -14,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -54,10 +56,15 @@ public enum class PersistedQueryMode {
 
     /**
      * Apollo Automatic Persisted Queries: `extensions.persistedQuery`
-     * `{version: 1, sha256Hash: id}` with no query text first; on a
+     * `{version: 1, sha256Hash}` with no query text first; on a
      * `PersistedQueryNotFound` error the request is retried once with the
-     * query text. `params.id` must be the SHA-256 hash of the text (the
-     * compiler's persistConfig can emit it; this client does not hash).
+     * query text (single fetch, batch entries, incremental stream, and
+     * graphql-ws subscribe alike, loop6 L6-7). The hash is computed
+     * client-side as SHA-256 of the operation text actually sent
+     * ([Sha256], after `@live`/`@client_polling` stripping), so no
+     * user/compiler-supplied hash is required; only a persisted
+     * operation without text falls back to `params.id` as the hash
+     * (and then cannot register on a miss, having no text to send).
      */
     APQ,
 }
@@ -119,14 +126,19 @@ public object GraphQLJsonCodec {
             requestObject(params, variables, persistedQueryMode, includeQueryText),
         )
 
-    /** Batch request body: a JSON array of operation objects. */
+    /**
+     * Batch request body: a JSON array of operation objects.
+     * [includeQueryText] forces/suppresses the query text per entry
+     * exactly as in [encodeRequest] (APQ registration retry passes true).
+     */
     public fun encodeBatchRequest(
         operations: List<Pair<RequestParameters, Map<String, Any?>>>,
         persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+        includeQueryText: Boolean? = null,
     ): String = json.encodeToString(
         JsonArray.serializer(),
         JsonArray(operations.map { (params, variables) ->
-            requestObject(params, variables, persistedQueryMode, includeQueryText = null)
+            requestObject(params, variables, persistedQueryMode, includeQueryText)
         }),
     )
 
@@ -200,13 +212,19 @@ public object GraphQLJsonCodec {
                 if (text != null) map["query"] = JsonPrimitive(text)
             }
             PersistedQueryMode.APQ -> {
-                if (params.id != null) {
+                // Hash the text actually sent (loop6 L6-7): Apollo
+                // servers key the persisted cache by SHA-256 of the
+                // received query string, so a compiler doc_id in
+                // params.id is NOT a valid hash when text is present.
+                // Text-less persisted operations fall back to id.
+                val hash = text?.let { Sha256.hex(it) } ?: params.id
+                if (hash != null) {
                     map["extensions"] = JsonObject(
                         mapOf(
                             "persistedQuery" to JsonObject(
                                 mapOf(
                                     "version" to JsonPrimitive(1),
-                                    "sha256Hash" to JsonPrimitive(params.id),
+                                    "sha256Hash" to JsonPrimitive(hash),
                                 ),
                             ),
                         ),
@@ -657,12 +675,127 @@ public fun interface HttpTransport {
 }
 
 /**
+ * Opt-in retry policy for transient HTTP failures (loop6 L6-8).
+ * Passing a policy to [HttpGraphQLNetwork.create] (or the builder /
+ * OkHttp factories) retries responses whose status is in
+ * [retryableStatusCodes] — 429 and the usual transient 5xx by default —
+ * up to [maxAttempts] **total** attempts (1 = no retry), waiting
+ * [initialBackoffMs] × [backoffMultiplier]^(attempt-1), capped at
+ * [maxBackoffMs], ±[jitterRatio] jitter between attempts. A
+ * `Retry-After` response header (delta-seconds or HTTP-date) is
+ * honored as a floor when [respectRetryAfter] is true and is not
+ * capped by [maxBackoffMs] (the server asked for that wait).
+ *
+ * Applies to single fetch, batched queries, and the incremental
+ * stream's initial response (a stream that has already emitted chunks
+ * is never replayed). The 401 auth-refresh retry is separate and does
+ * not consume attempts. Transport-level exceptions (connect failures,
+ * timeouts) are not retried — only HTTP responses with a retryable
+ * status. Retrying is not restricted to queries: a mutation whose
+ * 5xx response is retried may execute twice server-side, so enable
+ * this only where that is acceptable (or narrow
+ * [retryableStatusCodes], e.g. to 429 only). Null (the default)
+ * disables retry entirely, preserving previous behavior.
+ */
+public data class HttpRetryPolicy(
+    /** Total attempts including the first; 1 disables retrying. */
+    public val maxAttempts: Int = 3,
+    public val initialBackoffMs: Long = 500,
+    public val maxBackoffMs: Long = 30_000,
+    public val backoffMultiplier: Double = 2.0,
+    /** Backoff jitter as a fraction of the delay, in `0.0..1.0`. */
+    public val jitterRatio: Double = 0.2,
+    public val retryableStatusCodes: Set<Int> = setOf(429, 500, 502, 503, 504),
+    public val respectRetryAfter: Boolean = true,
+) {
+    init {
+        require(maxAttempts >= 1) { "maxAttempts must be >= 1, was $maxAttempts" }
+        require(initialBackoffMs >= 0) { "initialBackoffMs must be >= 0" }
+        require(maxBackoffMs >= 0) { "maxBackoffMs must be >= 0" }
+        require(backoffMultiplier >= 1.0) {
+            "backoffMultiplier must be >= 1.0, was $backoffMultiplier"
+        }
+        require(jitterRatio in 0.0..1.0) {
+            "jitterRatio must be in 0.0..1.0, was $jitterRatio"
+        }
+    }
+
+    /** True when [status] should be retried under this policy. */
+    internal fun isRetryable(status: Int?): Boolean =
+        status != null && status in retryableStatusCodes
+
+    /**
+     * Delay before retry number [retryIndex] (1 for the first retry),
+     * given the failed response's [headers] for `Retry-After`.
+     */
+    internal fun backoffMs(retryIndex: Int, headers: Map<String, List<String>>): Long {
+        var raw = initialBackoffMs.toDouble()
+        repeat(retryIndex - 1) { raw *= backoffMultiplier }
+        var delayMs = minOf(raw.toLong(), maxBackoffMs).coerceAtLeast(0)
+        if (jitterRatio > 0.0 && delayMs > 0) {
+            val factor = 1.0 + jitterRatio * (Random.nextDouble() * 2.0 - 1.0)
+            delayMs = (delayMs * factor).toLong().coerceAtLeast(0)
+        }
+        if (respectRetryAfter) {
+            retryAfterMs(headers)?.let { delayMs = maxOf(delayMs, it) }
+        }
+        return delayMs
+    }
+
+    private fun retryAfterMs(headers: Map<String, List<String>>): Long? {
+        val value = headers.entries
+            .firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }
+            ?.value?.firstOrNull()?.trim() ?: return null
+        value.toLongOrNull()?.let { seconds ->
+            return if (seconds <= 0) 0 else seconds * 1_000
+        }
+        // IMF-fixdate, e.g. "Wed, 21 Oct 2015 07:28:00 GMT".
+        val epochMs = parseHttpDateMs(value) ?: return null
+        return (epochMs - currentTimeMillis()).coerceAtLeast(0)
+    }
+}
+
+/** Parses an IMF-fixdate HTTP-date to epoch milliseconds, or null. */
+private fun parseHttpDateMs(value: String): Long? {
+    // "Wed, 21 Oct 2015 07:28:00 GMT" — weekday name is not validated.
+    val parts = value.replace(",", " ").split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.size < 6) return null
+    val day = parts[1].toIntOrNull() ?: return null
+    val month = when (parts[2]) {
+        "Jan" -> 1; "Feb" -> 2; "Mar" -> 3; "Apr" -> 4; "May" -> 5; "Jun" -> 6
+        "Jul" -> 7; "Aug" -> 8; "Sep" -> 9; "Oct" -> 10; "Nov" -> 11; "Dec" -> 12
+        else -> return null
+    }
+    val year = parts[3].toIntOrNull() ?: return null
+    val time = parts[4].split(":")
+    if (time.size != 3) return null
+    val hour = time[0].toIntOrNull() ?: return null
+    val minute = time[1].toIntOrNull() ?: return null
+    val second = time[2].toIntOrNull() ?: return null
+    if (day !in 1..31 || hour !in 0..23 || minute !in 0..59 || second !in 0..60) return null
+    // Days since epoch via the civil-from-days inverse (Howard Hinnant).
+    val y = if (month <= 2) year - 1 else year
+    val era = (if (y >= 0) y else y - 399) / 400
+    val yoe = y - era * 400
+    val mp = (month + 9) % 12
+    val doy = (153 * mp + 2) / 5 + day - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    val days = era * 146_097L + doe - 719_468L
+    return ((days * 24 + hour) * 60 + minute) * 60_000L + second * 1_000L
+}
+
+/**
  * GraphQL-over-HTTP [Network] factory. Decisions (parity item 14):
  *
  * - Dynamic auth: [headerProvider] is evaluated on every request (fetch,
  *   stream, and each retry) and merged over static [headers]; a 401 with a
- *   provider present retries once with freshly evaluated headers. There is
- *   no other automatic retry.
+ *   provider and/or [authRefresh] present retries once with refreshed
+ *   headers. Concurrent 401s share one refresh (single-flight, loop6
+ *   L6-8): [authRefresh] runs once, every waiter retries with the same
+ *   re-evaluated [headerProvider] headers.
+ * - Retry: opt-in [retryPolicy] retries 429/transient-5xx responses
+ *   with backoff honoring `Retry-After` (see [HttpRetryPolicy]); null
+ *   (default) means no status retry.
  * - GET: opt-in via [getForQueries] for QUERY operations without uploads
  *   (mutations/subscriptions always POST). Requires transport GET support.
  * - Batch: opt-in via [batchWindowMs] > 0; QUERY operations arriving
@@ -689,6 +822,15 @@ public object HttpGraphQLNetwork {
         batchWindowMs: Long = 0,
         maxBatchSize: Int = 10,
         incrementalMultipart: Boolean = false,
+        /**
+         * Auth refresh hook (loop6 L6-8): invoked (single-flight across
+         * concurrent 401s) before the one 401 retry, e.g. to renew a
+         * token that [headerProvider] then reads. Its presence alone
+         * (without [headerProvider]) also enables the 401 retry.
+         */
+        authRefresh: (suspend () -> Unit)? = null,
+        /** Opt-in 429/5xx retry; null (default) disables it. */
+        retryPolicy: HttpRetryPolicy? = null,
     ): Network {
         val executor = HttpExecutor(
             url = url,
@@ -696,6 +838,8 @@ public object HttpGraphQLNetwork {
             headerProvider = headerProvider,
             transport = transport,
             persistedQueryMode = persistedQueryMode,
+            authRefresh = authRefresh,
+            retryPolicy = retryPolicy,
         )
         val batcher = if (batchWindowMs > 0) {
             QueryBatcher(executor, batchWindowMs, maxBatchSize)
@@ -737,10 +881,83 @@ private class HttpExecutor(
     private val headerProvider: (suspend () -> Map<String, String>)?,
     private val transport: HttpTransport,
     private val persistedQueryMode: PersistedQueryMode,
+    private val authRefresh: (suspend () -> Unit)? = null,
+    private val retryPolicy: HttpRetryPolicy? = null,
 ) {
-    private suspend fun mergedHeaders(extra: Map<String, String> = emptyMap()): Map<String, String> =
+    /**
+     * Single-flight auth refresh (loop6 L6-8). Concurrent 401s whose
+     * requests were built under the same [generation] share one
+     * refresh: the first caller (leader) runs [authRefresh] and
+     * re-evaluates [headerProvider]; waiters suspend on the same
+     * deferred and retry with the leader's headers. A 401 from a
+     * request built before a completed refresh skips refreshing again
+     * and reuses the refreshed headers. The leader runs the refresh
+     * in its own coroutine under [NonCancellable] so cancelling the
+     * leader does not strand waiters (virtual-time friendly: delays
+     * inside the refresh stay on the caller's scheduler).
+     */
+    private inner class AuthRefresher {
+        private val mutex = Mutex()
+        private var generation: Long = 0
+        private var inFlight: CompletableDeferred<Map<String, String>>? = null
+        private var refreshedHeaders: Map<String, String> = emptyMap()
+
+        val canRefresh: Boolean get() = headerProvider != null || authRefresh != null
+
+        suspend fun currentGeneration(): Long = mutex.withLock { generation }
+
+        /**
+         * Refreshes unless [seenGeneration] is already stale; returns
+         * the provider headers the 401 retry must use. Refresh
+         * failures propagate to the leader and every waiter; the
+         * generation does not advance, so a later 401 may retry the
+         * refresh.
+         */
+        suspend fun refresh(seenGeneration: Long): Map<String, String> {
+            val (deferred, isLeader) = mutex.withLock {
+                when {
+                    generation != seenGeneration ->
+                        CompletableDeferred(refreshedHeaders) to false
+                    inFlight != null -> inFlight!! to false
+                    else -> CompletableDeferred<Map<String, String>>()
+                        .also { inFlight = it } to true
+                }
+            }
+            if (!isLeader) return deferred.await()
+            try {
+                val headers = withContext(NonCancellable) {
+                    authRefresh?.invoke()
+                    headerProvider?.invoke() ?: emptyMap()
+                }
+                mutex.withLock {
+                    generation++
+                    refreshedHeaders = headers
+                    inFlight = null
+                }
+                deferred.complete(headers)
+                return headers
+            } catch (t: Throwable) {
+                mutex.withLock { inFlight = null }
+                deferred.completeExceptionally(t)
+                throw t
+            }
+        }
+    }
+
+    private val auth = AuthRefresher()
+
+    /** A built request plus the auth generation its headers belong to. */
+    private class BuiltRequest(
+        val data: HttpRequestData,
+        val authGeneration: Long,
+    )
+
+    private suspend fun mergedHeaders(
+        extra: Map<String, String> = emptyMap(),
+        providerOverride: Map<String, String>? = null,
+    ): Map<String, String> =
         mapOf("Content-Type" to "application/json") + staticHeaders + extra +
-            (headerProvider?.invoke() ?: emptyMap())
+            (providerOverride ?: headerProvider?.invoke() ?: emptyMap())
 
     suspend fun execute(
         params: RequestParameters,
@@ -749,9 +966,10 @@ private class HttpExecutor(
     ): GraphQLResponse {
         var response = executeOnce(params, variables, useGet, includeQueryText = null)
         // APQ: hash-only first, retry once with query text when the server
-        // does not know the persisted query yet.
-        if (persistedQueryMode == PersistedQueryMode.APQ && params.id != null &&
-            params.text != null && isPersistedQueryNotFound(response)
+        // does not know the persisted query yet. The hash is computed
+        // from the text (loop6 L6-7), so no params.id is required.
+        if (persistedQueryMode == PersistedQueryMode.APQ && params.text != null &&
+            isPersistedQueryNotFound(response)
         ) {
             response = executeOnce(params, variables, useGet, includeQueryText = true)
         }
@@ -764,12 +982,45 @@ private class HttpExecutor(
         useGet: Boolean,
         includeQueryText: Boolean?,
     ): GraphQLResponse {
-        var raw = transport.execute(buildRequest(params, variables, useGet, includeQueryText, extraHeaders = emptyMap()))
-        // Dynamic auth refresh: one retry with re-evaluated headers on 401.
-        if (raw.status == 401 && headerProvider != null) {
-            raw = transport.execute(buildRequest(params, variables, useGet, includeQueryText, extraHeaders = emptyMap()))
+        val raw = executeRawWithAuthAndRetry { providerOverride ->
+            buildRequest(params, variables, useGet, includeQueryText, emptyMap(), providerOverride)
         }
         return decodeWithHttpMetadata(raw)
+    }
+
+    /**
+     * Sends a request applying, in order per attempt: the one 401
+     * auth-refresh retry (single-flight, does not consume retry
+     * attempts) and the opt-in [retryPolicy] status retry with
+     * backoff/`Retry-After` (loop6 L6-8). [build] is re-invoked for
+     * every send so headers (and multipart boundaries) are fresh; the
+     * auth retry passes the refreshed provider headers as the override
+     * instead of re-evaluating the provider per waiter.
+     */
+    private suspend fun executeRawWithAuthAndRetry(
+        build: suspend (providerOverride: Map<String, String>?) -> BuiltRequest,
+    ): HttpResponseData {
+        var providerOverride: Map<String, String>? = null
+        var authRetried = false
+        var attempt = 1
+        while (true) {
+            val built = build(providerOverride)
+            val raw = transport.execute(built.data)
+            if (raw.status == 401 && auth.canRefresh && !authRetried) {
+                authRetried = true
+                providerOverride = auth.refresh(built.authGeneration)
+                continue
+            }
+            val policy = retryPolicy
+            if (policy != null && policy.isRetryable(raw.status) &&
+                attempt < policy.maxAttempts
+            ) {
+                delay(policy.backoffMs(attempt, raw.headers))
+                attempt++
+                continue
+            }
+            return raw
+        }
     }
 
     private suspend fun buildRequest(
@@ -778,11 +1029,16 @@ private class HttpExecutor(
         useGet: Boolean,
         includeQueryText: Boolean?,
         extraHeaders: Map<String, String>,
-    ): HttpRequestData {
-        val headers = mergedHeaders(extraHeaders)
+        providerOverride: Map<String, String>? = null,
+    ): BuiltRequest {
+        val headers = mergedHeaders(extraHeaders, providerOverride)
+        // Captured after header evaluation: a refresh completing
+        // during evaluation makes this request's generation stale,
+        // which refresh() handles by reusing the refreshed headers.
+        val generation = auth.currentGeneration()
         val uploads = mutableListOf<Pair<String, GraphQLUpload>>()
         val nulledVariables = extractUploads(variables, "variables", uploads)
-        return when {
+        val data = when {
             uploads.isNotEmpty() -> {
                 val operations = GraphQLJsonCodec.encodeRequest(
                     params,
@@ -822,31 +1078,62 @@ private class HttpExecutor(
                 body = GraphQLJsonCodec.encodeRequest(params, variables, persistedQueryMode, includeQueryText),
             )
         }
+        return BuiltRequest(data, generation)
     }
 
     suspend fun executeBatch(
         operations: List<Pair<RequestParameters, Map<String, Any?>>>,
     ): List<GraphQLResponse> {
-        var raw = transport.execute(
-            HttpRequestData(
-                method = "POST",
-                url = url,
-                headers = mergedHeaders(),
-                body = GraphQLJsonCodec.encodeBatchRequest(operations, persistedQueryMode),
-            ),
-        )
-        if (raw.status == 401 && headerProvider != null) {
-            raw = transport.execute(
+        val responses = executeBatchOnce(operations, includeQueryText = null)
+        if (persistedQueryMode != PersistedQueryMode.APQ) return responses
+        // APQ batch retry (loop6 L6-7): only the entries the server
+        // did not know are re-sent, once, with their query text, and
+        // spliced back in order — known entries are not re-executed.
+        val missed = operations.indices.filter { index ->
+            operations[index].first.text != null &&
+                isPersistedQueryNotFound(responses[index])
+        }
+        if (missed.isEmpty()) return responses
+        val retried = executeBatchOnce(missed.map { operations[it] }, includeQueryText = true)
+        val merged = responses.toMutableList()
+        missed.forEachIndexed { position, index -> merged[index] = retried[position] }
+        return merged
+    }
+
+    private suspend fun executeBatchOnce(
+        operations: List<Pair<RequestParameters, Map<String, Any?>>>,
+        includeQueryText: Boolean?,
+    ): List<GraphQLResponse> {
+        val raw = executeRawWithAuthAndRetry { providerOverride ->
+            BuiltRequest(
                 HttpRequestData(
                     method = "POST",
                     url = url,
-                    headers = mergedHeaders(),
-                    body = GraphQLJsonCodec.encodeBatchRequest(operations, persistedQueryMode),
+                    headers = mergedHeaders(providerOverride = providerOverride),
+                    body = GraphQLJsonCodec.encodeBatchRequest(
+                        operations, persistedQueryMode, includeQueryText,
+                    ),
                 ),
+                auth.currentGeneration(),
             )
         }
         if (raw.status != null && raw.status !in 200..299) {
-            throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+            // An APQ miss may arrive as a non-2xx batch array; let the
+            // APQ retry see it instead of throwing. Anything else
+            // keeps the previous GraphQLHttpException behavior.
+            val decoded = if (persistedQueryMode == PersistedQueryMode.APQ &&
+                includeQueryText != true
+            ) {
+                runCatching { GraphQLJsonCodec.decodeBatchResponse(raw.body) }.getOrNull()
+            } else {
+                null
+            }
+            if (decoded == null || decoded.size != operations.size ||
+                decoded.none { isPersistedQueryNotFound(it) }
+            ) {
+                throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+            }
+            return decoded.map { it.withHttpMetadata(raw.status, raw.headers) }
         }
         val responses = GraphQLJsonCodec.decodeBatchResponse(raw.body)
         require(responses.size == operations.size) {
@@ -857,72 +1144,113 @@ private class HttpExecutor(
         }
     }
 
+    /** Control-flow signal: first stream chunk was an APQ miss. */
+    private class ApqRetrySignal : Exception()
+
     /**
-     * Incremental delivery stream. When the transport can stream
+     * Incremental delivery stream with APQ registration retry
+     * (loop6 L6-7): when the first chunk is a `PersistedQueryNotFound`
+     * errors payload with no data, it is discarded before emission and
+     * the stream is re-requested once with the query text. Chunks
+     * after the first are never replayed.
+     */
+    fun executeStream(
+        params: RequestParameters,
+        variables: Map<String, Any?>,
+    ): Flow<GraphQLResponse> = flow {
+        var includeQueryText: Boolean? = null
+        while (true) {
+            var firstChunk = true
+            try {
+                streamOnce(params, variables, includeQueryText).collect { chunk ->
+                    if (firstChunk && includeQueryText != true &&
+                        persistedQueryMode == PersistedQueryMode.APQ &&
+                        params.text != null && !chunkHasData(chunk) &&
+                        isPersistedQueryNotFound(chunk)
+                    ) {
+                        throw ApqRetrySignal()
+                    }
+                    firstChunk = false
+                    emit(chunk)
+                }
+                break
+            } catch (signal: ApqRetrySignal) {
+                includeQueryText = true
+            }
+        }
+    }
+
+    private fun chunkHasData(chunk: GraphQLResponse): Boolean =
+        runCatching { chunk.hasData }.getOrDefault(false)
+
+    /**
+     * One incremental-stream attempt. When the transport can stream
      * ([HttpTransport.executeStreaming], parity item 23), `multipart/mixed`
      * parts are parsed and emitted as their terminating boundary arrives —
      * the first `@defer` chunk is published while later chunks are still
      * downloading, and only the current part is buffered. Transports
      * without streaming fall back to whole-body parsing. A plain JSON
      * response is accumulated and emitted once (it is a single payload).
+     * The initial response goes through the 401 auth-refresh retry and
+     * the opt-in [retryPolicy] (loop6 L6-8); once body chunks flow, no
+     * replay happens.
      */
-    fun executeStream(
+    private fun streamOnce(
         params: RequestParameters,
         variables: Map<String, Any?>,
+        includeQueryText: Boolean?,
     ): Flow<GraphQLResponse> = flow {
-        suspend fun buildStreamRequest(): HttpRequestData = buildRequest(
+        suspend fun buildStreamRequest(
+            providerOverride: Map<String, String>?,
+        ): BuiltRequest = buildRequest(
             params,
             variables,
             useGet = false,
-            includeQueryText = null,
+            includeQueryText = includeQueryText,
             extraHeaders = mapOf(
                 // Advertise the 20220824 envelope; the newer
                 // pending/completed envelope is parsed too when a
                 // server sends it regardless (loop5 L5-6).
                 "Accept" to "multipart/mixed; deferSpec=20220824, application/json",
             ),
+            providerOverride = providerOverride,
         )
-        var streaming = transport.executeStreaming(buildStreamRequest())
-        if (streaming != null && streaming.status == 401 && headerProvider != null) {
-            // Dynamic auth refresh: discard and retry once with fresh headers.
-            streaming.close()
-            streaming = transport.executeStreaming(buildStreamRequest())
-        }
-        if (streaming == null) {
-            var raw = transport.execute(buildStreamRequest())
-            if (raw.status == 401 && headerProvider != null) {
-                raw = transport.execute(buildStreamRequest())
-            }
-            if (raw.status != null && raw.status !in 200..299) {
-                // GraphQL errors payloads still go through the error policy.
-                val decoded = runCatching {
-                    decodeErrorPayload(raw.body)
-                }.getOrNull()
-                if (decoded?.errors.isNullOrEmpty()) {
-                    throw GraphQLHttpException(raw.status, raw.headers, raw.body)
-                }
-                emit(decoded!!.withHttpMetadata(raw.status, raw.headers))
+        var providerOverride: Map<String, String>? = null
+        var authRetried = false
+        var attempt = 1
+        var streaming: HttpStreamingResponse? = null
+        while (true) {
+            val built = buildStreamRequest(providerOverride)
+            val candidate = transport.executeStreaming(built.data)
+            if (candidate == null) {
+                // Transport cannot stream; nothing was sent yet, so
+                // the raw path owns auth/retry for this attempt.
+                val raw = executeRawWithAuthAndRetry { buildStreamRequest(it) }
+                emitRawStreamBody(raw)
                 return@flow
             }
-            if (raw.body.trimStart().startsWith("{")) {
-                emit(
-                    GraphQLJsonCodec.decodeResponse(raw.body)
-                        .withHttpMetadata(raw.status, raw.headers),
-                )
-            } else {
-                val boundary = MultipartIncrementalParser.boundaryFromContentType(
-                    raw.headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
-                        ?.value?.firstOrNull(),
-                ) ?: "-"
-                for (chunk in MultipartIncrementalParser.parse(raw.body, boundary)) {
-                    emit(chunk.withHttpMetadata(raw.status, raw.headers))
-                }
+            if (candidate.status == 401 && auth.canRefresh && !authRetried) {
+                candidate.close()
+                authRetried = true
+                providerOverride = auth.refresh(built.authGeneration)
+                continue
             }
-            return@flow
+            val policy = retryPolicy
+            if (policy != null && policy.isRetryable(candidate.status) &&
+                attempt < policy.maxAttempts
+            ) {
+                val backoff = policy.backoffMs(attempt, candidate.headers)
+                candidate.close()
+                delay(backoff)
+                attempt++
+                continue
+            }
+            streaming = candidate
+            break
         }
-
-        val status = streaming.status
-        val headers = streaming.headers
+        val response = streaming!!
+        val status = response.status
+        val headers = response.headers
         val contentType = headers.entries
             .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
             ?.value?.firstOrNull()
@@ -931,7 +1259,7 @@ private class HttpExecutor(
             // Error bodies are single payloads: accumulate, then apply the
             // same GraphQL-errors-vs-HTTP-exception decision as execute().
             val bodyBytes = mutableListOf<ByteArray>()
-            streaming.body.collect { bodyBytes.add(it) }
+            response.body.collect { bodyBytes.add(it) }
             val bodyText = bodyBytes.fold(ByteArray(0)) { acc, chunk -> acc + chunk }.decodeToString()
             val decoded = runCatching {
                 decodeErrorPayload(bodyText)
@@ -945,7 +1273,7 @@ private class HttpExecutor(
         if (isMultipart) {
             val boundary = MultipartIncrementalParser.boundaryFromContentType(contentType) ?: "-"
             val parser = MultipartIncrementalStreamParser(boundary)
-            streaming.body.collect { bytes ->
+            response.body.collect { bytes ->
                 for (chunk in parser.feed(bytes)) {
                     emit(chunk.withHttpMetadata(status, headers))
                 }
@@ -955,7 +1283,7 @@ private class HttpExecutor(
             }
         } else {
             val bodyBytes = mutableListOf<ByteArray>()
-            streaming.body.collect { bodyBytes.add(it) }
+            response.body.collect { bodyBytes.add(it) }
             val bodyText = bodyBytes.fold(ByteArray(0)) { acc, chunk -> acc + chunk }.decodeToString()
             if (bodyText.trimStart().startsWith("{")) {
                 emit(
@@ -967,6 +1295,37 @@ private class HttpExecutor(
                 for (chunk in MultipartIncrementalParser.parse(bodyText)) {
                     emit(chunk.withHttpMetadata(status, headers))
                 }
+            }
+        }
+    }
+
+    /** Emits a whole-body (non-streaming transport) stream response. */
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<GraphQLResponse>.emitRawStreamBody(
+        raw: HttpResponseData,
+    ) {
+        if (raw.status != null && raw.status !in 200..299) {
+            // GraphQL errors payloads still go through the error policy.
+            val decoded = runCatching {
+                decodeErrorPayload(raw.body)
+            }.getOrNull()
+            if (decoded?.errors.isNullOrEmpty()) {
+                throw GraphQLHttpException(raw.status, raw.headers, raw.body)
+            }
+            emit(decoded!!.withHttpMetadata(raw.status, raw.headers))
+            return
+        }
+        if (raw.body.trimStart().startsWith("{")) {
+            emit(
+                GraphQLJsonCodec.decodeResponse(raw.body)
+                    .withHttpMetadata(raw.status, raw.headers),
+            )
+        } else {
+            val boundary = MultipartIncrementalParser.boundaryFromContentType(
+                raw.headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                    ?.value?.firstOrNull(),
+            ) ?: "-"
+            for (chunk in MultipartIncrementalParser.parse(raw.body, boundary)) {
+                emit(chunk.withHttpMetadata(raw.status, raw.headers))
             }
         }
     }

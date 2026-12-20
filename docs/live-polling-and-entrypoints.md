@@ -113,13 +113,11 @@ auto-start — use `useLiveQuery`/`startDirectedQuery` for that case.
   public for the same purpose. Requests *without* live metadata are
   sent unchanged, so a hand-built request that deliberately sends
   `@live` to a live-query-capable server keeps doing so.
-  - APQ caveat: with `PersistedQueryMode.APQ`, the retry that registers
-    the query text sends the stripped text under the compiler-computed
-    hash of the unstripped text; strict APQ servers that verify
-    `sha256(query) == hash` will reject that registration. Prefer
-    declaring `@client_polling` via `schemaExtensions` in APQ setups
-    (the compiler then strips before hashing), and avoid combining
-    plain `@live` with APQ (see the persisted-query note above).
+  - APQ: with `PersistedQueryMode.APQ` the client computes
+    `sha256Hash` itself (loop6 L6-7) over the stripped text actually
+    sent, so the registration retry is consistent even for strict APQ
+    servers that verify `sha256(query) == hash`; no compiler-supplied
+    hash is needed.
 
 Live updates themselves are the existing mechanism: an initial fetch,
 then server-pushed full query results over the subscription transport
@@ -203,3 +201,40 @@ module loader for arbitrary Kotlin classes.
   lifecycle and disposal (the loader goes through `preloadEntryPoint`,
   so a declared `rootResource` starts loading there too; the container
   still receives the root composable from the app).
+
+### Typed entrypoints (loop6 L6-9b)
+
+The untyped `RelayEntryPoint<TProps>` above mirrors JS entrypoints:
+queries in a `Map<String, PreloadedQuery<*>>` (retrieved via the
+unchecked `query<TData>(name)` cast) and extra props in a
+`Map<String, Any?>`. `TypedRelayEntryPoint<TProps, TQueries,
+TExtraProps>` + `preloadTypedEntryPoint(...)` keep the same lifecycle
+(root-resource kickoff, dispose-owns-queries, idempotent dispose) but
+let the app choose the query-bundle and extra-props types — typically
+a data class with one `PreloadedQuery<TData>` field per query, started
+with the typed `loadQuery` overload:
+
+```kotlin
+data class ProfileQueries(val user: PreloadedQuery<ProfileQuery.Data>)
+data class ProfileExtra(val title: String)
+
+val profileEntryPoint =
+    TypedRelayEntryPoint<ProfileProps, ProfileQueries, ProfileExtra> { env, scope, props ->
+        val user = loadQuery(env, scope, ProfileQuery, ProfileQuery.Variables(id = props.userId))
+        TypedEntryPointPreloadProps(
+            queries = ProfileQueries(user = user),
+            extraProps = ProfileExtra(title = "Profile"),
+            disposables = listOf(user), // owned by the preload's dispose()
+        )
+    }
+
+// Compose: useTypedEntryPointLoader + TypedEntryPointContainer give
+// content(queries: ProfileQueries, extraProps: ProfileExtra, props)
+// with no string keys or casts. A single-query bundle may use the
+// PreloadedQuery itself as TQueries; it is disposed automatically.
+```
+
+List every preloaded query in `disposables` (a bundle data class is
+not itself `Disposable`); disposal also disposes `queries` when it is
+`Disposable`. The untyped entrypoint remains for dynamic,
+route-driven query sets.

@@ -31,6 +31,12 @@ class RelayCompilerArtifactFixturesTest {
         val names = RelayCompilerFixtures.artifactNames()
         assertEquals(
             listOf(
+                "ClientEdgeQuery_FixturesClientEdgeQuery_savedFilter__owner.graphql.js",
+                "ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend.graphql.js",
+                "ClientEdgeQuery_FixturesClientEdgeUser_user_profile__friend.graphql.js",
+                "FixturesClientEdgeFriend_user.graphql.js",
+                "FixturesClientEdgeQuery.graphql.js",
+                "FixturesClientEdgeUser_user.graphql.js",
                 "FixturesClientQuery.graphql.js",
                 "FixturesClientUser_user.graphql.js",
                 "FixturesCreatePostMutation.graphql.js",
@@ -45,22 +51,39 @@ class RelayCompilerArtifactFixturesTest {
                 "FixturesInlineUser_user.graphql.js",
                 "FixturesLivePollingQuery.graphql.js",
                 "FixturesLiveQuery.graphql.js",
+                "FixturesPlainSemanticQuery.graphql.js",
                 "FixturesPollingQuery.graphql.js",
                 "FixturesPostAddedSubscription.graphql.js",
                 "FixturesPostCard_post.graphql.js",
                 "FixturesQuery.graphql.js",
+                "FixturesSemanticQuery.graphql.js",
+                "FixturesSemantic_user.graphql.js",
+                "FixturesUserBestFriend_user.graphql.js",
                 "FixturesUserCard_user.graphql.js",
                 "FixturesUserGreeting_user.graphql.js",
                 "FixturesUserPostsPaginationQuery.graphql.js",
                 "FixturesUserPostsQuery.graphql.js",
                 "FixturesUserPosts_user.graphql.js",
+                "FixturesUserProfile_user.graphql.js",
+                "LocalProfile____relay_model_instance.graphql.js",
+                "RefetchableClientEdgeQuery_FixturesClientEdgeQuery_savedFilter__owner.graphql.js",
+                "RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend.graphql.js",
+                "RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_profile__friend.graphql.js",
+                "SavedFilter____relay_model_instance.graphql.js",
+                "SavedFilter__id.graphql.js",
             ),
             names,
         )
         for (name in names) {
             val text = RelayCompilerFixtures.artifactText(name)
             assertTrue(text.contains("@generated SignedSource<<"), "$name must carry a SignedSource token")
-            assertTrue(text.contains("node.hash = \""), "$name must carry the compiler hash stamp")
+            // Client-type model-instance/id fragments (loop6 L6-1) are
+            // compiler-generated without a node.hash stamp.
+            if (!name.contains("____relay_model_instance") &&
+                !name.endsWith("__id.graphql.js")
+            ) {
+                assertTrue(text.contains("node.hash = \""), "$name must carry the compiler hash stamp")
+            }
             RelayCompilerFixtures.parse(name) // must not throw
         }
     }

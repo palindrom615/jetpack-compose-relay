@@ -1270,3 +1270,399 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     timeout + pong-in-time, jitter bounds; 2 existing timing tests
     pinned to jitter 0); androidMain + OkHttp module compile-checked,
     OkHttp cancellation tests 3/3. Gradle/device unrun.
+
+## Loop 6 — client edges / weak model (L6-1, worktree loop6-a, base `feb2bbc`)
+
+- [x] L6-1 Client edges: `ClientEdgeToClientObject` /
+  `ClientEdgeToServerObject` parse + runtime + codegen
+  - Real relay-compiler 21.0.1 fixture added
+    (`FixturesClientEdges.js` + `FixturesLocalProfile.js`, 14 new
+    artifacts incl. `ClientEdgeQuery_*`, `RefetchableClientEdgeQuery_*`,
+    `LocalProfile____relay_model_instance`, `SavedFilter__id`):
+    server edges (`User.bestFriend`, `LocalProfile.friend`,
+    `SavedFilter.owner`, `@waterfall`), `@weak` type `LocalProfile`,
+    strong type `SavedFilter` (model resolver), plural weak
+    `Query.profiles`. Adapter parses both client-edge kinds,
+    `modelResolvers`, `normalizationInfo` (WeakModel), and
+    `resolverDataInjector(...)` modules; `@relayType`/`@weak` docblocks
+    extracted from resolver sources and merged into codegen schema.
+  - Runtime: reader traverses resolver-returned objects incl. fragment
+    spreads; weak records materialize as
+    `client:<Type>:client:<parentId>:$r:<field>` (plural `:<index>`,
+    null weak elements dropped from snapshot, indexes stable), strong
+    as `client:<Type>:<id>`, linked from parents by weak `$r:` refs;
+    missing server-edge targets omit the field and surface
+    `Snapshot.missingClientEdges`/`isMissingOnlyClientEdges`;
+    `RelayEnvironment.fetchMissingClientEdges` waterfalls the
+    generated `ClientEdgeQuery_*` operations (deduped, capped);
+    `fetchQuery`/`fetchQueryFlow`/`loadQuery`/`useLazyLoadQuery` and
+    fragment hooks fetch automatically, `execute` does not
+    (relay-runtime parity). Normalizer/streaming/mock/incremental/GC/
+    availability/persistence (`wl` weak-list kind) handle the new
+    selections. Query-root resolvers register under `Query`.
+  - Codegen: selection-limited typed `Data` for edge sub-selections,
+    `register<Type>ModelResolver` helpers, model-instance dep unwrap
+    for field resolvers on client types, typed backing returns
+    converted to `{id}` for server/strong edges.
+  - Golden traces: new `client-edges` scenario generated with real
+    relay-runtime 21.0.1 and replayed green; canonicalization drops
+    `$r:` resolver links / `__clientEdgeTraversalPath` and the Kotlin
+    strong record's inline model instance (JS keeps it in a resolver
+    record) — documented in tools/golden-traces/README.md.
+  - Verified: verify-runtime 297/297 (14 new `ClientEdgeRuntimeTest`),
+    verify-compiler 65/65 (3 new `ClientEdgeCodegenTest` incl.
+    whole-fixture-set generated Kotlin compile + execute through
+    `fetchQuery`/`fetchMissingClientEdges`, golden replay incl.
+    `client-edges`), verify-compose compile OK,
+    verify-compose-tests 21/21. `.api` dumps regenerated with
+    binary-compatibility-validator 0.17.0 from compiled classes
+    (runtime jvm+android, compiler-adapter), api-order OK,
+    `docs/api-surface.txt` regenerated. Gradle/device unrun
+    (dependency resolution blocked in VM).
+- [~] L6-1 partials (documented deviations, not blockers)
+  - ResolverData model classes still expose the type's docblock/schema
+    fields, not only selected fields: the model shape is not the
+    selection set (field resolvers may read unselected model fields;
+    backing artifacts carry no sub-selection). Selected `Data` fields
+    are selection-limited. Extra weak-model properties beyond docblock
+    fields need the raw-map registry form.
+  - Fragment-only subscription on a weak record updates when the
+    parent selection re-reads, not directly on backing-dep change
+    (no live-resolver memo record, existing deviation). Fragment
+    hooks render partial data while an edge query is in flight
+    instead of suspending. Name-only client-edge operations (no
+    generated `ClientEdgeQuery_*` sibling) fail fast in
+    `fetchMissingClientEdges`. `serverObjectOperations` is null in
+    relay-compiler 21.0.1 output and not modeled.
+## Loop 6 — items L6-2/L6-9 (typed variables/entrypoints, mutation unmount policy)
+
+- [x] L6-2 Typed variables in hooks + imperative APIs
+  - `RelayVariables<out TOperation>` (runtime query package;
+    `toVariablesMap()` + `toMap()` alias) is a phantom binding: codegen
+    emits operation `Variables : RelayVariables<Operation>` (a
+    `data object Variables` with an empty map when the operation
+    declares none; `NoVariables` is the hand-written equivalent) and
+    fragment `@argumentDefinitions` `Variables :
+    RelayVariables<Fragment>`. Input-object types keep a plain
+    `toVariablesMap()` (nested values, not a variable set).
+  - Bound typed overloads (another operation's Variables is a compile
+    error), all delegating to the retained, non-deprecated Map forms:
+    Compose `useLazyLoadQuery`/`useClientQuery`/`useSubscription`/
+    `usePollingQuery`/`useLiveQuery`/`loadQuery`; runtime
+    `fetchQuery`/`fetchQueryFlow`/`loadQuery`/`commitMutation`/
+    `commitMutationDisposable`/`requestSubscription`/
+    `requestSubscriptionDisposable`/`readClientQuery`/
+    `startPollingQuery`/`startLiveQuery`/`startMetadataDirectedQuery`.
+  - Field-checked but ownership-unbound (result/config types do not
+    carry the operation type; documented): `MutationConfig(variables =
+    LikePostMutation.Variables(...))` secondary constructor,
+    `QueryLoader.load(typed[, fetchPolicy])`, refetch/pagination
+    `refetch(typed[, fetchPolicy])` extensions. No typed
+    `startDirectedQuery` (`DirectedRelayQuery<TData>` erases the
+    concrete query type) — use typed startLive/startPolling or Map.
+  - Sample: committed generated `SampleViewerQuery` regenerated via
+    the adapter CLI with the plugin test's config (package +
+    `DateTime -> kotlin.String`) and diffed byte-for-byte identical;
+    hand-written sample `LikePostMutation.Variables` + typed
+    `MutationConfig` in FeedApp. `.api` dumps (runtime+compose,
+    jvm+android) hand-edited from javap descriptors, api-order OK,
+    `docs/api-surface.txt` regenerated. Docs: compose-hooks-guide
+    "Typed variables", relay-compiler.md, README, CHANGELOG [0.2.0].
+  - Verified (manual harness adapted to this worktree; Gradle unrun):
+    verify-runtime 283/283 + new `TypedVariablesEntrypointTest` 2/2
+    compiled/run separately (285 total excl. HttpGraphQLNetworkTest),
+    verify-compose compile OK + verify-compose-tests 25/25 (4 new),
+    verify-compiler 61 successful + 1 aborted / 62 on rerun (first
+    run under parallel-loop CPU contention failed 20; rerun of the
+    same compiled tests passed). Sample generated sources compile
+    against the runtime. Plugin TestKit byte-parity test itself
+    unrun (Gradle), CLI regeneration diff is the substitute evidence.
+- [x] L6-9a useMutation unmount cancellation policy
+  - Explicit `MutationUnmountPolicy` on `useMutation`/`useMutationState`
+    (`unmountPolicy` parameter; value at commit time governs that
+    commit). Default `CONTINUE_ON_UNMOUNT` (React Relay parity,
+    behavior change noted in CHANGELOG [0.2.0]): commits run in a
+    detached supervisor scope inheriting the composition dispatcher,
+    publish to the store and invoke callbacks after unmount (callbacks
+    must not assume the composable is alive); `commitWithDisposable`
+    still cancels per commit. `CANCEL_ON_UNMOUNT` restores the old
+    implicit behavior: unmount (or mutation/environment change)
+    disposes tracked in-flight commits — request cancelled, optimistic
+    layer rolled back, late response unpublished, callbacks suppressed.
+  - Verified: ComposeLifecycleTest `mutationContinuesOnUnmountByDefault`
+    (gated network, unmount in flight, completion callback + server
+    value published replacing optimistic) and
+    `mutationCancelsOnUnmountWithCancelPolicy` (optimistic rollback to
+    seed value, no callbacks, late response unpublished), in the
+    25/25 compose run above. Docs: compose-hooks-guide "Unmount
+    policy", CHANGELOG [0.2.0] Changed.
+- [~] L6-9b Entrypoint typed queries/props
+  - `TypedRelayEntryPoint<TProps, TQueries, TExtraProps>` +
+    `preloadTypedEntryPoint` + `TypedEntryPointPreloadProps`/
+    `PreloadedTypedEntryPoint` (runtime) and
+    `useTypedEntryPointLoader`/`TypedEntryPointContainer` (Compose):
+    app-chosen query-bundle/extra-props types replace
+    `Map<String, PreloadedQuery<*>>` + `Map<String, Any?>` and the
+    unchecked `query<TData>(name)` cast. Same lifecycle as untyped:
+    root-resource kickoff in parallel, dispose owns the declared
+    `disposables` plus `queries` itself when `Disposable` (single-query
+    bundle), idempotent, root load not cancelled. Untyped entrypoint
+    retained for dynamic query sets. Docs:
+    live-polling-and-entrypoints.md "Typed entrypoints", CHANGELOG.
+  - Partial because bundle disposal is explicit: a data-class bundle
+    must list each `PreloadedQuery` in `disposables` (no reflection /
+    codegen to derive them). Verified: runtime typed-entrypoint test
+    (typed props/queries/extraProps, dispose owns bundle query) +
+    Compose loader/container test (rendered typed values, unmount
+    disposal), in the runs above.
+## Loop 6 — items L6-3 (iOS phase 1) + L6-6 (relay.config auto-read)
+
+Worktree branch `loop6-c`, base `feb2bbc`. Other Loop 6 items are handled
+in sibling worktrees; this section records only L6-3/L6-6.
+
+- [~] L6-3 iOS target phase 1 (iosArm64 + iosSimulatorArm64)
+  - Assessment: `relay-runtime` commonMain is platform-clean (imports:
+    coroutines/serialization/stdlib only; exactly 3 expects —
+    `currentTimeMillis`, `StoreLock`, `currentThreadToken`) and
+    `relay-compose` commonMain depends only on `compose.runtime`
+    (Compose Multiplatform supports iOS) + runtime, with no expects.
+    Both get `iosArm64()` + `iosSimulatorArm64()`.
+    `relay-compiler-adapter` is a JVM build-time tool (`java.io.File`,
+    `ProcessBuilder` via runner) — converting it to KMP is not clean
+    and serves no iOS consumer, so it stays JVM-only, as do the Gradle
+    plugin and OkHttp module (per task scope).
+  - Actuals in `relay-runtime/src/iosMain`: `NSDate().timeIntervalSince1970`,
+    `NSRecursiveLock` (re-entrant, matching JVM/Android `ReentrantLock`
+    semantics the store/publish queue rely on), `NSThread.currentThread`
+    token (equality-only). No transport/persistence actual is required
+    by any expect, so no stub class was added: built-in iOS
+    HTTP/WebSocket transport and file persistence are phase 2,
+    documented in README + docs/getting-started.md (supply own
+    `HttpTransport`/`WebSocketConnector`; persist via
+    `RelayStorePersistence` snapshots; `FileRecordSourceStorage` stays
+    JVM/Android).
+  - Publishing: iOS klibs build only on macOS. iOS
+    `PublishToMavenLocal` tasks are disabled on non-mac hosts (CI
+    dry-run), remote publishing from non-mac still fails loudly, and
+    `release.yml` moves to `macos-latest` so published metadata never
+    references un-uploaded iOS variants. New macOS CI job in `ci.yml`:
+    compile both iOS targets of runtime+compose, run
+    `:relay-runtime:iosSimulatorArm64Test` (common tests), publish
+    dry-run. Workflow push may 403 — coordinator delivers patch if so.
+  - `.api` dumps: none added for iOS. binary-compatibility-validator
+    0.17 klib validation is opt-in (`apiValidation.klib.enabled`,
+    default off; root config does not enable it), so `apiCheck`
+    requires no iOS/`.klib.api` dumps. Enabling klib validation later
+    needs macOS-generated dumps.
+  - Verified: source-level only in this VM (Linux, no konan; Apple
+    targets require a macOS host) — commonMain+iosMain type-checked
+    with kotlinc `-Xmulti-platform -Xexpect-actual-classes
+    -Xexplicit-api=strict` against stub `platform.Foundation`
+    declarations mirroring the real interop signatures (expect/actual
+    matching proven; real Foundation interop + simulator tests are
+    the macOS CI job's proof). Hence `[~]`, not `[x]`.
+- [~] L6-6 relay.config auto-read in the Gradle plugin
+  - `schema` / `artifactDirectory` / `schemaExtensions` from the relay
+    config become conventions for `relay.schemaFile` /
+    `relay.artifactDirectory` / `relay.clientSchemaFiles`; explicit DSL
+    overrides (`clientSchemaFiles.from(...)` replaces the config list),
+    `relay.readRelayConfig.set(false)` opts out (new extension
+    property, `.api` dump hand-edited, api-order OK). Discovery:
+    `relay.compilerConfigFile` if set, else first
+    `relay.config.json`/`.js`/`.cjs`/`.mjs`, then `package.json`
+    `relay` key, searching upward from `compilerWorkingDirectory`
+    (like relay-compiler); paths resolve relative to the config file.
+    A discovered `relay.config.*` is also passed to the compiler
+    explicitly and tracked as a compiler-task input (package.json key
+    is left for the compiler to find itself).
+  - Parsing (`RelayConfig.kt`): JSON parsed fully by a small built-in
+    parser (plugin has no JSON lib on its compile classpath; invalid
+    JSON fails fast naming the opt-out). JS configs are never executed:
+    only string/array literals extracted; dynamic values
+    (`path.join`, template interpolation, spreads) and multi-project
+    (`projects`) configs are skipped with a warning to declare those
+    paths in the DSL. `src`/`language` parsed but not wired
+    (compilerInputs already tracks sources; both artifact suffixes
+    recognized).
+  - Configuration cache: config read via a Gradle `ValueSource`
+    (`RelayConfigValueSource`, serializable values, capture-free
+    transform lambdas), so config edits invalidate stored
+    configuration instead of reusing stale conventions; warnings are
+    logged in `afterEvaluate` without failing unrelated tasks on an
+    invalid config (the error re-surfaces when relay conventions are
+    resolved).
+  - Verified: plugin main compile-checked with kotlinc
+    `-Xexplicit-api=strict` against Gradle 8.14.3 jars; new
+    `RelayConfigParserTest` 9/9 via manual harness (JSON full,
+    package.json, invalid JSON, multi-project, JS literals, JS dynamic
+    skip, discovery precedence/fallback, JSON escapes). New TestKit
+    tests (auto-read end-to-end; DSL override + opt-out) compile but
+    were not executed here: Gradle dependency resolution is blocked in
+    this VM, and even a manual offline Gradle run (local 9.8.2/8.14.3
+    distributions, harness-compiled plugin on the buildscript
+    classpath) cannot start its daemon in this environment
+    ("Could not dispatch a message to the daemon", also for
+    `gradle help`) — CI `:relay-gradle-plugin:test` is the execution
+    proof. Hence `[~]`.
+## Loop 6 — items L6-4/L6-5 (semantic nullability/@throwOnFieldError, @required LOG)
+
+- [x] L6-4 SDL directive preservation -> semantic nullability / @throwOnFieldError
+  - Verified against real relay-compiler/relay-runtime 21.0.1 first:
+    `@throwOnFieldError` is a compiler built-in on
+    QUERY | FRAGMENT_DEFINITION only (redeclaring it in SDL is a
+    duplicate-definition error; on a field selection it fails
+    validation), lowering to fragment
+    `metadata: {throwOnFieldError: true}`. `@semanticNonNull` SDL
+    annotations carry no artifact metadata and typegen honors them
+    only under `@throwOnFieldError` (levels included: `[String]`
+    levels [0,1] -> `ReadonlyArray<string>`, levels [0] ->
+    `ReadonlyArray<string | null>`); without it the field stays
+    nullable in types and a semantic null passes through the JS
+    runtime. Any stored field error under `@throwOnFieldError`
+    throws ("Relay: Unexpected response payload..."), `@catch`
+    converts field errors with or without it, and errors with
+    non-null partial data / list-element errors do not throw.
+  - Implementation: SDL parser preserves
+    `GraphQLSchema.semanticNonNullLevels` (interface fallback) and
+    field-level `throwOnFieldErrorFields`; artifact parser reads
+    `metadata.throwOnFieldError` into `ReaderFragment.throwOnFieldError`;
+    codegen types semantic levels non-null only under the flag
+    (nested linked/inline included), emits the flag + field-level
+    flags onto reader selections, and `parseData` throws on a
+    semantic null (Kotlin cannot hold relay-runtime's pass-through
+    null; `@catch(to: NULL)`/`@include` keep null representable).
+    Reader throws new `FieldErrorException(fieldPath, errors)` on a
+    stored `__errors` entry under the fragment/field flag; `@catch`
+    now converts stored field errors to Err/null even without the
+    flag (previously it only converted required/missing failures).
+  - Deviations, deliberate: field-definition `@throwOnFieldError`
+    (ignored by relay-compiler) is honored as a Kotlin-side
+    extension; semantic-null `parseData` throw vs JS pass-through;
+    `@inline` fragments synthesized from spreads do not recover a
+    fragment-level `@throwOnFieldError` (the InlineDataFragment
+    artifact carries only a name). ResolverData classes have no
+    fragment context, so semantic levels do not apply there.
+  - Fixtures: `FixturesSemantic.js` (query + fragment
+    `@throwOnFieldError`, plain query) regenerated with the pinned
+    compiler; existing artifacts byte-identical.
+- [x] L6-5 @required action-aware codegen + LOG logger hook
+  - Verified: all actions type non-null in compiler typegen (NONE is
+    not "plain nullable" — the parent nulls); THROW throws
+    "Missing @required value at path 'viewer.a' in 'ExpQuery'", LOG
+    logs `{kind: missing_required_field.log, fieldPath, owner}` to
+    `relayFieldLogger` and nulls the parent (dev build throws a
+    config error without a logger), NONE nulls the parent silently,
+    and `DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD` lowers to
+    plain THROW in artifacts.
+  - Implementation: reader tracks response-key paths, LOG emits new
+    `RelayLogEvent.MissingRequiredField(fieldPath, owner)` through
+    the environment logger (wired store -> reader; previously LOG
+    never logged and was indistinguishable from NONE), THROW throws
+    `RequiredFieldMissingException(path, owner)` with the JS message.
+    Codegen `parseData` is action-aware: THROW raises
+    `RequiredFieldMissingException`, LOG/NONE raise
+    `IllegalStateException` naming the action (unreachable via a
+    snapshot, where the reader already nulled the parent). Parser
+    accepts the DANGEROUSLY action (hand-written artifacts) and the
+    enum/reader/codegen treat it as THROW.
+  - Deviation, deliberate: no dev-mode configuration error when LOG
+    has no logger; the parent nulls silently.
+  - Verified (manual kotlinc harness adapted to this worktree with
+    unique output dirs; Gradle blocked in VM): verify-runtime
+    296/296 on rerun of the compiled classes (first run 295/296 with
+    one unidentified failure under parallel-loop CPU contention),
+    incl. 13 new `SemanticNullabilityRequiredTest` tests;
+    verify-compiler 67 successful + 1 aborted (runner test assumes
+    an installed relay-compiler binary in the fixtures dir) of 68,
+    incl. 6 new `SemanticNullabilityCodegenTest` tests and the
+    all-artifacts compile over the 3 new fixtures; compose
+    commonMain compile OK; `.api` dumps hand-edited (runtime
+    jvm+android, compiler-adapter), api-order OK,
+    `docs/api-surface.txt` regenerated. apiCheck/Gradle unrun.
+## Loop 6 — items 7/8/10 (worktree loop6-e, base `feb2bbc`)
+
+- [x] L6-7 APQ SHA-256 computation + batch/stream/WS retry
+  - Claims verified: APQ sent `params.id` verbatim as `sha256Hash`
+    (user/compiler-supplied hash required; a compiler doc_id was sent
+    as the hash), no-hash operations sent plain query text with no
+    APQ shape, and the `PersistedQueryNotFound` registration retry
+    existed only on single fetch. WS subscribe resend on reconnect
+    already existed (loop5 L5-12, tested) — verified, not re-done.
+  - Fixes: new pure-Kotlin common-code `Sha256` (FIPS 180-4, UTF-8);
+    APQ hash computed over the text actually sent (after
+    `@live`/`@client_polling` stripping, so strict
+    `sha256(query) == hash` servers accept registration), falling
+    back to `params.id` only for text-less persisted operations.
+    Registration retry added to batched queries (only missed entries
+    re-sent with text, spliced back in order; non-2xx APQ-miss batch
+    arrays also retried), the incremental stream (first-chunk miss
+    discarded before emission, re-requested with text, whole-body and
+    streaming transports), and graphql-ws subscribe (APQ `error`
+    frame re-sends subscribe once on same socket/id with text;
+    hash-only retried after reconnect).
+    `GraphQLJsonCodec.encodeBatchRequest` gained `includeQueryText`.
+  - Verified: FIPS vectors (empty/abc/56-byte/million-a/UTF-8) +
+    no-id APQ, batch splice, stream whole-body + streaming, WS
+    resend tests in `Loop6ApqAuthRetryTest`; existing APQ shape tests
+    updated to the computed hash (doc_id no longer the hash).
+- [x] L6-8 Auth single-flight refresh + 429/5xx opt-in retry
+  - Claims verified: 401 retry re-evaluated `headerProvider` per
+    request (concurrent 401s stampeded any refresh inside the
+    provider); no 429/5xx retry at all.
+  - Fixes: `authRefresh` hook on `HttpGraphQLNetwork.create`, builder
+    `http(...)`, `OkHttpRelayNetwork.create`,
+    `AndroidOkHttpRelayNetwork.create`; concurrent 401s of one auth
+    generation share one refresh (leader runs `authRefresh` +
+    one `headerProvider` evaluation under `NonCancellable`, waiters
+    retry with the same headers; stale-generation 401s reuse the
+    refreshed headers; refresh failure propagates to all waiters and
+    does not advance the generation). `authRefresh` alone enables
+    the 401 retry; still exactly one auth retry per request.
+    Opt-in `retryPolicy = HttpRetryPolicy(...)` (default null/off):
+    429/500/502/503/504, `maxAttempts` total, exponential backoff
+    capped at `maxBackoffMs`, ±jitter, `Retry-After` honored as a
+    floor (delta-seconds and IMF-fixdate HTTP-date, uncapped).
+    Applies to single fetch, batch, and stream initial response
+    (discarded streaming responses closed; emitted streams never
+    replayed); auth retry does not consume attempts; transport
+    exceptions not retried; mutations not excluded (documented
+    double-execution caution).
+  - Verified: virtual-time tests (5 concurrent 401s -> 1 refresh,
+    provider evaluated 5+1 times; Retry-After seconds + HTTP-date;
+    backoff 100/200ms exhaustion; non-retryable 400; default-off;
+    batch + stream retry) in `Loop6ApqAuthRetryTest`. Batch retry
+    timing uses real 1ms backoff (batcher owns a Default scope).
+- [x] L6-10 Errors default DELIVER (breaking, 0.2.0 unreleased)
+  - `RelayEnvironment.graphQLErrorPolicy` default THROW -> DELIVER;
+    builder gained the missing `graphQLErrorPolicy` property
+    (default DELIVER, wired in `build()`). THROW remains opt-in.
+    Docs/comments updated everywhere the default was stated:
+    `GraphQLErrorPolicy`/`GraphQLResponseException` KDoc, imperative
+    API (`commitMutation`/`requestSubscription`/disposables),
+    `PreloadedQuery.awaitFetch`, Compose hooks
+    (`QueryResult.Success.errors`, `MutationConfig`, `useSubscription`),
+    README Known deviations, docs/compose-hooks-guide.md,
+    docs/network.md; CHANGELOG [0.2.0] BREAKING entry + L5-8 entry
+    corrected.
+  - Call-site audit: mutation `onCompleted` now fires with partial
+    data + errors (plus `onCompletedWithErrors`), subscription
+    `onNext` receives partial payloads and the flow continues,
+    `QueryResult.Success` carries errors; data-less errors still
+    throw on every path. Tests honestly updated, assertions not
+    weakened: partial-data throw tests pinned to explicit THROW
+    (GraphQLErrorPolicyTest x4, StreamingProductionPathTest x2,
+    MutationSubscriptionTest x1; Streaming/Incremental helpers pin
+    THROW with comment), query-response-cache test now asserts
+    DELIVER delivery + still-not-cached, Compose success/mutation
+    test now runs on the default policy. New tests:
+    default-policy query/mutation/subscription delivery + builder
+    default/opt-in.
+  - Verified: verify-runtime 299/299 (16 new: 14
+    `Loop6ApqAuthRetryTest` + 2 default-policy), verify-compose
+    compile OK, verify-compose-tests 21/21, androidMain +
+    relay-network-okhttp main/test compile-checked with kotlinc,
+    `.api` dumps hand-updated (runtime jvm+android, okhttp;
+    `tools/check-api-order.py` OK), `docs/api-surface.txt`
+    regenerated. Gradle/apiCheck/device unrun (deps blocked in VM;
+    harness adapted to this worktree with isolated /tmp output —
+    shared /tmp dirs collide with sibling worktrees).

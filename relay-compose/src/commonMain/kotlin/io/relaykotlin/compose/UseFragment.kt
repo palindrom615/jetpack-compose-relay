@@ -4,6 +4,7 @@ package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,14 @@ import io.relaykotlin.runtime.store.Snapshot
  * from the store or its record was deleted, instead of silently parsing an
  * empty map into default values (React Relay suspends here). Use
  * [useFragmentOrNull] for a nullable fragment ref.
+ *
+ * Client edges to server objects (loop6 L6-1) are the exception: when
+ * the only missing data is a client edge (`@waterfall` selection whose
+ * target is not fetched yet), partial data renders (the edge field
+ * parses as null) while the compiler-generated client-edge query is
+ * fetched, then the subscription recomposes with the completed data —
+ * the Compose equivalent of React Relay suspending on
+ * `missingClientEdges`. A fetch failure is thrown from composition.
  */
 @Composable
 public fun <TKey : FragmentRef<TData>, TData> useFragment(
@@ -96,9 +105,31 @@ internal fun <TKey : FragmentRef<TData>, TData> useFragmentInternal(
         onDispose { sub?.dispose() }
     }
 
+    // Client-edge waterfall (loop6 L6-1): fetch missing client edges
+    // for this fragment; completion publishes into the store and the
+    // subscription above recomposes with the completed snapshot.
+    var clientEdgeError by remember(environment, selector) {
+        mutableStateOf<Throwable?>(null)
+    }
+    val missingEdgeKey = snapshot?.missingClientEdges
+        ?.joinToString(",") { "${it.operationName}:${it.targetID}" }
+        ?: ""
+    LaunchedEffect(environment, selector, missingEdgeKey) {
+        if (selector != null && missingEdgeKey.isNotEmpty()) {
+            try {
+                environment.fetchMissingClientEdges(selector)
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                clientEdgeError = t
+            }
+        }
+    }
+    clientEdgeError?.let { throw it }
+
     if (fragmentRef == null || selector == null) return null
     val currentSnapshot = snapshot ?: environment.store.lookup(selector)
-    if (currentSnapshot.isMissingData) {
+    if (currentSnapshot.isMissingData && !currentSnapshot.isMissingOnlyClientEdges) {
         throw MissingFragmentDataException(fragmentName, fragmentRef.__id)
     }
     val rawData = currentSnapshot.data ?: return null // deleted record

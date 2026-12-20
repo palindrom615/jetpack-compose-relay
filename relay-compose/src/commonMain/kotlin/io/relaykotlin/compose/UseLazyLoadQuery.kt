@@ -16,6 +16,7 @@ import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.startMetadataDirectedQuery
 import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.OperationDescriptor
 
@@ -25,10 +26,10 @@ public sealed interface QueryResult<out TData> {
 
     /**
      * [errors] carries GraphQL field errors that accompanied [data]
-     * under `GraphQLErrorPolicy.DELIVER` (loop5 L5-8); empty under the
-     * default THROW policy (errors surface as [Error] instead) and for
-     * store-only/cached reads. The default keeps `Success(data)`
-     * source-compatible.
+     * under `GraphQLErrorPolicy.DELIVER` (the default since loop6
+     * L6-10); empty for error-free fetches and store-only/cached
+     * reads. Under opt-in THROW such errors surface as [Error]
+     * instead. The default keeps `Success(data)` source-compatible.
      */
     public data class Success<out TData>(
         val data: TData,
@@ -221,6 +222,10 @@ public fun <TData> useLazyLoadQuery(
         if (shouldFetch) {
             try {
                 val response = environment.execute(query.request, variables)
+                // Client edges selected directly on the query (loop6
+                // L6-1); edges inside fragment spreads are fetched by
+                // useFragment. No-op when nothing is missing.
+                environment.fetchMissingClientEdges(operation)
                 val updated = environment.store.lookup(operation.root)
                 val updatedData = updated.data
                 if (!updated.isMissingData && updatedData != null) {
@@ -261,3 +266,26 @@ private class FetchKeyTracker {
         return changed
     }
 }
+
+/**
+ * Typed-variables [useLazyLoadQuery] (loop6 L6-2): [variables] must be
+ * the generated `Variables` bound to [query]'s exact type, e.g.
+ * `useLazyLoadQuery(ViewerQuery, ViewerQuery.Variables(id = id))`.
+ * Delegates to the Map overload; see [RelayVariables].
+ */
+@Composable
+public fun <TData, TQuery : RelayQuery<TData>> useLazyLoadQuery(
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    fetchKey: Any? = null,
+    enableDirectiveLivePolling: Boolean = true,
+    onDirectiveError: ((Throwable) -> Unit)? = null,
+): QueryResult<TData> = useLazyLoadQuery(
+    query = query,
+    variables = variables.toVariablesMap(),
+    fetchPolicy = fetchPolicy,
+    fetchKey = fetchKey,
+    enableDirectiveLivePolling = enableDirectiveLivePolling,
+    onDirectiveError = onDirectiveError,
+)

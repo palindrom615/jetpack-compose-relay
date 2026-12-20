@@ -96,6 +96,11 @@ public class GraphQLWsConnectionException(
  *   active operations fail with [GraphQLWsConnectionException] carrying
  *   the code. Requires the connector to surface
  *   [WebSocketClosedException] (built-ins do).
+ * - **APQ**: with [PersistedQueryMode.APQ] the subscribe payload
+ *   carries the computed SHA-256 hash only; a `PersistedQueryNotFound`
+ *   operation `error` frame re-sends the subscribe once (same id, same
+ *   socket) with the query text instead of failing the operation
+ *   (loop6 L6-7). After a reconnect the hash-only form is tried again.
  * - **Keep-alive**: after ack, a client `ping` is sent every
  *   [keepAlivePingIntervalMs] (default 30s, 0 disables; server `ping`
  *   is still answered with `pong` echoing its payload). If no `pong`
@@ -156,6 +161,9 @@ public class GraphQLWsSubscriptionClient(
     ) {
         val channel = Channel<GraphQLResponse>(Channel.UNLIMITED)
         var subscribedOnSocket = false
+
+        /** APQ: this socket's subscribe already carries the query text. */
+        var apqSentWithText = false
     }
 
     private val mutex = Mutex()
@@ -254,9 +262,24 @@ public class GraphQLWsSubscriptionClient(
     }
 
     private fun subscribeFrame(op: Op): String {
-        val payloadJson = GraphQLJsonCodec.encodeRequest(op.params, op.variables, persistedQueryMode)
+        val payloadJson = GraphQLJsonCodec.encodeRequest(
+            op.params,
+            op.variables,
+            persistedQueryMode,
+            includeQueryText = if (op.apqSentWithText) true else null,
+        )
         return """{"id":"${op.id}","type":"subscribe","payload":$payloadJson}"""
     }
+
+    /**
+     * True when an operation `error` frame payload is an APQ
+     * `PersistedQueryNotFound` miss (message or extensions code in
+     * the raw payload slice).
+     */
+    private fun isApqMiss(payloadJson: String?): Boolean =
+        payloadJson != null &&
+            (payloadJson.contains("PersistedQueryNotFound") ||
+                payloadJson.contains("PERSISTED_QUERY_NOT_FOUND"))
 
     /** Per-socket health signals for the reconnect-reset rule (L5-12). */
     private class SocketOutcome {
@@ -281,7 +304,7 @@ public class GraphQLWsSubscriptionClient(
             val remaining = mutex.withLock {
                 session = null
                 acked = false
-                ops.values.forEach { it.subscribedOnSocket = false }
+                ops.values.forEach { it.subscribedOnSocket = false; it.apqSentWithText = false }
                 if (closed) emptyList() else ops.values.toList()
             }
             if (remaining.isEmpty()) return
@@ -412,10 +435,33 @@ public class GraphQLWsSubscriptionClient(
                                     outcome.receivedOperationFrame = true
                                     val op = lookup(parsed.id)
                                     if (op != null) {
-                                        mutex.withLock { ops.remove(op.id) }
-                                        op.channel.close(
-                                            GraphQLWsException(parsed.payloadJson),
-                                        )
+                                        // APQ registration retry (loop6
+                                        // L6-7): a hash-only subscribe
+                                        // the server does not know is
+                                        // re-sent once on the same
+                                        // socket/id with the query text
+                                        // instead of failing the op.
+                                        val apqRetry = mutex.withLock {
+                                            if (persistedQueryMode == PersistedQueryMode.APQ &&
+                                                !op.apqSentWithText &&
+                                                op.params.text != null &&
+                                                isApqMiss(parsed.payloadJson) &&
+                                                ops.containsKey(op.id)
+                                            ) {
+                                                op.apqSentWithText = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        if (apqRetry) {
+                                            sess.send(subscribeFrame(op))
+                                        } else {
+                                            mutex.withLock { ops.remove(op.id) }
+                                            op.channel.close(
+                                                GraphQLWsException(parsed.payloadJson),
+                                            )
+                                        }
                                     }
                                 }
                                 "complete" -> {

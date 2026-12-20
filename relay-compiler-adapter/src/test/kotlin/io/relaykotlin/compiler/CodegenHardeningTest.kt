@@ -71,6 +71,15 @@ class CodegenHardeningTest {
         // Typed variables: types from the compiler-printed operation text,
         // defaults from argumentDefinitions, enum/input/list conversion.
         assertTrue(queryCode.contains("data class Variables("), queryCode)
+        // Loop6 L6-2: Variables implements the phantom-bound interface.
+        assertTrue(
+            queryCode.contains(": RelayVariables<FixturesHardeningQuery>"),
+            queryCode,
+        )
+        assertTrue(
+            queryCode.contains("override fun toVariablesMap()"),
+            queryCode,
+        )
         assertTrue(queryCode.contains("val filter: HardeningFilter? = HardeningFilter("), queryCode)
         assertTrue(queryCode.contains("`object` = \"a\\u0024b\\\"c\""), queryCode)
         assertTrue(queryCode.contains("status = PostStatus.PUBLISHED"), queryCode)
@@ -111,6 +120,10 @@ class CodegenHardeningTest {
             .newInstance(null, null, null, null, null, null, "required")
         @Suppress("UNCHECKED_CAST")
         val wire = variablesClass.getMethod("toVariablesMap").invoke(variables) as Map<String, Any?>
+        assertTrue(
+            variables is io.relaykotlin.runtime.query.RelayVariables<*>,
+            "generated Variables must implement RelayVariables",
+        )
         assertEquals("required", wire["requiredTerm"])
         assertEquals(null, wire["filter"])
 

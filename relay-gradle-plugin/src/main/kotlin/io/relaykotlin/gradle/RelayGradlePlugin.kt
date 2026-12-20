@@ -4,23 +4,26 @@ import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.file.RegularFile
 import org.gradle.api.file.SourceDirectorySet
 import org.gradle.api.file.FileCollection
+import org.gradle.api.provider.Provider
 import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.TaskProvider
+import java.io.File
 import java.io.Serializable
 import java.lang.reflect.Proxy
 
 public class RelayGradlePlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("relay", RelayExtension::class.java)
-        extension.artifactDirectory.convention(project.layout.projectDirectory.dir("__generated__"))
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/source/relay/kotlin"))
         // Convention (not a task-execution `project.projectDir` fallback)
         // so tasks never touch Project at execution time: configuration
         // cache compatible (loop5 L5-9).
         extension.compilerWorkingDirectory.convention(project.layout.projectDirectory)
         extension.compilerInputs.convention(defaultCompilerInputs(project, extension))
+        val discoveredConfigFile = wireRelayConfigConventions(project, extension)
 
         val runCompilerTask = project.tasks.register(
             "runRelayCompiler",
@@ -34,7 +37,14 @@ public class RelayGradlePlugin : Plugin<Project> {
             task.onlyIf(RunRelayCompilerSpec())
             task.runRelayCompiler.set(extension.runRelayCompiler)
             task.compilerCommand.set(extension.compilerCommand)
-            task.compilerConfigFile.set(extension.compilerConfigFile)
+            // Explicit DSL config wins; otherwise the auto-read discovered
+            // relay.config.* is passed to the compiler explicitly (and
+            // tracked as a task input even when it lives above the
+            // compiler working directory). A package.json `relay` key is
+            // not passed: the compiler finds that itself.
+            task.compilerConfigFile.set(
+                extension.compilerConfigFile.orElse(discoveredConfigFile),
+            )
             task.schemaFile.set(extension.schemaFile)
             task.clientSchemaFiles.from(extension.clientSchemaFiles)
             task.compilerInputs.from(extension.compilerInputs)
@@ -87,6 +97,63 @@ public class RelayGradlePlugin : Plugin<Project> {
                 task.dependsOn(generateTask)
             }
         }
+    }
+
+    /**
+     * Relay config auto-read (loop6 L6-6): `schema` / `artifactDirectory`
+     * / `schemaExtensions` from the relay-compiler config become the
+     * conventions for `relay.schemaFile` / `relay.artifactDirectory` /
+     * `relay.clientSchemaFiles`, so paths are declared once. Explicit
+     * DSL values override (conventions lose to explicit values;
+     * `clientSchemaFiles.from(...)` replaces the config list wholesale).
+     *
+     * The config is read through a [RelayConfigValueSource] so the
+     * configuration cache tracks it — editing the config invalidates a
+     * stored configuration instead of reusing stale conventions. The
+     * transform lambdas below capture nothing (configuration-cache
+     * serializable). Returns the discovered `relay.config.*` file (not
+     * a `package.json` `relay` key) for explicit compiler invocation.
+     */
+    private fun wireRelayConfigConventions(
+        project: Project,
+        extension: RelayExtension,
+    ): Provider<RegularFile> {
+        val configValues = project.providers.of(RelayConfigValueSource::class.java) { spec ->
+            spec.parameters.explicitConfigFile.set(extension.compilerConfigFile)
+            spec.parameters.workingDirectory.set(extension.compilerWorkingDirectory)
+            spec.parameters.enabled.set(extension.readRelayConfig)
+        }
+        extension.schemaFile.convention(
+            project.layout.file(
+                configValues.map { values -> values.schemaPath?.let(::File) },
+            ),
+        )
+        extension.artifactDirectory.convention(
+            project.layout.dir(
+                configValues.map { values -> values.artifactDirectoryPath?.let(::File) },
+            ).orElse(project.layout.projectDirectory.dir("__generated__")),
+        )
+        extension.clientSchemaFiles.convention(
+            configValues.map { values -> values.schemaExtensionPaths.map(::File) },
+        )
+        // Surface non-fatal auto-read warnings (dynamic JS values,
+        // multi-project config) once per configuration. Querying the
+        // value source here does not break configuration-cache tracking:
+        // the value source result is what Gradle records and re-checks.
+        project.afterEvaluate {
+            // Do not fail here: an invalid config must only fail builds
+            // that actually resolve the relay conventions/tasks, not
+            // `help`/`clean`. The parse error re-surfaces when the
+            // convention providers above are queried for a relay task.
+            runCatching { configValues.orNull }.getOrNull()?.warnings?.forEach { warning ->
+                project.logger.warn(warning)
+            }
+        }
+        return project.layout.file(
+            configValues.map { values ->
+                if (values.fromPackageJson) null else File(values.configFilePath)
+            },
+        )
     }
 
     /**

@@ -11,7 +11,9 @@ parity item 14; builder/factory wiring from loop5 L5-4:
 - `relayEnvironment { http(url, headers, transport, ...) }` accepts
   the full `HttpGraphQLNetwork.create` option set (`headerProvider`,
   `persistedQueryMode`, `getForQueries`, `batchWindowMs` /
-  `maxBatchSize`, `incrementalMultipart`). `incrementalMultipart`
+  `maxBatchSize`, `incrementalMultipart`, `authRefresh`,
+  `retryPolicy`). The builder also exposes `graphQLErrorPolicy`
+  (default `DELIVER`). `incrementalMultipart`
   defaults to **true** in the builder (opt-in in
   `HttpGraphQLNetwork.create`): the stream request also accepts plain
   JSON, so non-multipart servers answer normally, and
@@ -34,8 +36,32 @@ Pass `headerProvider: suspend () -> Map<String, String>` to
 `AndroidOkHttpRelayNetwork.create`, or the builder's `http(...)`. It is evaluated
 on **every** request (fetch, incremental stream, batch, each retry) and
 per WebSocket connect, merged over static `headers`. On HTTP 401 with a
-provider present, the request retries **once** with freshly evaluated
-headers. There is no other automatic retry/backoff.
+provider and/or an `authRefresh: suspend () -> Unit` hook present, the
+request retries **once** with refreshed headers. Concurrent 401s share
+**one** refresh (single-flight, loop6 L6-8): `authRefresh` runs once
+(e.g. renew the token `headerProvider` reads), the provider is
+re-evaluated once by the refresh leader, and every waiter retries with
+those same headers; a 401 from a request built before a completed
+refresh reuses the refreshed headers without refreshing again. A
+throwing refresh propagates to all waiters and a later 401 may retry
+it. `authRefresh` alone (no provider) also enables the 401 retry.
+
+## Opt-in 429/5xx retry (loop6 L6-8)
+
+`retryPolicy = HttpRetryPolicy(...)` on the same entry points retries
+responses with a retryable status (default 429, 500, 502, 503, 504) up
+to `maxAttempts` **total** attempts, waiting
+`initialBackoffMs × backoffMultiplier^(attempt-1)` capped at
+`maxBackoffMs`, ±`jitterRatio` jitter. A `Retry-After` header
+(delta-seconds or HTTP-date) is honored as a floor and is not capped
+by `maxBackoffMs`. It applies to single fetch, batched queries, and
+the incremental stream's initial response (an already-emitting stream
+is never replayed; a discarded streaming response is closed). The 401
+auth retry is separate and does not consume attempts. Transport
+exceptions are not retried. Retrying is not query-only — a retried
+mutation may execute twice server-side — so narrow
+`retryableStatusCodes` (e.g. to 429) where that matters. Default is
+`null`: no status retry, previous behavior.
 
 ## Cancellation and timeouts (loop5 L5-5)
 
@@ -80,9 +106,21 @@ emitted `params.id`, send `{"doc_id": id, ...}` without query text (the
 server already has the document; sending text defeats persistence).
 Alternatives: `ID_AND_QUERY` (legacy `id` + `query` both) and `APQ`
 (Apollo Automatic Persisted Queries: `extensions.persistedQuery`
-sha256Hash first, one retry with query text on
-`PersistedQueryNotFound`; `params.id` must be the SHA-256 of the text —
-this client does not compute hashes).
+`{version: 1, sha256Hash}` first, one retry with query text on
+`PersistedQueryNotFound`). The hash is **computed client-side**
+(loop6 L6-7, pure-Kotlin `Sha256` in common code) over the operation
+text actually sent — after `@live`/`@client_polling` stripping — so
+neither relay-compiler persistConfig nor a user-supplied hash is
+required, and a compiler `doc_id` in `params.id` is not mistaken for
+the hash. Only a text-less persisted operation falls back to
+`params.id` as the hash (and cannot register on a miss). The
+registration retry covers single fetch (POST and GET), batched
+queries (only the missed entries are re-sent, with text, and spliced
+back in order), the incremental stream (a first-chunk miss is
+discarded before emission and re-requested with text), and graphql-ws
+subscribe (an APQ `error` frame re-sends the subscribe once on the
+same socket/id with text; after a reconnect the hash-only form is
+tried again).
 
 ## GET
 
@@ -163,20 +201,21 @@ generically and deeply under their response key; an unresolvable path
 (explicitly null parent/item) drops the payload rather than merging
 it into the root.
 
-Limits: the incremental stream path does not batch, use GET, or do
-the APQ `PersistedQueryNotFound` retry (those remain single-fetch
-behaviors, so `@defer`/`@stream` operations bypass them), and
-streamed items append to the declared list field itself — a
-`@connection` handle record derived from the initial chunk is not
-re-merged per streamed edge.
+Limits: the incremental stream path does not batch or use GET
+(`@defer`/`@stream` operations bypass those), and streamed items
+append to the declared list field itself — a `@connection` handle
+record derived from the initial chunk is not re-merged per streamed
+edge. The APQ registration retry and the 401/429/5xx retries do apply
+to the stream's initial response (see above).
 
 Errors follow the environment's `GraphQLErrorPolicy` consistently
-across top-level, incremental, and `completed` errors: under `THROW`
-the chunk is published (and emitted, on flow entry points), then
-`GraphQLResponseException` terminates execution; under `DELIVER` the
-errors are delivered on the merged response / chunk (and stored as
-record `__errors` where the field is null), unless no data or
-incremental payload was delivered at all.
+across top-level, incremental, and `completed` errors: under the
+default `DELIVER` (loop6 L6-10) the errors are delivered on the
+merged response / chunk (and stored as record `__errors` where the
+field is null), unless no data or incremental payload was delivered
+at all; under opt-in `THROW` the chunk is published (and emitted, on
+flow entry points), then `GraphQLResponseException` terminates
+execution.
 
 ## Response decoding: streaming normalization (loop4 L4-2)
 

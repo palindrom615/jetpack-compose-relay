@@ -28,6 +28,7 @@ import io.relaykotlin.runtime.query.RelayFragment
 import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.query.RelaySubscription
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.query.RequestParameters
 
 data class PostCardData(val id: String, val title: String, val likes: Int)
@@ -94,6 +95,12 @@ object SampleFeedQuery : RelayQuery<PostCardKey> {
 }
 
 object LikePostMutation : RelayMutation<Int> {
+    // Hand-written equivalent of the generated typed Variables
+    // (loop6 L6-2): bound to this mutation via RelayVariables<...>.
+    data class Variables(val id: String) : RelayVariables<LikePostMutation> {
+        override fun toVariablesMap(): Map<String, Any?> = mapOf("id" to id)
+    }
+
     override val request = ConcreteRequest(
         params = RequestParameters("LikePostMutation", OperationKind.MUTATION),
         operation = NormalizationOperation(
@@ -162,7 +169,7 @@ fun PostCard(postRef: PostCardKey) {
             onClick = {
                 commitLike(
                     MutationConfig(
-                        variables = mapOf("id" to post.id),
+                        variables = LikePostMutation.Variables(id = post.id),
                         optimisticResponse = mapOf(
                             "likePost" to mapOf("id" to post.id, "likes" to post.likes + 1),
                         ),

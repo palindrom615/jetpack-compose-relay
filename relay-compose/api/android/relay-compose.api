@@ -9,6 +9,8 @@ public final class io/relaykotlin/compose/EntryPointLoader {
 public final class io/relaykotlin/compose/MutationConfig {
 	public static final field $stable I
 	public fun <init> ()V
+	public fun <init> (Lio/relaykotlin/runtime/query/RelayVariables;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Lio/relaykotlin/runtime/query/RelayVariables;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
 	public synthetic fun <init> (Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Map;
@@ -46,6 +48,14 @@ public final class io/relaykotlin/compose/MutationResult {
 	public fun hashCode ()I
 	public final fun isInFlight ()Z
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/compose/MutationUnmountPolicy : java/lang/Enum {
+	public static final field CANCEL_ON_UNMOUNT Lio/relaykotlin/compose/MutationUnmountPolicy;
+	public static final field CONTINUE_ON_UNMOUNT Lio/relaykotlin/compose/MutationUnmountPolicy;
+	public static final fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static final fun valueOf (Ljava/lang/String;)Lio/relaykotlin/compose/MutationUnmountPolicy;
+	public static final fun values ()[Lio/relaykotlin/compose/MutationUnmountPolicy;
 }
 
 public final class io/relaykotlin/compose/PaginationResult {
@@ -100,6 +110,8 @@ public final class io/relaykotlin/compose/QueryLoader {
 	public final fun getQueryRef ()Lio/relaykotlin/runtime/environment/PreloadedQuery;
 	public fun hashCode ()I
 	public final fun load ()V
+	public final fun load (Lio/relaykotlin/runtime/query/RelayVariables;)V
+	public final fun load (Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;)V
 	public final fun load (Ljava/util/Map;)V
 	public fun toString ()Ljava/lang/String;
 }
@@ -175,7 +187,16 @@ public final class io/relaykotlin/compose/RelayEnvironmentProviderKt {
 	public static final fun useRelayEnvironment (Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/runtime/environment/RelayEnvironment;
 }
 
+public final class io/relaykotlin/compose/TypedEntryPointLoader {
+	public static final field $stable I
+	public fun <init> (Lio/relaykotlin/runtime/environment/PreloadedTypedEntryPoint;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
+	public final fun getDisposeEntryPoint ()Lkotlin/jvm/functions/Function0;
+	public final fun getLoadEntryPoint ()Lkotlin/jvm/functions/Function1;
+	public final fun getPreloadedEntryPoint ()Lio/relaykotlin/runtime/environment/PreloadedTypedEntryPoint;
+}
+
 public final class io/relaykotlin/compose/UseClientQueryKt {
+	public static final fun useClientQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Landroidx/compose/runtime/Composer;II)Ljava/lang/Object;
 	public static final fun useClientQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Landroidx/compose/runtime/Composer;II)Ljava/lang/Object;
 }
 
@@ -186,22 +207,29 @@ public final class io/relaykotlin/compose/UseFragmentKt {
 
 public final class io/relaykotlin/compose/UseLazyLoadQueryKt {
 	public static final fun fold (Lio/relaykotlin/compose/QueryResult;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static final fun useLazyLoadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;Ljava/lang/Object;ZLkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
 	public static final fun useLazyLoadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Ljava/lang/Object;ZLkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
 }
 
 public final class io/relaykotlin/compose/UseLivePollingEntrypointKt {
 	public static final fun EntryPointContainer (Lio/relaykotlin/runtime/environment/PreloadedEntryPoint;Lkotlin/jvm/functions/Function4;Landroidx/compose/runtime/Composer;I)V
+	public static final fun TypedEntryPointContainer (Lio/relaykotlin/runtime/environment/PreloadedTypedEntryPoint;Lkotlin/jvm/functions/Function5;Landroidx/compose/runtime/Composer;I)V
 	public static final fun useEntryPointLoader (Lio/relaykotlin/runtime/environment/RelayEntryPoint;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/EntryPointLoader;
+	public static final fun useLiveQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
 	public static final fun useLiveQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
+	public static final fun usePollingQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
 	public static final fun usePollingQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
+	public static final fun useTypedEntryPointLoader (Lio/relaykotlin/runtime/environment/TypedRelayEntryPoint;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/TypedEntryPointLoader;
 }
 
 public final class io/relaykotlin/compose/UseMutationKt {
-	public static final fun useMutation (Lio/relaykotlin/runtime/query/RelayMutation;Landroidx/compose/runtime/Composer;I)Lkotlin/Pair;
-	public static final fun useMutationState (Lio/relaykotlin/runtime/query/RelayMutation;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/MutationResult;
+	public static final fun useMutation (Lio/relaykotlin/runtime/query/RelayMutation;Lio/relaykotlin/compose/MutationUnmountPolicy;Landroidx/compose/runtime/Composer;II)Lkotlin/Pair;
+	public static final fun useMutationState (Lio/relaykotlin/runtime/query/RelayMutation;Lio/relaykotlin/compose/MutationUnmountPolicy;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/MutationResult;
 }
 
 public final class io/relaykotlin/compose/UsePaginationFragmentKt {
+	public static final fun refetch (Lio/relaykotlin/compose/PaginationResult;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;)V
+	public static synthetic fun refetch$default (Lio/relaykotlin/compose/PaginationResult;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;ILjava/lang/Object;)V
 	public static final fun usePaginationFragment (Lio/relaykotlin/runtime/query/RelayPaginationFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/PaginationResult;
 	public static final fun usePaginationFragmentOrNull (Lio/relaykotlin/runtime/query/RelayPaginationFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/PaginationResult;
 }
@@ -212,7 +240,9 @@ public final class io/relaykotlin/compose/UsePluralFragmentKt {
 }
 
 public final class io/relaykotlin/compose/UsePreloadedQueryKt {
+	public static final fun loadQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
 	public static final fun loadQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
 	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
 	public static final fun usePreloadedQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/environment/PreloadedQuery;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/QueryResult;
 }
@@ -222,12 +252,15 @@ public final class io/relaykotlin/compose/UseQueryLoaderKt {
 }
 
 public final class io/relaykotlin/compose/UseRefetchableFragmentKt {
+	public static final fun refetch (Lio/relaykotlin/compose/RefetchableResult;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;)V
+	public static synthetic fun refetch$default (Lio/relaykotlin/compose/RefetchableResult;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;ILjava/lang/Object;)V
 	public static final fun useRefetchableFragment (Lio/relaykotlin/runtime/query/RelayRefetchableFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lkotlin/Pair;
 	public static final fun useRefetchableFragmentState (Lio/relaykotlin/runtime/query/RelayRefetchableFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/RefetchableResult;
 	public static final fun useRefetchableFragmentStateOrNull (Lio/relaykotlin/runtime/query/RelayRefetchableFragment;Lio/relaykotlin/runtime/query/FragmentRef;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/RefetchableResult;
 }
 
 public final class io/relaykotlin/compose/UseSubscriptionKt {
+	public static final fun useSubscription (Lio/relaykotlin/runtime/query/RelaySubscription;Lio/relaykotlin/runtime/query/RelayVariables;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
 	public static final fun useSubscription (Lio/relaykotlin/runtime/query/RelaySubscription;Ljava/util/Map;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
 }
 

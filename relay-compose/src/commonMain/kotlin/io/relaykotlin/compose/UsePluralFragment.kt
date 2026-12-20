@@ -4,6 +4,7 @@ package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +95,35 @@ internal fun <TKey : FragmentRef<TData>, TData> usePluralFragmentInternal(
         }
     }
 
+    // Client-edge waterfall (loop6 L6-1), as in useFragment: fetch
+    // missing client edges per item; partial data renders meanwhile.
+    var clientEdgeError by remember(environment, selectors) {
+        mutableStateOf<Throwable?>(null)
+    }
+    val missingEdgeKey = snapshots.joinToString(";") { snap ->
+        snap?.missingClientEdges
+            ?.joinToString(",") { "${it.operationName}:${it.targetID}" }
+            ?: ""
+    }
+    LaunchedEffect(environment, selectors, missingEdgeKey) {
+        if (missingEdgeKey.isNotBlank()) {
+            try {
+                for ((index, sel) in selectors.withIndex()) {
+                    if (sel != null &&
+                        snapshots.getOrNull(index)?.missingClientEdges?.isNotEmpty() == true
+                    ) {
+                        environment.fetchMissingClientEdges(sel)
+                    }
+                }
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                clientEdgeError = t
+            }
+        }
+    }
+    clientEdgeError?.let { throw it }
+
     val parseCaches = remember(fragment) {
         mutableMapOf<String, ParsedDataCache<TData>>()
     }
@@ -101,7 +131,9 @@ internal fun <TKey : FragmentRef<TData>, TData> usePluralFragmentInternal(
         if (parseCaches.size > fragmentRefs.size * 2 + 16) parseCaches.clear()
         snapshots.mapIndexed { index, snap ->
             val ref = fragmentRefs[index] ?: return@mapIndexed null
-            if (snap == null || snap.isMissingData) {
+            if (snap == null ||
+                (snap.isMissingData && !snap.isMissingOnlyClientEdges)
+            ) {
                 throw MissingFragmentDataException(fragment.fragment.name, ref.__id)
             }
             snap.data?.let { raw ->

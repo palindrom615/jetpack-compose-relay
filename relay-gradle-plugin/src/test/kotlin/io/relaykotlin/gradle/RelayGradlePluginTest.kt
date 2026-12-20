@@ -614,4 +614,146 @@ class RelayGradlePluginTest {
             assertEquals(expectedFile.readText(), actualFile.readText(), expectedFile.name)
         }
     }
+
+    /**
+     * Loop6 L6-6: schema/artifactDirectory/schemaExtensions are auto-read
+     * from relay.config.json; the Gradle DSL declares none of them.
+     */
+    @Test
+    fun autoReadsRelayConfigJson(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"config-app\"")
+        File(projectDir, "graphql").mkdirs()
+        File(projectDir, "graphql/schema.graphql").writeText(
+            "enum Status { ACTIVE INACTIVE }\n" +
+                "type User { id: ID! status: Status! }\n",
+        )
+        File(projectDir, "graphql/client.graphql").writeText(
+            "extend type User { nickname: String }\n",
+        )
+        File(projectDir, "relay.config.json").writeText(
+            """
+            {
+              "src": "./src",
+              "schema": "./graphql/schema.graphql",
+              "artifactDirectory": "./graphql/__generated__",
+              "schemaExtensions": ["./graphql/client.graphql"],
+              "language": "javascript"
+            }
+            """.trimIndent(),
+        )
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins {
+                id("io.relaykotlin")
+            }
+            relay {
+                packageName.set("com.config.relay")
+                runRelayCompiler.set(false)
+            }
+            """.trimIndent(),
+        )
+        val generatedDir = File(projectDir, "graphql/__generated__").apply { mkdirs() }
+        File(generatedDir, "UserBadge_user.graphql.js").writeText(
+            """
+            "use strict";
+            var node = {
+              "kind": "Fragment",
+              "name": "UserBadge_user",
+              "type": "User",
+              "argumentDefinitions": [],
+              "selections": [
+                { "kind": "ScalarField", "name": "status", "alias": null, "args": null, "storageKey": null },
+                { "kind": "ScalarField", "name": "nickname", "alias": null, "args": null, "storageKey": null }
+              ]
+            };
+            module.exports = node;
+            """.trimIndent(),
+        )
+
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin", "--stacktrace")
+            .build()
+
+        assertEquals(TaskOutcome.SUCCESS, result.task(":generateRelayKotlin")?.outcome)
+        val outDir = File(projectDir, "build/generated/source/relay/kotlin/com/config/relay")
+        // Schema came from the config: Status is typed, not Any.
+        assertTrue(File(outDir, "UserBadge_user.kt").readText().contains("val status: Status"))
+        // Client schema came from schemaExtensions: nickname is typed.
+        assertTrue(File(outDir, "UserBadge_user.kt").readText().contains("val nickname: String?"))
+    }
+
+    /**
+     * Loop6 L6-6: explicit Gradle DSL overrides the auto-read config,
+     * and readRelayConfig=false disables auto-read entirely.
+     */
+    @Test
+    fun explicitDslOverridesRelayConfigAndOptOutDisablesIt(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"override-app\"")
+        // Config points at a schema that does not exist; if auto-read won
+        // over the explicit DSL (or ran despite the opt-out), codegen
+        // would fail or lose the Status typing.
+        File(projectDir, "relay.config.json").writeText(
+            """{ "schema": "./missing/schema.graphql",
+                 "artifactDirectory": "./missing/__generated__" }""",
+        )
+        File(projectDir, "schema.graphql").writeText(
+            "enum Status { ACTIVE INACTIVE }\ntype User { id: ID! status: Status! }\n",
+        )
+        val generatedDir = File(projectDir, "__generated__").apply { mkdirs() }
+        File(generatedDir, "UserBadge_user.graphql.js").writeText(
+            """
+            "use strict";
+            var node = {
+              "kind": "Fragment", "name": "UserBadge_user", "type": "User",
+              "argumentDefinitions": [],
+              "selections": [
+                { "kind": "ScalarField", "name": "status", "alias": null, "args": null, "storageKey": null }
+              ]
+            };
+            module.exports = node;
+            """.trimIndent(),
+        )
+        fun writeBuild(extraRelayDsl: String) {
+            File(projectDir, "build.gradle.kts").writeText(
+                """
+                plugins {
+                    id("io.relaykotlin")
+                }
+                relay {
+                    packageName.set("com.override.relay")
+                    runRelayCompiler.set(false)
+                    $extraRelayDsl
+                }
+                """.trimIndent(),
+            )
+        }
+        fun build(): String {
+            val result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments("generateRelayKotlin", "--stacktrace")
+                .build()
+            assertEquals(TaskOutcome.SUCCESS, result.task(":generateRelayKotlin")?.outcome)
+            return File(
+                projectDir,
+                "build/generated/source/relay/kotlin/com/override/relay/UserBadge_user.kt",
+            ).readText()
+        }
+
+        writeBuild(
+            """
+            schemaFile.set(layout.projectDirectory.file("schema.graphql"))
+            artifactDirectory.set(layout.projectDirectory.dir("__generated__"))
+            """.trimIndent(),
+        )
+        assertTrue(build().contains("val status: Status"))
+
+        // Opt-out: no explicit paths; defaults (__generated__, no schema)
+        // apply and the bogus config is ignored, so status falls back to
+        // untyped instead of failing on the missing config schema.
+        writeBuild("readRelayConfig.set(false)")
+        assertFalse(build().contains("val status: Status"))
+    }
 }

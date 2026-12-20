@@ -1,7 +1,7 @@
 public final class io/relaykotlin/network/okhttp/OkHttpRelayNetwork {
 	public static final field INSTANCE Lio/relaykotlin/network/okhttp/OkHttpRelayNetwork;
-	public final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lokhttp3/OkHttpClient;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJILjava/util/Map;Lkotlin/jvm/functions/Function1;JIJJJJDJLjava/util/Set;)Lio/relaykotlin/runtime/network/Network;
-	public static synthetic fun create$default (Lio/relaykotlin/network/okhttp/OkHttpRelayNetwork;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lokhttp3/OkHttpClient;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJILjava/util/Map;Lkotlin/jvm/functions/Function1;JIJJJJDJLjava/util/Set;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/Network;
+	public final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lokhttp3/OkHttpClient;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJILjava/util/Map;Lkotlin/jvm/functions/Function1;JIJJJJDJLjava/util/Set;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;)Lio/relaykotlin/runtime/network/Network;
+	public static synthetic fun create$default (Lio/relaykotlin/network/okhttp/OkHttpRelayNetwork;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lokhttp3/OkHttpClient;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJILjava/util/Map;Lkotlin/jvm/functions/Function1;JIJJJJDJLjava/util/Set;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/Network;
 }
 
 public final class io/relaykotlin/network/okhttp/OkHttpTransport : io/relaykotlin/runtime/network/HttpTransport {

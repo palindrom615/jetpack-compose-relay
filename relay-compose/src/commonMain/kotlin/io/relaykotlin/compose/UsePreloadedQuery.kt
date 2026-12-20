@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -116,3 +117,17 @@ public fun <TData> usePreloadedQuery(
 
     return result
 }
+
+/** Typed-variables [loadQuery] (loop6 L6-2); see [RelayVariables]. */
+public fun <TData, TQuery : RelayQuery<TData>> loadQuery(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    query: TQuery,
+    variables: RelayVariables<TQuery>,
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    enableDirectiveLivePolling: Boolean = true,
+    onDirectiveError: ((Throwable) -> Unit)? = null,
+): PreloadedQuery<TData> = loadQuery(
+    environment, scope, query, variables.toVariablesMap(), fetchPolicy,
+    enableDirectiveLivePolling, onDirectiveError,
+)

@@ -369,7 +369,7 @@ class MutationSubscriptionTest {
     }
 
     @Test
-    fun subscriptionErrorPayloadTerminatesViaOnError() = runTest {
+    fun subscriptionErrorPayloadTerminatesViaOnErrorUnderThrowPolicy() = runTest {
         val env = RelayEnvironment(
             network = Network.create(
                 fetchFn = { _, _ -> GraphQLResponse() },
@@ -387,6 +387,9 @@ class MutationSubscriptionTest {
             ),
             store = RelayStore(),
             normalizationDispatcher = Dispatchers.Unconfined,
+            // Opt-in THROW; default DELIVER delivers partial data to
+            // onNext and continues (loop6 L6-10).
+            graphQLErrorPolicy = io.relaykotlin.runtime.network.GraphQLErrorPolicy.THROW,
         )
         val received = mutableListOf<String?>()
         var error: Throwable? = null

@@ -70,12 +70,23 @@ structural-sharing identity, and wall-clock timestamps.
 
 `query-basic`, `fragment-update`, `pagination-merge`,
 `mutation-optimistic-rollback`, `subscription`, `local-update`, `gc-retain`,
-`graphql-errors`, `include-skip`, and `connection-handlers` cover query
+`graphql-errors`, `include-skip`, `connection-handlers`,
+`client-extension-resolver-inline`, and `client-edges` cover query
 execution/availability, fragment updates/notifications, `@connection`
 pagination merge/dedupe/refetch, optimistic mutation + rollback +
 `@deleteRecord`, subscriptions, local updates, operation-level retain/GC,
 GraphQL errors with partial data (including stored `__errors` for null
-fields), `@include`/`@skip`, and imperative connection handlers.
+fields), `@include`/`@skip`, imperative connection handlers,
+client-extension/resolver/`@inline` reads, and client edges (weak
+`LocalProfile` model, strong `SavedFilter`, plural weak profiles, and
+server edges fetched via the generated `ClientEdgeQuery_*` operations;
+loop6 L6-1). For client edges the canonical store drops relay-runtime's
+`__RELAY_RESOLVER__` memo records and `$r:<field>` resolver links on the
+JS side and the equivalent Kotlin weak `$r:` refs, plus
+`__clientEdgeTraversalPath` fragment-ref metadata; weak-model records
+(`__relay_model_instance`) compare directly, while the Kotlin strong
+record's inline model instance (kept in a resolver record by JS) is
+dropped by the replay canonicalizer.
 
 ## Kotlin replay
 

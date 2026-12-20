@@ -566,6 +566,12 @@ public class StreamingJsonNormalizer(
                         // resolver field itself is computed at read time.
                         sel.fragment?.let { collect(it.selections) }
                     }
+                    is NormalizationSelection.ClientEdgeToClientObject -> {
+                        // Client edge (loop6 L6-1): backing root
+                        // fragment only; linked sub-selections are
+                        // client-only.
+                        sel.backingField.fragment?.let { collect(it.selections) }
+                    }
                     is NormalizationSelection.Defer -> collect(sel.selections)
                     is NormalizationSelection.Stream -> collect(sel.selections)
                     else -> result.add(sel)
@@ -596,6 +602,8 @@ public class StreamingJsonNormalizer(
                     is NormalizationSelection.TypeDiscriminator -> keys.add(sel.abstractKey)
                     is NormalizationSelection.ClientExtension -> Unit
                     is NormalizationSelection.RelayResolver -> sel.fragment?.let { collect(it.selections) }
+                    is NormalizationSelection.ClientEdgeToClientObject ->
+                        sel.backingField.fragment?.let { collect(it.selections) }
                     is NormalizationSelection.Defer -> collect(sel.selections)
                     is NormalizationSelection.Stream -> collect(sel.selections)
                     else -> Unit

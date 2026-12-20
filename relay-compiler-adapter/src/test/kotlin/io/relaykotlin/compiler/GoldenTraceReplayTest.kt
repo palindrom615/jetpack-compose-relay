@@ -108,6 +108,47 @@ class GoldenTraceReplayTest {
                 .register("User", "greeting", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
                     // Mirrors the JS fixture resolver in FixturesClient.js.
                     (dep?.get("name") as? String)?.let { "Hello, $it" }
+                })
+                // Mirrors FixturesClientEdges.js (loop6 L6-1 client edges).
+                .register("User", "bestFriend", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    if (dep?.get("id") != null) mapOf("id" to "u2") else null
+                })
+                .register("User", "profile", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    (dep?.get("name") as? String)?.let {
+                        mapOf(
+                            "displayName" to it,
+                            "score" to 7,
+                            "friend" to mapOf("id" to "u2"),
+                        )
+                    }
+                })
+                .register("LocalProfile", "displayName", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    (dep?.get("__relay_model_instance") as? Map<*, *>)?.get("displayName")
+                })
+                .register("LocalProfile", "score", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    (dep?.get("__relay_model_instance") as? Map<*, *>)?.get("score")
+                })
+                .register("LocalProfile", "friend", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    (dep?.get("__relay_model_instance") as? Map<*, *>)?.get("friend")
+                })
+                .register("Query", "savedFilter", io.relaykotlin.runtime.store.RelayResolverFunction { _, _ ->
+                    mapOf("id" to "f1")
+                })
+                .register("SavedFilter", "__relay_model_instance", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    mapOf("id" to dep?.get("id"), "label" to "Filter ${dep?.get("id")}")
+                })
+                .register("SavedFilter", "label", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
+                    (dep?.get("__relay_model_instance") as? Map<*, *>)?.get("label")
+                })
+                .register("SavedFilter", "owner", io.relaykotlin.runtime.store.RelayResolverFunction { _, _ ->
+                    mapOf("id" to "u1")
+                })
+                .register("Query", "profiles", io.relaykotlin.runtime.store.RelayResolverFunction { _, _ ->
+                    listOf(
+                        mapOf("displayName" to "P1", "score" to 1, "friend" to null),
+                        null,
+                        mapOf("displayName" to "P2", "score" to 2, "friend" to null),
+                    )
                 }),
         )
         val snapshots = linkedMapOf<String, SingularReaderSelector>()
@@ -138,13 +179,22 @@ class GoldenTraceReplayTest {
                     val payload = action.getValue("payload").jsonObject.toGraphQLResponse()
                     fetchHandler = { _, _ -> payload }
                     try {
-                        if (request.params.operationKind.name == "MUTATION") {
+                        val response = if (request.params.operationKind.name == "MUTATION") {
                             env.executeMutation(request, variables)
-                            result = resultSnapshot(env, request, variables, localRoot = true)
                         } else {
                             env.execute(request, variables)
-                            result = resultSnapshot(env, request, variables, localRoot = false)
                         }
+                        // DELIVER (default since loop6 L6-10): partial-data
+                        // errors arrive on the response, not as a throw.
+                        // generate-traces.js canonicalizes response.errors
+                        // to the same surfaced messages.
+                        response.errors?.takeIf { it.isNotEmpty() }?.let { errors ->
+                            error = errorJson(errors.map { it.message })
+                        }
+                        result = resultSnapshot(
+                            env, request, variables,
+                            localRoot = request.params.operationKind.name == "MUTATION",
+                        )
                     } catch (e: GraphQLResponseException) {
                         error = errorJson(e.errors.map { it.message })
                         result = resultSnapshot(
@@ -159,9 +209,10 @@ class GoldenTraceReplayTest {
                     val deferred = CompletableDeferred<GraphQLResponse>()
                     fetchHandler = { _, _ -> deferred.await() }
                     var failure: Throwable? = null
+                    var response: GraphQLResponse? = null
                     val job = CoroutineScope(Dispatchers.Unconfined + Job()).launch {
                         try {
-                            env.executeMutation(
+                            response = env.executeMutation(
                                 request = request,
                                 variables = variables,
                                 optimisticResponse = action.getValue("optimisticResponse")
@@ -171,9 +222,9 @@ class GoldenTraceReplayTest {
                             failure = t
                         }
                     }
-                    pending[action.str("id")] = PendingMutation(deferred, job, request, variables) {
-                        failure
-                    }
+                    pending[action.str("id")] = PendingMutation(
+                        deferred, job, request, variables, { failure }, { response },
+                    )
                 }
                 "resolveMutation" -> {
                     val mutation = pending.remove(action.str("id"))
@@ -185,7 +236,11 @@ class GoldenTraceReplayTest {
                     when (val failure = mutation.failure()) {
                         is GraphQLResponseException ->
                             error = errorJson(failure.errors.map { it.message })
-                        null -> Unit
+                        // DELIVER: onCompleted(response, errors) in the JS
+                        // generator surfaces response.errors as messages.
+                        null -> mutation.response()?.errors
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let { errors -> error = errorJson(errors.map { it.message }) }
                         else -> error = errorJson(listOf(failure.message ?: failure.toString()))
                     }
                     result = resultSnapshot(env, mutation.request, mutation.variables, localRoot = true)
@@ -318,6 +373,7 @@ class GoldenTraceReplayTest {
         val request: ConcreteRequest,
         val variables: Map<String, Any?>,
         val failure: () -> Throwable?,
+        val response: () -> GraphQLResponse?,
     )
 
     private fun request(name: String): ConcreteRequest =
@@ -364,6 +420,19 @@ class GoldenTraceReplayTest {
             fields["__id"] = JsonPrimitive(id)
             fields["__typename"] = JsonPrimitive(record.typename)
             for ((key, value) in record.fields) {
+                // $r:<field> weak refs are the Kotlin form of
+                // relay-runtime's resolver-record links, dropped by the
+                // JS canonicalizer as an implementation detail (loop6
+                // L6-1). Strong client records carry the model instance
+                // inline where JS keeps it in a resolver record; drop
+                // it when the record has an id (weak records keep it,
+                // matching the JS weak-model record shape).
+                if (key.startsWith("\$r:")) continue
+                if (key == "__relay_model_instance" &&
+                    record.fields.containsKey("id")
+                ) {
+                    continue
+                }
                 fields[key] = when (value) {
                     is RecordValue.ScalarValue -> canonicalizeData(value.value)
                     is RecordValue.LinkedRecordRef ->
@@ -377,6 +446,13 @@ class GoldenTraceReplayTest {
                     is RecordValue.LinkedRecordListRef -> JsonObject(
                         mapOf(
                             "__refs" to JsonArray(
+                                value.dataIds.map { it?.let { id -> JsonPrimitive(id) } ?: JsonNull },
+                            ),
+                        ),
+                    )
+                    is RecordValue.WeakLinkedRecordListRef -> JsonObject(
+                        mapOf(
+                            "__weakRefs" to JsonArray(
                                 value.dataIds.map { it?.let { id -> JsonPrimitive(id) } ?: JsonNull },
                             ),
                         ),
@@ -399,7 +475,7 @@ class GoldenTraceReplayTest {
         is List<*> -> JsonArray(value.map { canonicalizeData(it) })
         is Map<*, *> -> JsonObject(
             value.entries
-                .filter { it.key.toString() != "__fragmentOwner" }
+                .filter { it.key.toString() != "__fragmentOwner" && it.key.toString() != "__clientEdgeTraversalPath" }
                 .sortedBy { it.key.toString() }
                 .associate { (key, v) ->
                     val k = key.toString()

@@ -26,14 +26,31 @@ of hand-crafted imitations of the artifact shape.
   Coverage: query/fragment/mutation/subscription, `@connection`, `@refetchable`,
   `@arguments`/`@argumentDefinitions`, `@include`/`@skip`, `@required`,
   `@catch`, declarative `@appendEdge`/`@deleteRecord`,
-  `@relay(plural: true)`, inline fragments on interface and union, and
+  `@relay(plural: true)`, inline fragments on interface and union,
+  (loop6 L6-4/L6-5, `FixturesSemantic.js`) `@throwOnFieldError` on a
+  query and a fragment (lowers to fragment
+  `metadata: {throwOnFieldError: true}`; `@semanticNonNull` SDL levels
+  on `User.nickname`/`labels`/`semanticBestFriend` carry no artifact metadata
+  and are preserved by the Kotlin adapter from `schema.graphql`), and
+  `@required` LOG/NONE/`DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD`
+  (the last lowers to plain `THROW` in the artifact), and
   (parity item 11, `FixturesHardening.js`) keyword fields/aliases/enum
   values/input fields, nullable vs non-null enums, custom scalars,
   list/singular nullability, object/list/enum/string variable defaults
   containing `$` and quotes, and literal field arguments. (Parity item 16,
   `FixturesClient.js`) client-extension fields, a Relay Resolver
   (`@relayField User.greeting` + `@rootFragment`, executed by the
-  golden-trace harness), and `@inline` fragments.
+  golden-trace harness), and `@inline` fragments. (Loop6 L6-1,
+  `FixturesClientEdges.js` + `FixturesLocalProfile.js`) client edges:
+  `User.bestFriend: User` and `LocalProfile.friend: User` /
+  `SavedFilter.owner: User` edges to server types (`@waterfall`,
+  generated `ClientEdgeQuery_*`/`RefetchableClientEdgeQuery_*`
+  artifacts), a `@weak` client type `LocalProfile` (model-instance
+  fragment + `resolverDataInjector(...)` field resolvers), a strong
+  client type `SavedFilter` (model resolver, `SavedFilter__id`), and
+  plural weak `Query.profiles`. `FixturesLocalProfile.js` is the
+  `@relayType ... @weak` type definition the compiler scans; it is not
+  executable JS and must never be required at runtime.
 - `__generated__/*.graphql.js` — **actual compiler output**, committed.
   Includes SignedSource tokens, `node.hash`, `params.cacheID`, shared `vN`
   IIFE variables with `(vN/*:: as any*/)` casts, and

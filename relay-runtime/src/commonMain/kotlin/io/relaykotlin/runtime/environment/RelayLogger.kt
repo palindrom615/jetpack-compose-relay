@@ -1,6 +1,8 @@
 package io.relaykotlin.runtime.environment
 
+import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.HttpGraphQLNetwork
+import io.relaykotlin.runtime.network.HttpRetryPolicy
 import io.relaykotlin.runtime.network.HttpTransport
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.network.PersistedQueryMode
@@ -28,6 +30,13 @@ import io.relaykotlin.runtime.store.RelayStore
  *   a revert.
  * - [GcCompleted]: a GC mark-and-sweep actually ran (not when deferred by
  *   optimistic updates/holds), with the remaining record count.
+ * - [MissingRequiredField]: an `@required(action: LOG)` field was null
+ *   at read time (loop6 L6-5); the parent object read as null. This is
+ *   the equivalent of relay-runtime's `relayFieldLogger` event
+ *   `{kind: "missing_required_field.log", fieldPath, owner}` — wire it
+ *   through the same [RelayLogger] as every other event. Unlike
+ *   relay-runtime's dev build, a missing logger does not throw a
+ *   configuration error; the parent still reads as null, silently.
  *
  * A throwing logger never breaks execution: log calls are guarded.
  */
@@ -37,6 +46,9 @@ public sealed interface RelayLogEvent {
     public data class OptimisticApply(val operationName: String) : RelayLogEvent
     public data class OptimisticRevert(val operationName: String) : RelayLogEvent
     public data class GcCompleted(val remainingRecords: Int) : RelayLogEvent
+
+    /** `@required(action: LOG)` null field; [fieldPath] is response-key path from the fragment root. */
+    public data class MissingRequiredField(val fieldPath: String, val owner: String) : RelayLogEvent
 }
 
 public fun interface RelayLogger {
@@ -58,6 +70,14 @@ public class RelayEnvironmentBuilder {
      * see [RelayEnvironment.useStreamingJsonNormalization].
      */
     public var useStreamingJsonNormalization: Boolean = true
+    /**
+     * GraphQL `errors` delivery policy (default
+     * [GraphQLErrorPolicy.DELIVER] since loop6 L6-10, matching
+     * relay-runtime JS; set [GraphQLErrorPolicy.THROW] for the
+     * pre-0.2.0 throw-on-partial-errors behavior); see
+     * [RelayEnvironment.graphQLErrorPolicy].
+     */
+    public var graphQLErrorPolicy: GraphQLErrorPolicy = GraphQLErrorPolicy.DELIVER
 
     /** Enables the query response cache with the given LRU [size] and [ttlMs]. */
     public fun queryResponseCache(size: Int = 100, ttlMs: Long = 60_000L) {
@@ -70,10 +90,12 @@ public class RelayEnvironmentBuilder {
 
     /**
      * HTTP network with the full [HttpGraphQLNetwork.create] option set
-     * (loop5 L5-4): per-request [headerProvider] (dynamic auth, one 401
-     * retry), [persistedQueryMode] (incl. APQ), [getForQueries],
-     * opt-in batching ([batchWindowMs]/[maxBatchSize]), and
-     * [incrementalMultipart] for `@defer`/`@stream` delivery.
+     * (loop5 L5-4): per-request [headerProvider] (dynamic auth, one
+     * single-flight 401 refresh retry via [authRefresh]),
+     * [persistedQueryMode] (incl. APQ), [getForQueries],
+     * opt-in batching ([batchWindowMs]/[maxBatchSize]), opt-in 429/5xx
+     * [retryPolicy], and [incrementalMultipart] for `@defer`/`@stream`
+     * delivery.
      *
      * Unlike [HttpGraphQLNetwork.create] (where it is opt-in),
      * [incrementalMultipart] defaults to true here — the builder is the
@@ -94,6 +116,8 @@ public class RelayEnvironmentBuilder {
         batchWindowMs: Long = 0,
         maxBatchSize: Int = 10,
         incrementalMultipart: Boolean = true,
+        authRefresh: (suspend () -> Unit)? = null,
+        retryPolicy: HttpRetryPolicy? = null,
     ) {
         val httpNet = HttpGraphQLNetwork.create(
             url = url,
@@ -105,6 +129,8 @@ public class RelayEnvironmentBuilder {
             batchWindowMs = batchWindowMs,
             maxBatchSize = maxBatchSize,
             incrementalMultipart = incrementalMultipart,
+            authRefresh = authRefresh,
+            retryPolicy = retryPolicy,
         )
         this.network = httpNet.withSubscribeFunction(subscribeFn)
     }
@@ -132,6 +158,7 @@ public class RelayEnvironmentBuilder {
             handlerProvider = handlerProvider,
             logger = logger,
             queryResponseCache = queryResponseCache,
+            graphQLErrorPolicy = graphQLErrorPolicy,
             useStreamingJsonNormalization = useStreamingJsonNormalization,
         )
     }

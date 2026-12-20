@@ -81,6 +81,9 @@ class StreamingProductionPathTest {
 
     private fun httpEnv(
         transport: FakeTransport,
+        // Pinned THROW for this suite's throw assertions; the
+        // environment default is DELIVER (loop6 L6-10), passed
+        // explicitly where delivery is under test.
         errorPolicy: GraphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         streaming: Boolean = true,
         incrementalMultipart: Boolean = false,
@@ -289,6 +292,9 @@ class StreamingProductionPathTest {
             ),
             store = RelayStore(),
             normalizationDispatcher = Dispatchers.Unconfined,
+            // Opt-in THROW; default DELIVER delivers the partial
+            // chunk and continues (loop6 L6-10).
+            graphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         )
         val emitted = mutableListOf<GraphQLResponse>()
         val ex = assertFailsWith<GraphQLResponseException> {
@@ -493,6 +499,9 @@ class StreamingProductionPathTest {
             ),
             store = RelayStore(),
             normalizationDispatcher = Dispatchers.Unconfined,
+            // Opt-in THROW; default DELIVER delivers the partial
+            // chunk and continues (loop6 L6-10).
+            graphQLErrorPolicy = GraphQLErrorPolicy.THROW,
         )
         val emitted = mutableListOf<GraphQLResponse>()
         val ex = assertFailsWith<GraphQLResponseException> {

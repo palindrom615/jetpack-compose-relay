@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.RelayEnvironment
+import io.relaykotlin.runtime.environment.TypedEntryPointPreloadProps
+import io.relaykotlin.runtime.environment.TypedRelayEntryPoint
 import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.GraphQLResponse
@@ -33,6 +35,7 @@ import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.query.RelayPaginationFragment
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.query.RelaySubscription
+import io.relaykotlin.runtime.query.RelayVariables
 import io.relaykotlin.runtime.query.RequestMetadata
 import io.relaykotlin.runtime.query.RequestParameters
 import io.relaykotlin.runtime.store.MissingFragmentDataException
@@ -161,6 +164,87 @@ class ComposeLifecycleTest {
         @Suppress("UNCHECKED_CAST")
         override fun parseData(raw: Map<String, Any?>): String =
             (raw["user"] as Map<String, Any?>)["name"] as String
+    }
+
+    // Loop6 L6-2: hand-written equivalents of generated operations
+    // with phantom-bound typed Variables.
+    private object TypedUserQuery : RelayQuery<String> {
+        data class Variables(val id: String) : RelayVariables<TypedUserQuery> {
+            override fun toVariablesMap(): Map<String, Any?> = mapOf("id" to id)
+        }
+
+        override val request = ConcreteRequest(
+            params = RequestParameters("TypedUserQuery", OperationKind.QUERY),
+            operation = NormalizationOperation(
+                name = "TypedUserQuery",
+                selections = listOf(
+                    NormalizationSelection.LinkedField(
+                        name = "user",
+                        args = listOf(NormalizationArgument.Variable("id", "id")),
+                        concreteType = "User",
+                        selections = listOf(
+                            NormalizationSelection.ScalarField("id"),
+                            NormalizationSelection.ScalarField("name"),
+                        ),
+                    ),
+                ),
+            ),
+            fragment = ReaderFragment(
+                "TypedUserQuery",
+                "Query",
+                selections = listOf(
+                    ReaderSelection.LinkedField(
+                        name = "user",
+                        args = listOf(ReaderArgument.Variable("id", "id")),
+                        selections = listOf(
+                            ReaderSelection.ScalarField("id"),
+                            ReaderSelection.ScalarField("name"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        override fun parseData(raw: Map<String, Any?>): String =
+            (raw["user"] as Map<String, Any?>)["name"] as String
+    }
+
+    private object TypedRenameMutation : RelayMutation<String> {
+        data class Variables(val name: String) : RelayVariables<TypedRenameMutation> {
+            override fun toVariablesMap(): Map<String, Any?> = mapOf("name" to name)
+        }
+
+        override val request = ConcreteRequest(
+            params = RequestParameters("TypedRenameMutation", OperationKind.MUTATION),
+            operation = NormalizationOperation(
+                "TypedRenameMutation",
+                selections = listOf(
+                    NormalizationSelection.LinkedField(
+                        name = "renameUser",
+                        concreteType = "User",
+                        selections = listOf(
+                            NormalizationSelection.ScalarField("id"),
+                            NormalizationSelection.ScalarField("name"),
+                        ),
+                    ),
+                ),
+            ),
+            fragment = ReaderFragment(
+                "TypedRenameMutation",
+                "Mutation",
+                selections = listOf(
+                    ReaderSelection.LinkedField(
+                        name = "renameUser",
+                        selections = listOf(ReaderSelection.ScalarField("name")),
+                    ),
+                ),
+            ),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        override fun parseData(raw: Map<String, Any?>): String =
+            ((raw["renameUser"] as? Map<String, Any?>)?.get("name") as? String) ?: ""
     }
 
     private interface UserNameKey : FragmentRef<String>
@@ -777,7 +861,7 @@ class ComposeLifecycleTest {
 
     @Test
     fun deliverPolicySuccessCarriesErrorsAndMutationOnCompletedWithErrors() = runTest {
-        // Loop5 L5-8.
+        // Loop5 L5-8 surface, loop6 L6-10 default policy.
         val env = RelayEnvironment(
             network = Network.create(fetchFn = { params, _ ->
                 if (params.operationKind == OperationKind.MUTATION) {
@@ -794,7 +878,7 @@ class ComposeLifecycleTest {
             }),
             store = RelayStore(),
             normalizationDispatcher = Dispatchers.Unconfined,
-            graphQLErrorPolicy = GraphQLErrorPolicy.DELIVER,
+            // No graphQLErrorPolicy: DELIVER is the default (loop6 L6-10).
         )
         val mutation = object : RelayMutation<String> {
             override val request = ConcreteRequest(
@@ -1104,5 +1188,209 @@ class ComposeLifecycleTest {
 
         headless.dispose()
         assertTrue(streamCancelled, "live stream stops on unmount")
+    }
+
+    @Test
+    fun typedVariablesHooksAndMutationConfig() = runTest {
+        // Loop6 L6-2: typed useLazyLoadQuery + MutationConfig typed
+        // constructor + QueryLoader.load(typed).
+        val f = Fixture()
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        var mutationResult: MutationResult<String>? = null
+        var loader: QueryLoader<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = useLazyLoadQuery(TypedUserQuery, TypedUserQuery.Variables(id = "2"))
+                mutationResult = useMutationState(TypedRenameMutation)
+                loader = useQueryLoader(TypedUserQuery)
+            }
+        }
+        headless.pump()
+        assertEquals(QueryResult.Success("Bob"), result)
+
+        var completed: String? = null
+        mutationResult!!.commit(
+            MutationConfig(
+                variables = TypedRenameMutation.Variables(name = "Carol"),
+                onCompleted = { completed = it },
+            ),
+        )
+        headless.pump()
+        // Fixture network answers every fetch with a user payload; the
+        // mutation parse yields "" for it, but completion must fire and
+        // variables must have reached the network (name var unused by
+        // fixture, id defaults to "1" -> Alice payload).
+        assertEquals("", completed)
+        assertFalse(mutationResult!!.isInFlight)
+
+        loader!!.load(TypedUserQuery.Variables(id = "1"))
+        headless.pump()
+        assertEquals("1", loader!!.queryRef!!.variables["id"])
+        headless.dispose()
+    }
+
+    @Test
+    fun mutationContinuesOnUnmountByDefault() = runTest {
+        // Loop6 L6-9a default CONTINUE_ON_UNMOUNT (React Relay parity).
+        val gate = CompletableDeferred<Unit>()
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, vars ->
+                gate.await()
+                GraphQLResponse(
+                    data = mapOf(
+                        "renameUser" to mapOf("id" to "u1", "name" to vars["name"]),
+                    ),
+                )
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        env.store.commitUpdate { proxy ->
+            proxy.create("u1", "User").setValue("Alice", "name")
+        }
+        val headless = Headless(this)
+        var mutationResult: MutationResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                mutationResult = useMutationState(TypedRenameMutation)
+            }
+        }
+        var completed: String? = null
+        var errored: Throwable? = null
+        mutationResult!!.commit(
+            MutationConfig(
+                variables = TypedRenameMutation.Variables(name = "Server"),
+                optimisticUpdater = { it.get("u1")?.setValue("Optimistic", "name") },
+                onCompleted = { completed = it },
+                onError = { errored = it },
+            ),
+        )
+        headless.pump()
+        assertTrue(mutationResult!!.isInFlight)
+
+        // Unmount while in flight: default policy must not cancel.
+        headless.dispose()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("Server", completed, "callback fires after unmount under CONTINUE")
+        assertEquals(null, errored)
+        val selector = io.relaykotlin.runtime.store.SingularReaderSelector(
+            "u1",
+            ReaderFragment(
+                "User_name", "User",
+                selections = listOf(ReaderSelection.ScalarField("name")),
+            ),
+        )
+        assertEquals(
+            "Server",
+            env.store.lookup(selector).data?.get("name"),
+            "server result published after unmount, optimistic replaced",
+        )
+    }
+
+    @Test
+    fun mutationCancelsOnUnmountWithCancelPolicy() = runTest {
+        // Loop6 L6-9a opt-in CANCEL_ON_UNMOUNT.
+        val gate = CompletableDeferred<Unit>()
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, vars ->
+                gate.await()
+                GraphQLResponse(
+                    data = mapOf(
+                        "renameUser" to mapOf("id" to "u1", "name" to vars["name"]),
+                    ),
+                )
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        env.store.commitUpdate { proxy ->
+            proxy.create("u1", "User").setValue("Alice", "name")
+        }
+        val selector = io.relaykotlin.runtime.store.SingularReaderSelector(
+            "u1",
+            ReaderFragment(
+                "User_name", "User",
+                selections = listOf(ReaderSelection.ScalarField("name")),
+            ),
+        )
+        val headless = Headless(this)
+        var mutationResult: MutationResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                mutationResult = useMutationState(
+                    TypedRenameMutation,
+                    MutationUnmountPolicy.CANCEL_ON_UNMOUNT,
+                )
+            }
+        }
+        var completed: String? = null
+        var errored: Throwable? = null
+        mutationResult!!.commit(
+            MutationConfig(
+                variables = TypedRenameMutation.Variables(name = "Server"),
+                optimisticUpdater = { it.get("u1")?.setValue("Optimistic", "name") },
+                onCompleted = { completed = it },
+                onError = { errored = it },
+            ),
+        )
+        headless.pump()
+        assertEquals("Optimistic", env.store.lookup(selector).data?.get("name"))
+
+        headless.dispose()
+        advanceUntilIdle()
+        assertEquals(
+            "Alice",
+            env.store.lookup(selector).data?.get("name"),
+            "optimistic layer rolled back on unmount under CANCEL",
+        )
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(null, completed, "no completion callback after cancel")
+        assertEquals(null, errored, "no error callback after cancel")
+        assertEquals(
+            "Alice",
+            env.store.lookup(selector).data?.get("name"),
+            "late server response not published",
+        )
+    }
+
+    @Test
+    fun typedEntryPointLoaderAndContainer() = runTest {
+        // Loop6 L6-9b: typed queries/extraProps, no string keys/casts.
+        val f = Fixture()
+        data class Queries(val user: PreloadedQuery<String>)
+        data class Extra(val title: String)
+        val entryPoint = TypedRelayEntryPoint<String, Queries, Extra> { environment, scope, userId ->
+            val user = loadQuery(
+                environment, scope, TypedUserQuery, TypedUserQuery.Variables(id = userId),
+            )
+            TypedEntryPointPreloadProps(
+                queries = Queries(user = user),
+                extraProps = Extra(title = "User $userId"),
+                disposables = listOf(user),
+            )
+        }
+        val headless = Headless(this)
+        var loader: TypedEntryPointLoader<String, Queries, Extra>? = null
+        var rendered: String? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                loader = useTypedEntryPointLoader(entryPoint)
+                loader!!.preloadedEntryPoint?.let { preloaded ->
+                    TypedEntryPointContainer(preloaded) { queries, extra, props ->
+                        rendered = "${extra.title}:$props:${queries.user.variables["id"]}"
+                    }
+                }
+            }
+        }
+        loader!!.loadEntryPoint("2")
+        headless.pump()
+        assertEquals("User 2:2:2", rendered)
+        val preloaded = loader!!.preloadedEntryPoint!!
+        headless.dispose()
+        assertTrue(preloaded.isDisposed, "loader disposes typed preload on unmount")
+        assertTrue(preloaded.queries.user.isDisposed)
     }
 }

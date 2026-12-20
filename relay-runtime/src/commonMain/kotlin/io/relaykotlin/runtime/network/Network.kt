@@ -158,28 +158,35 @@ public class IncrementalPayload(
  * How GraphQL `errors` accompanying partial `data` are surfaced
  * (loop2 L2-5).
  *
- * - [THROW] (default, parity item 01): partial data is published, then
- *   [GraphQLResponseException] is thrown / terminates the flow.
- * - [DELIVER] (relay-runtime JS behavior): partial data is published and
- *   the response is delivered normally with its `errors` intact (field
- *   errors are also stored on records as `__errors`); callers inspect
- *   [GraphQLResponse.errors]. Errors with no data at all still throw,
- *   matching JS request-error delivery.
+ * - [DELIVER] (default since loop6 L6-10, relay-runtime JS behavior):
+ *   partial data is published and the response is delivered normally
+ *   with its `errors` intact (field errors are also stored on records
+ *   as `__errors`); callers inspect [GraphQLResponse.errors] (Compose
+ *   `QueryResult.Success.errors`, mutation `onCompletedWithErrors`,
+ *   subscription `onNext` with the partial data). Errors with no data
+ *   at all still throw, matching JS request-error delivery.
+ * - [THROW] (opt-in, pre-0.2.0 parity item 01 behavior): partial data
+ *   is published, then [GraphQLResponseException] is thrown /
+ *   terminates the flow.
  */
 public enum class GraphQLErrorPolicy { THROW, DELIVER }
 
 /**
- * Thrown when a GraphQL response carries a non-empty `errors` array.
+ * Thrown for GraphQL `errors` that the environment's
+ * [GraphQLErrorPolicy] does not deliver: under the default
+ * [GraphQLErrorPolicy.DELIVER] only errors with no accompanying data
+ * (request errors, as in relay-runtime JS); under opt-in
+ * [GraphQLErrorPolicy.THROW] any non-empty `errors` array.
  *
- * Error policy (parity item 01, applied consistently by `RelayEnvironment` to
- * query, mutation, subscription, and incremental delivery): partial `data`
- * accompanying the errors is normalized and published to the store first
- * (mutation/subscription updaters and handlers run, optimistic updates are
- * rolled back), and only then is this exception surfaced — thrown from
- * `execute`/`executeMutation`/`fetchQuery`/`commitMutation`, or terminating
- * the subscription/incremental flow after the partial chunk has been emitted.
- * Errors are therefore never silently swallowed, and callers that can use
- * partial data can read it from the store or from [data].
+ * Applied consistently by `RelayEnvironment` to query, mutation,
+ * subscription, and incremental delivery: partial `data` accompanying
+ * the errors is normalized and published to the store first
+ * (mutation/subscription updaters and handlers run, optimistic updates
+ * are rolled back), and only then is this exception surfaced — thrown
+ * from `execute`/`executeMutation`/`fetchQuery`/`commitMutation`, or
+ * terminating the subscription/incremental flow after the partial
+ * chunk has been emitted. Callers that can use partial data can read
+ * it from the store or from [data].
  */
 public class GraphQLResponseException(
     public val errors: List<GraphQLError>,
@@ -241,7 +248,7 @@ public class GraphQLResponse(
      * reported it (built-in transports do; custom [HttpTransport.post]-only
      * implementations leave this null). A non-2xx response whose body is a
      * GraphQL errors payload is delivered as a [GraphQLResponse] with this
-     * set, so the item-01 error policy still applies; other non-2xx
+     * set, so the environment error policy still applies; other non-2xx
      * responses throw [GraphQLHttpException].
      */
     public val httpStatus: Int? = null,

@@ -53,6 +53,9 @@ public sealed interface RecordValue {
      * Readers resolve a collected target as null.
      */
     public data class WeakLinkedRecordRef(val dataId: DataID?) : RecordValue
+
+    /** Plural form of [WeakLinkedRecordRef] (loop6 L6-1: plural weak client edges). */
+    public data class WeakLinkedRecordListRef(val dataIds: List<DataID?>) : RecordValue
 }
 
 public data class Record(
@@ -70,6 +73,8 @@ public data class Record(
                 is RecordValue.LinkedRecordListRef ->
                     RecordValue.LinkedRecordListRef(value.dataIds.toList())
                 is RecordValue.WeakLinkedRecordRef -> value
+                is RecordValue.WeakLinkedRecordListRef ->
+                    RecordValue.WeakLinkedRecordListRef(value.dataIds.toList())
             }
         },
     )
@@ -92,7 +97,18 @@ public data class Record(
     }
 
     public fun getLinkedRecordIds(storageKey: String): List<DataID?>? =
-        (fields[storageKey] as? RecordValue.LinkedRecordListRef)?.dataIds
+        when (val v = fields[storageKey]) {
+            is RecordValue.LinkedRecordListRef -> v.dataIds
+            is RecordValue.WeakLinkedRecordListRef -> v.dataIds
+            else -> null
+        }
+
+    public fun getWeakLinkedRecordIds(storageKey: String): List<DataID?>? =
+        (fields[storageKey] as? RecordValue.WeakLinkedRecordListRef)?.dataIds
+
+    public fun setWeakLinkedRecordIds(storageKey: String, dataIds: List<DataID?>) {
+        fields[storageKey] = RecordValue.WeakLinkedRecordListRef(dataIds)
+    }
 
     public fun setScalar(storageKey: String, value: Any?) {
         fields[storageKey] = RecordValue.ScalarValue(value)
