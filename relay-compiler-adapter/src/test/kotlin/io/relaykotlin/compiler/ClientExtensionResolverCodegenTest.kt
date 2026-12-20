@@ -5,6 +5,7 @@ import io.relaykotlin.runtime.environment.readClientQuery
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.NormalizationSelection
+import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.store.ROOT_ID
@@ -252,5 +253,28 @@ class ClientExtensionResolverCodegenTest {
             as io.relaykotlin.runtime.query.ReaderFragment
         assertEquals("User", inlineFragment.type)
         assertEquals(2, inlineFragment.selections.size)
+    }
+
+    @Test
+    fun inlineFragmentWithoutSynthesizedDefinitionFailsFast() {
+        // Loop5 L5-11: previously generated a silent empty Query fragment.
+        val inline = ParsedRelayArtifact.InlineDataFragmentArtifact("FixturesInlineUser_user")
+        val ex = assertFailsWith<IllegalStateException> {
+            KotlinCodeGenerator.generate(inline, "com.fixtures.inline")
+        }
+        assertTrue(ex.message!!.contains("FixturesInlineUser_user"), ex.message)
+        // With a synthesized definition it generates normally.
+        val code = KotlinCodeGenerator.generate(
+            inline,
+            "com.fixtures.inline",
+            inlineFragments = mapOf(
+                "FixturesInlineUser_user" to ReaderFragment(
+                    name = "FixturesInlineUser_user",
+                    type = "User",
+                    selections = listOf(ReaderSelection.ScalarField("name")),
+                ),
+            ),
+        )
+        assertTrue(code.contains("FixturesInlineUser_user"), code)
     }
 }

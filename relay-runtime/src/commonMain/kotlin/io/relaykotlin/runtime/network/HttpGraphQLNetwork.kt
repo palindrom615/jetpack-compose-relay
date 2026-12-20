@@ -66,6 +66,17 @@ public class GraphQLUpload(
     public val contentType: String = "application/octet-stream",
     public val bytes: ByteArray,
 ) {
+    init {
+        // contentType is interpolated verbatim into the multipart part
+        // header; CR/LF (or other controls) would inject extra headers
+        // or parts (loop5 L5-11). Fail fast at construction.
+        require(contentType.none { it.code < 0x20 || it.code == 0x7f }) {
+            "GraphQLUpload contentType must not contain control characters (CR/LF header injection): " +
+                contentType.replace("\r", "\\r").replace("\n", "\\n")
+        }
+        require(contentType.isNotBlank()) { "GraphQLUpload contentType must not be blank" }
+    }
+
     override fun equals(other: Any?): Boolean =
         other is GraphQLUpload && fileName == other.fileName &&
             contentType == other.contentType && bytes.contentEquals(other.bytes)
@@ -408,15 +419,43 @@ public object GraphQLJsonCodec {
             GraphQLError(message = msg, path = path, extensions = ext)
         }
 
+    /**
+     * Encodes a variables value to JSON. Supported: null, String,
+     * Boolean, finite Number, Enum (by name), List, Map with String
+     * keys, and raw [JsonElement]. Anything else fails fast (loop5
+     * L5-11): the previous `toString()` fallback silently corrupted
+     * e.g. ByteArray (`[B@...`), Sets, and data-class instances into
+     * meaningless strings the server would reject or misinterpret.
+     * Convert custom scalars to a JSON-safe value first (generated
+     * `Variables.toVariablesMap()` already does).
+     */
     internal fun toJsonElement(value: Any?): JsonElement = when (value) {
         null -> JsonNull
         is JsonElement -> value
         is String -> JsonPrimitive(value)
         is Boolean -> JsonPrimitive(value)
-        is Number -> JsonPrimitive(value)
+        is Number -> {
+            require(
+                (value !is Double || value.isFinite()) &&
+                    (value !is Float || value.isFinite()),
+            ) { "GraphQL variable number must be finite, was $value" }
+            JsonPrimitive(value)
+        }
+        is Enum<*> -> JsonPrimitive(value.name)
         is List<*> -> JsonArray(value.map { toJsonElement(it) })
-        is Map<*, *> -> JsonObject(value.entries.associate { (k, v) -> k.toString() to toJsonElement(v) })
-        else -> JsonPrimitive(value.toString())
+        is Map<*, *> -> JsonObject(
+            value.entries.associate { (k, v) ->
+                require(k is String) {
+                    "GraphQL variable map keys must be String, was ${k?.let { it::class.simpleName } ?: "null"}: $k"
+                }
+                k to toJsonElement(v)
+            },
+        )
+        else -> throw IllegalArgumentException(
+            "Unsupported GraphQL variable value type ${value::class.qualifiedName ?: value::class.simpleName}: " +
+                "convert it to String/Boolean/Number/List/Map first " +
+                "(generated Variables.toVariablesMap() does this for typed variables)",
+        )
     }
 
     internal fun fromJsonElement(el: JsonElement): Any? = when (el) {
@@ -908,7 +947,10 @@ private class HttpExecutor(
             null
         }
         is Map<*, *> -> value.entries.associate { (k, v) ->
-            k.toString() to extractUploads(v, "$path.${k}", uploads)
+            require(k is String) {
+                "GraphQL variable map keys must be String, was ${k?.let { it::class.simpleName } ?: "null"}: $k"
+            }
+            k to extractUploads(v, "$path.$k", uploads)
         }
         is List<*> -> value.mapIndexed { index, item ->
             extractUploads(item, "$path.$index", uploads)

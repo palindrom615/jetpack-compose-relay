@@ -3,6 +3,8 @@ package io.relaykotlin.runtime
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.environment.commitMutation
+import io.relaykotlin.runtime.environment.commitMutationDisposable
+import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.environment.fetchQuery
 import io.relaykotlin.runtime.environment.requestSubscription
 import io.relaykotlin.runtime.network.GraphQLError
@@ -23,7 +25,9 @@ import io.relaykotlin.runtime.query.RelaySubscription
 import io.relaykotlin.runtime.query.RequestParameters
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.SingularReaderSelector
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -301,5 +305,56 @@ class GraphQLErrorPolicyTest {
         assertEquals("Partial failure", decoded.errors?.single()?.message)
         assertEquals("bio failed", decoded.incremental?.single()?.errors?.single()?.message)
         assertEquals(listOf("viewer", "bio"), decoded.incremental?.single()?.errors?.single()?.path)
+    }
+
+    @Test
+    fun mutationOnCompletedWithErrorsUnderDeliverAndThrow() = runTest {
+        // Loop5 L5-8: onCompleted(data, errors) surface; old onCompleted
+        // keeps firing; THROW still routes errors to onError only.
+        val mutation = object : RelayMutation<String?> {
+            override val request = scalarRequest("RenameMutation", OperationKind.MUTATION, "renamed")
+            override fun parseData(raw: Map<String, Any?>): String? = raw["renamed"] as? String
+        }
+        fun envWith(policy: GraphQLErrorPolicy) = RelayEnvironment(
+            Network.create(
+                fetchFn = { _, _ ->
+                    GraphQLResponse(
+                        data = mapOf("renamed" to "partial"),
+                        errors = listOf(GraphQLError("email failed")),
+                    )
+                },
+            ),
+            graphQLErrorPolicy = policy,
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        var completed: String? = null
+        var completedWithErrors: Pair<String?, List<String>>? = null
+        var errored: Throwable? = null
+        commitMutationDisposable(
+            envWith(GraphQLErrorPolicy.DELIVER), this, mutation,
+            onCompleted = { completed = it },
+            onError = { errored = it },
+            onCompletedWithErrors = { data, errors ->
+                completedWithErrors = data to errors.map { it.message }
+            },
+        )
+        advanceUntilIdle()
+        assertEquals("partial", completed)
+        assertEquals("partial" to listOf("email failed"), completedWithErrors)
+        assertEquals(null, errored)
+
+        completed = null; completedWithErrors = null; errored = null
+        commitMutationDisposable(
+            envWith(GraphQLErrorPolicy.THROW), this, mutation,
+            onCompleted = { completed = it },
+            onError = { errored = it },
+            onCompletedWithErrors = { data, errors ->
+                completedWithErrors = data to errors.map { it.message }
+            },
+        )
+        advanceUntilIdle()
+        assertEquals(null, completed)
+        assertEquals(null, completedWithErrors)
+        assertTrue(errored is GraphQLResponseException)
     }
 }

@@ -15,11 +15,13 @@ import io.relaykotlin.runtime.store.Record
 import io.relaykotlin.runtime.store.RecordSource
 import io.relaykotlin.runtime.store.RecordValue
 import io.relaykotlin.runtime.store.RelayStore
+import io.relaykotlin.runtime.store.ScalarCodecRegistry
 import io.relaykotlin.runtime.store.SingularReaderSelector
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RelayStorePersistenceTest {
@@ -104,6 +106,50 @@ class RelayStorePersistenceTest {
 
             val leftovers = tempDir.listFiles()?.filter { it.name != "relay_store.json" }.orEmpty()
             assertTrue(leftovers.isEmpty(), "no temp files left behind: $leftovers")
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private data class EpochMillis(val value: Long)
+
+    @Test
+    fun fileStorageRoundTripsCodecTypedScalars() {
+        // Loop5 L5-11: save() wrote codec:<type> tags via the store
+        // registry but load() deserialized without one, so codec users
+        // could never read their own file back.
+        val tempDir = createTempDirectory("relay-codec-test").toFile()
+        try {
+            val cacheFile = File(tempDir, "relay_store.json")
+            val codecs = ScalarCodecRegistry().register<EpochMillis>(
+                typeName = "DateTime",
+                decode = { EpochMillis((it as Number).toLong()) },
+                encode = { it.value },
+            )
+            val store = RelayStore(
+                RecordSource(
+                    mapOf(
+                        "p1" to Record(
+                            "p1", "Post",
+                            mutableMapOf(
+                                "createdAt" to RecordValue.ScalarValue(EpochMillis(12345)),
+                            ),
+                        ),
+                    ),
+                ),
+                scalarCodecs = codecs,
+            )
+            FileRecordSourceStorage(cacheFile, codecs).save(store)
+            assertTrue(cacheFile.readText().contains("codec:DateTime"))
+
+            val restored = FileRecordSourceStorage(cacheFile, codecs).load()
+            assertEquals(EpochMillis(12345), restored.get("p1")?.getScalar("createdAt"))
+
+            // Without the registry the codec tag cannot be restored and
+            // still fails fast with guidance instead of corrupting data.
+            assertFailsWith<IllegalArgumentException> {
+                FileRecordSourceStorage(cacheFile).load()
+            }
         } finally {
             tempDir.deleteRecursively()
         }

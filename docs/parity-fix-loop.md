@@ -887,3 +887,86 @@ Official `relay-compiler@21.0.1` reuse is the default path; semantic changes ver
 - [x] L4R-4 [Low] `GraphQLResponse.hasData` answers directly from a primed envelope (`rawEnvelope?.let { return it.hasData }`) instead of rescanning the text when the primed value is false.
 - [x] L4R-6 Emulator CI stabilization (follow-up to CI run 50507272081): `SampleApp` crashed right after launch with `MissingFragmentDataException: UserPosts_user` because `PaginatedFeedDemo` rendered before any query populated `u1`; `SampleApp` now remembers its environment and fetches `UserPostsRefetchQuery` (id `u1`, count 2) before composing the paginated demo, with a JVM Compose regression test (`sampleAppLoadsInitialPaginationPageOnLaunch`). `android-benchmark` now uses `androidx.benchmark.junit4.AndroidBenchmarkRunner` so microbenchmarks stop failing with `ACTIVITY-MISSING` (4/4 pass), and `StartupMacrobenchmark` uses `CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Disable, warmupIterations = 1)` since the sample app has no baseline profile (macro 2/2 pass). Verified locally on `emulator-5554` (API 35): `sample-app:installDebug` + `am start -W` (`Status: ok`, `pidof` alive), `:sample-app:jvmTest` 6/6, `:android-benchmark:connectedDebugAndroidTest` 6/6.
 - [~] L4R-5 [Low] Benchmark measurement point: `json-stream-normalize-publish-1000` row predates L4-1 strict parser/peek/missing-field work. Dedicated-hardware re-measurement not possible from the shared VM; `benchmarks/results.md` now records that plus a 2026-12-20 shared-VM spot-check (3 runs, JDK 21: stream 4.28–4.49 ms/op, 5.37–5.41 MiB/op vs tree 4.20–4.34 ms/op, 5.42–5.45 MiB/op — roughly parity, recorded allocation advantage mostly gone) without replacing the dedicated table. README/CHANGELOG allocation claims qualified as pre-L4-1 recording. Dedicated re-measure still pending.
+
+## Loop 5 — top-12 functional improvements (measurement excluded)
+
+Starting head `4ccda46` (version 0.2.0 bumped, tag not yet pushed; API changes land in 0.2.0).
+Limits probed: Gradle dependency resolution blocked in this VM (manual kotlinc harness in
+`~/workspace/.tools` is the local proof, CI is the Gradle proof); `.github/workflows/*`
+pushes may 403 (deliver patch, mark partial); no Android device (emulator CI only).
+
+- [x] L5-1 Compose hook bugs: useSubscription double callback + DELIVER drop; useLazyLoadQuery fetchPolicy key / Loading flip / root deletion
+  - Claims verified in code: `.catch { onError }` then unconditional
+    `onCompleted`; `errors.isNullOrEmpty()` gate dropped DELIVER
+    partial data; `DisposableEffect` lacked `fetchPolicy` (callback
+    wrote to the previous policy's remembered state); subscription
+    callback flipped Loading->Success unconditionally; deleted root
+    record reads `data == null, isMissingData == false` and was ignored.
+  - Fixes: try/catch with completion only on normal finish (also
+    DELIVER partial-data delivery in runtime
+    `requestSubscriptionDisposable`); fetchPolicy in effect + initial
+    snapshot keys; Loading refreshes cached data (NETWORK_ONLY keeps
+    hiding it) until fetch settles; missing/deleted root surfaces
+    `Error(MissingFragmentDataException, cached)`.
+  - Verified: verify-runtime 237/237, verify-compose compile OK,
+    verify-compose-tests 15/15 (4 new regression tests).
+- [ ] L5-2 Gradle plugin stale outputs + compilerInputs coverage + clientSchema rerun
+- [ ] L5-3 @live/@client_polling directive support via compiler metadata
+- [ ] L5-4 Network builder wiring + Android OkHttp factory
+- [ ] L5-5 Transport cancellation/timeout propagation
+- [ ] L5-6 Incremental @defer/@stream: deferSpec format, deep merge, query/Compose consumption
+- [ ] L5-7 Custom scalar type mapping (scalarTypes)
+- [x] L5-8 Errors surface: Success(data, errors), onCompleted(data, errors)
+  - `QueryResult.Success(data, errors = emptyList())` (source-compat
+    default); populated by `useLazyLoadQuery`/`usePreloadedQuery` from
+    the fetch response under DELIVER, preserved across store-update
+    transitions. `PreloadedQuery.awaitFetch()` now returns the
+    delivered errors (its `@RelayInternalApi` deferred carries them).
+  - Mutation: `onCompletedWithErrors(data, errors)` on
+    `commitMutationDisposable` and `MutationConfig`, appended after
+    existing parameters; legacy `onCompleted(data)` keeps firing.
+    THROW remains the default: errors go to `onError`/`QueryResult.Error`
+    exactly as before; DELIVER transition documented in README
+    (Known deviations) + docs/compose-hooks-guide.md + CHANGELOG 0.2.0.
+  - `.api` dumps hand-edited (compose jvm+android, runtime jvm+android),
+    `tools/check-api-order.py` OK; `docs/api-surface.txt` unchanged
+    (no new top-level declarations, dump diff empty).
+  - Verified: verify-runtime 238/238, verify-compose compile OK,
+    verify-compose-tests 16/16 (new DELIVER/THROW mutation + compose
+    Success-errors tests).
+- [ ] L5-9 Gradle config cache compat + sample app plugin end-to-end
+- [x] L5-10 Mock DX: PendingOperation operation AST, cancel leak, thread safety
+  - `PendingOperation.operation` / `PendingSubscription.operation`
+    (normalization AST, default empty named operation for params-only
+    calls), plumbed via internal request-aware `Network` hooks that
+    `RelayEnvironment` execution paths prefer; public network contract
+    unchanged. `MockPayloadGenerator.generate(it.operation)` works in
+    `resolveMostRecentOperation`.
+  - Cancel leak fixed: awaiting coroutine's cancellation removes the
+    pending entry in a finally (query dedup's detached shared fetch is
+    unaffected by design — it still completes for other awaiters).
+    All mock state lock-guarded; resolvers/completion/close run
+    outside the lock.
+  - `.api` dumps hand-edited (runtime jvm+android), api-order OK;
+    docs/testing-and-previews.md updated.
+  - Verified: verify-runtime 241/241 (3 new mock tests).
+- [x] L5-11 Persistence codec load bug + fail-fasts (@inline, CRLF, variable encoding)
+  - Codec bug verified: `save` -> `store.exportSnapshot()` writes
+    `codec:<type>` tags via the store registry; `load()` deserialized
+    with no registry and threw unknown-type-tag. Fix:
+    `FileRecordSourceStorage(file, scalarCodecs)` secondary constructor
+    (JVM + Android), `load()` passes it through; loading without the
+    registry still fails fast with guidance.
+  - Fail-fasts: `@inline` artifact without synthesized definition now
+    errors with guidance instead of emitting an empty Query fragment;
+    `GraphQLUpload` rejects control characters (CR/LF header injection)
+    in `contentType` at construction; variable JSON encoding rejects
+    unsupported value types (ByteArray/Set/data-class/...), non-String
+    map keys, and non-finite numbers instead of silent `toString()`
+    corruption (enums encode by name).
+  - `.api` dumps hand-edited (runtime jvm+android), api-order OK,
+    api-surface unchanged.
+  - Verified: verify-runtime 244/244, verify-compiler 50/50,
+    verify-compose compile OK, verify-compose-tests 16/16, Android
+    `FileRecordSourceStorage` compile-checked with kotlinc.
+- [ ] L5-12 graphql-ws stability: close codes, keep-alive ping, jitter + reconnect cap

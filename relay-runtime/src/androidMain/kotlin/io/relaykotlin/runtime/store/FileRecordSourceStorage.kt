@@ -18,6 +18,19 @@ import java.io.FileOutputStream
 public class FileRecordSourceStorage(
     private val file: File,
 ) {
+    /**
+     * Codec registry used by [load] to restore typed custom scalars
+     * (loop5 L5-11). [save] writes `codec:<type>` tags for values the
+     * store's registry encodes; loading such a file without the same
+     * registry throws. Pass the store's registry here:
+     * `FileRecordSourceStorage(file, store.scalarCodecs)`.
+     */
+    private var scalarCodecs: ScalarCodecRegistry? = null
+
+    public constructor(file: File, scalarCodecs: ScalarCodecRegistry) : this(file) {
+        this.scalarCodecs = scalarCodecs
+    }
+
     public fun save(store: RelayStore) {
         val directory = file.absoluteFile.parentFile
         directory?.mkdirs()
@@ -37,6 +50,6 @@ public class FileRecordSourceStorage(
 
     public fun load(): RecordSource {
         if (!file.exists()) return RecordSource()
-        return RelayStorePersistence.deserialize(file.readText())
+        return RelayStorePersistence.deserialize(file.readText(), scalarCodecs)
     }
 }

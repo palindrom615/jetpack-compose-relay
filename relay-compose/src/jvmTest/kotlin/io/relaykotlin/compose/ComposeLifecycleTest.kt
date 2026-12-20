@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.RelayEnvironment
+import io.relaykotlin.runtime.network.GraphQLError
+import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
@@ -574,6 +576,249 @@ class ComposeLifecycleTest {
         headless.pump()
         assertEquals(QueryResult.Success("Alice"), result)
         assertEquals(1, parseCalls, "fetched data parsed exactly once")
+        headless.dispose()
+    }
+
+    // Loop5 L5-1 regression tests.
+    private fun textSubscription() = object : RelaySubscription<String> {
+        override val request = ConcreteRequest(
+            params = RequestParameters("TextSub", OperationKind.SUBSCRIPTION),
+            operation = NormalizationOperation(
+                "TextSub",
+                selections = listOf(NormalizationSelection.ScalarField("text")),
+            ),
+            fragment = ReaderFragment(
+                "TextSub",
+                "Subscription",
+                selections = listOf(ReaderSelection.ScalarField("text")),
+            ),
+        )
+        override fun parseData(raw: Map<String, Any?>): String = raw["text"] as String
+    }
+
+    @Test
+    fun subscriptionErrorDoesNotAlsoComplete() = runTest {
+        val env = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ -> GraphQLResponse() },
+                subscribeFn = { _, _ ->
+                    flow {
+                        emit(GraphQLResponse(data = mapOf("text" to "one")))
+                        throw IllegalStateException("socket died")
+                    }
+                },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        val sub = textSubscription()
+        val received = mutableListOf<String>()
+        var errors = 0
+        var completions = 0
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                useSubscription(
+                    sub,
+                    onNext = { received.add(it) },
+                    onError = { errors++ },
+                    onCompleted = { completions++ },
+                )
+            }
+        }
+        headless.pump()
+        assertEquals(listOf("one"), received)
+        assertEquals(1, errors)
+        assertEquals(0, completions, "onCompleted must not fire after onError")
+        headless.dispose()
+    }
+
+    @Test
+    fun subscriptionDeliverPolicyDeliversPartialDataWithErrors() = runTest {
+        val env = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ -> GraphQLResponse() },
+                subscribeFn = { _, _ ->
+                    flow {
+                        emit(
+                            GraphQLResponse(
+                                data = mapOf("text" to "partial"),
+                                errors = listOf(GraphQLError("field blew up")),
+                            ),
+                        )
+                        emit(GraphQLResponse(data = mapOf("text" to "next")))
+                    }
+                },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+            graphQLErrorPolicy = GraphQLErrorPolicy.DELIVER,
+        )
+        val headless = Headless(this)
+        val sub = textSubscription()
+        val received = mutableListOf<String>()
+        var errors = 0
+        var completions = 0
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                useSubscription(
+                    sub,
+                    onNext = { received.add(it) },
+                    onError = { errors++ },
+                    onCompleted = { completions++ },
+                )
+            }
+        }
+        headless.pump()
+        assertEquals(listOf("partial", "next"), received)
+        assertEquals(0, errors)
+        assertEquals(1, completions)
+        headless.dispose()
+    }
+
+    @Test
+    fun lazyLoadQueryLoadingNotFlippedByStoreUpdateAndRootDeletionSurfaces() = runTest {
+        val f = Fixture()
+        f.env.execute(userQuery.request, mapOf("id" to "1"))
+        f.nameForId = { "Alicia" }
+        f.gate = CompletableDeferred()
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = useLazyLoadQuery(
+                    userQuery, mapOf("id" to "1"), FetchPolicy.STORE_AND_NETWORK,
+                )
+            }
+        }
+        assertEquals(QueryResult.Loading("Alice"), result)
+        // An unrelated store write while the fetch is in flight refreshes
+        // the cached data but must not flip Loading -> Success.
+        f.env.store.commitUpdate { proxy ->
+            proxy.get("1")?.setValue("Alicia (local)", "name")
+        }
+        headless.pump()
+        assertEquals(QueryResult.Loading("Alicia (local)"), result)
+        f.gate!!.complete(Unit)
+        headless.pump()
+        assertEquals(QueryResult.Success("Alicia"), result)
+        // Deleting the root record must surface Error, not stale Success.
+        f.env.store.commitUpdate { proxy ->
+            proxy.delete(io.relaykotlin.runtime.store.ROOT_ID)
+        }
+        headless.pump()
+        val error = result as? QueryResult.Error
+        assertTrue(error != null, "expected Error after root deletion, got $result")
+        assertEquals("Alicia", error!!.data)
+        headless.dispose()
+    }
+
+    @Test
+    fun lazyLoadQueryFetchPolicyChangeResubscribes() = runTest {
+        val f = Fixture()
+        val headless = Headless(this)
+        var policy by mutableStateOf(FetchPolicy.STORE_OR_NETWORK)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = useLazyLoadQuery(userQuery, mapOf("id" to "1"), policy)
+            }
+        }
+        assertEquals(QueryResult.Success("Alice"), result)
+        // Policy change: NETWORK_ONLY refetches (gated) and shows Loading.
+        f.nameForId = { "Alicia" }
+        f.gate = CompletableDeferred()
+        policy = FetchPolicy.NETWORK_ONLY
+        headless.pump()
+        assertEquals(QueryResult.Loading<String>(), result)
+        // Store updates during the gated fetch must reach the NEW policy's
+        // state (previously the stale subscription wrote to the old one)
+        // without flipping to Success or leaking cached data.
+        f.env.store.commitUpdate { proxy ->
+            proxy.get("1")?.setValue("Local", "name")
+        }
+        headless.pump()
+        assertEquals(QueryResult.Loading<String>(), result)
+        f.gate!!.complete(Unit)
+        headless.pump()
+        assertEquals(QueryResult.Success("Alicia"), result)
+        // And back: STORE_ONLY serves the store without fetching.
+        val callsBefore = f.networkCalls
+        policy = FetchPolicy.STORE_ONLY
+        headless.pump()
+        assertEquals(QueryResult.Success("Alicia"), result)
+        assertEquals(callsBefore, f.networkCalls)
+        headless.dispose()
+    }
+
+    @Test
+    fun deliverPolicySuccessCarriesErrorsAndMutationOnCompletedWithErrors() = runTest {
+        // Loop5 L5-8.
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { params, _ ->
+                if (params.operationKind == OperationKind.MUTATION) {
+                    GraphQLResponse(
+                        data = mapOf("renamed" to "partial"),
+                        errors = listOf(GraphQLError("email failed")),
+                    )
+                } else {
+                    GraphQLResponse(
+                        data = mapOf("user" to mapOf("id" to "1", "name" to "Alice")),
+                        errors = listOf(GraphQLError("avatar failed")),
+                    )
+                }
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+            graphQLErrorPolicy = GraphQLErrorPolicy.DELIVER,
+        )
+        val mutation = object : RelayMutation<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("RenameMutation", OperationKind.MUTATION),
+                operation = NormalizationOperation(
+                    "RenameMutation",
+                    selections = listOf(NormalizationSelection.ScalarField("renamed")),
+                ),
+                fragment = ReaderFragment(
+                    "RenameMutation",
+                    "Mutation",
+                    selections = listOf(ReaderSelection.ScalarField("renamed")),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): String = raw["renamed"] as String
+        }
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        var mutationResult: MutationResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(userQuery, mapOf("id" to "1"))
+                mutationResult = useMutationState(mutation)
+            }
+        }
+        headless.pump()
+        val success = result as? QueryResult.Success
+        assertTrue(success != null, "expected Success, got $result")
+        assertEquals("Alice", success!!.data)
+        assertEquals(listOf("avatar failed"), success.errors.map { it.message })
+
+        var completed: String? = null
+        var completedWithErrors: Pair<String?, List<String>>? = null
+        var errored: Throwable? = null
+        mutationResult!!.commit(
+            MutationConfig(
+                onCompleted = { completed = it },
+                onError = { errored = it },
+                onCompletedWithErrors = { data, errors ->
+                    completedWithErrors = data to errors.map { it.message }
+                },
+            ),
+        )
+        headless.pump()
+        assertEquals("partial", completed)
+        assertEquals("partial" to listOf("email failed"), completedWithErrors)
+        assertEquals(null, errored)
+        assertFalse(mutationResult!!.isInFlight)
         headless.dispose()
     }
 }

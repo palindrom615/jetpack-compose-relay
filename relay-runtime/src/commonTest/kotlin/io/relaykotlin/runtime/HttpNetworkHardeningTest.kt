@@ -215,4 +215,50 @@ class HttpNetworkHardeningTest {
         assertTrue(body.contains("filename=\"a.txt\""), body)
         assertTrue(body.contains("hello"), body)
     }
+
+    private enum class Color { RED, GREEN }
+
+    @Test
+    fun uploadContentTypeRejectsCrlfInjection() {
+        // Loop5 L5-11.
+        assertFailsWith<IllegalArgumentException> {
+            GraphQLUpload("a.txt", "text/plain\r\nX-Injected: 1", byteArrayOf(1))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GraphQLUpload("a.txt", "text/plain\n\r\n--boundary", byteArrayOf(1))
+        }
+        // Legitimate parameterized content type still works.
+        GraphQLUpload("a.txt", "text/plain; charset=utf-8", byteArrayOf(1))
+    }
+
+    @Test
+    fun variableEncodingFailsFastOnUnsupportedValues() {
+        // Loop5 L5-11: no silent toString() corruption.
+        assertFailsWith<IllegalArgumentException> {
+            GraphQLJsonCodec.encodeRequest(query, mapOf("blob" to byteArrayOf(1, 2)))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GraphQLJsonCodec.encodeRequest(query, mapOf("tags" to setOf("a", "b")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GraphQLJsonCodec.encodeRequest(query, mapOf("when" to EpochLike(1)))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GraphQLJsonCodec.encodeRequest(query, mapOf("ratio" to Double.NaN))
+        }
+        @Suppress("UNCHECKED_CAST")
+        val nonStringKey = mapOf(1 to "x") as Map<String, Any?>
+        assertFailsWith<IllegalArgumentException> {
+            GraphQLJsonCodec.encodeRequest(query, mapOf("input" to nonStringKey))
+        }
+        // Enums encode by name; nested supported values unchanged.
+        val encoded = GraphQLJsonCodec.encodeRequest(
+            query,
+            mapOf("color" to Color.RED, "input" to mapOf("n" to 3, "ok" to true)),
+        )
+        assertTrue(encoded.contains("\"color\":\"RED\""), encoded)
+        assertTrue(encoded.contains("\"n\":3"), encoded)
+    }
+
+    private data class EpochLike(val value: Long)
 }

@@ -33,14 +33,18 @@ public object KotlinCodeGenerator {
         is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, schema)
         is ParsedRelayArtifact.SplitOperationArtifact -> generateSplitOperation(artifact.operation, packageName, schema)
         is ParsedRelayArtifact.InlineDataFragmentArtifact -> generateFragment(
-            inlineFragments[artifact.name] ?: ReaderFragment(
-                name = artifact.name,
-                // No spread found in the generated set: the definition
-                // cannot be recovered from this artifact alone. Generate an
-                // empty fragment rather than failing the whole build; the
-                // runner path (whole directory) always synthesizes it.
-                type = "Query",
-                selections = emptyList(),
+            // Fail fast (loop5 L5-11): the InlineDataFragment artifact
+            // carries only a name; without a synthesized definition from
+            // an InlineDataFragmentSpread in the generated set, the old
+            // behavior silently emitted an empty Query fragment whose
+            // Data type had no fields. The runner path (whole directory)
+            // always synthesizes it; direct generate() callers must pass
+            // inlineFragments.
+            inlineFragments[artifact.name] ?: error(
+                "@inline fragment '${artifact.name}' has no synthesized definition: " +
+                    "generate the whole artifact directory via RelayCompilerRunner " +
+                    "(which recovers @inline definitions from spread sites) or pass " +
+                    "inlineFragments to KotlinCodeGenerator.generate",
             ),
             refetchMetadata = null,
             packageName = packageName,

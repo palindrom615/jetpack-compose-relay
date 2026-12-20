@@ -15,9 +15,19 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
+/**
+ * A query/mutation awaiting test-driven resolution. [operation] is the
+ * request's normalization AST (loop5 L5-10), so the canonical
+ * relay-test-utils flow works without capturing the request separately:
+ * `resolveMostRecentOperation { MockPayloadGenerator.generate(it.operation) }`.
+ * It is an empty operation named after [params] only when the pending
+ * operation was created without a request (direct `Network.execute`
+ * params-only calls).
+ */
 public data class PendingOperation(
     val params: RequestParameters,
     val variables: Map<String, Any?>,
+    val operation: NormalizationOperation = NormalizationOperation(name = params.name),
     internal val deferred: CompletableDeferred<GraphQLResponse>,
 )
 
@@ -26,6 +36,8 @@ public class PendingSubscription internal constructor(
     public val params: RequestParameters,
     public val variables: Map<String, Any?>,
     internal val channel: Channel<GraphQLResponse>,
+    /** The subscription's normalization AST; see [PendingOperation.operation]. */
+    public val operation: NormalizationOperation = NormalizationOperation(name = params.name),
 )
 
 /**
@@ -33,6 +45,12 @@ public class PendingSubscription internal constructor(
  * `mock` object (parity item 21): pending query/mutation operations can be
  * resolved/rejected individually or most-recent-first, subscriptions can be
  * driven payload-by-payload, and [clear] resets everything between tests.
+ *
+ * Thread safety (loop5 L5-10): all pending/queued state is guarded by a
+ * lock; user resolvers, deferred completion, and channel close run
+ * outside it. Cancelling the coroutine awaiting a pending operation
+ * removes it from the pending list (no leak); resolving an operation
+ * that was already cancelled/resolved fails fast.
  *
  * Separation decision: this stays in the runtime artifact under the
  * `io.relaykotlin.runtime.testing` package. A separate `relay-test-utils`
@@ -43,6 +61,7 @@ public class PendingSubscription internal constructor(
  * the separation; see docs/testing-and-previews.md.
  */
 public class MockFunctions {
+    private val lock = StoreLock()
     private val pending = mutableListOf<PendingOperation>()
     private val pendingSubscriptions = mutableListOf<PendingSubscription>()
     private val queuedResolvers = ArrayDeque<(RequestParameters, Map<String, Any?>) -> GraphQLResponse>()
@@ -52,78 +71,103 @@ public class MockFunctions {
     internal suspend fun handleFetch(
         params: RequestParameters,
         variables: Map<String, Any?>,
+        operation: NormalizationOperation? = null,
     ): GraphQLResponse {
-        val queued = queuedResolvers.removeFirstOrNull()
+        val queued = lock.withLock { queuedResolvers.removeFirstOrNull() }
         if (queued != null) {
             return queued(params, variables)
         }
         val deferred = CompletableDeferred<GraphQLResponse>()
-        pending.add(PendingOperation(params, variables, deferred))
-        return deferred.await()
+        val pendingOperation = PendingOperation(
+            params = params,
+            variables = variables,
+            operation = operation ?: NormalizationOperation(name = params.name),
+            deferred = deferred,
+        )
+        lock.withLock { pending.add(pendingOperation) }
+        return try {
+            deferred.await()
+        } finally {
+            // Resolved/rejected operations were already removed by the
+            // resolving call; a cancelled awaiter removes its own entry
+            // here instead of leaking it (loop5 L5-10).
+            lock.withLock { pending.remove(pendingOperation) }
+        }
     }
 
     internal fun handleSubscribe(
         params: RequestParameters,
         variables: Map<String, Any?>,
+        operation: NormalizationOperation? = null,
     ): Flow<GraphQLResponse> {
-        val queued = queuedSubscriptionResolvers.removeFirstOrNull()
+        val queued = lock.withLock { queuedSubscriptionResolvers.removeFirstOrNull() }
         if (queued != null) return queued(params, variables)
-        val subscription = PendingSubscription(params, variables, Channel(Channel.UNLIMITED))
-        pendingSubscriptions.add(subscription)
+        val subscription = PendingSubscription(
+            params = params,
+            variables = variables,
+            channel = Channel(Channel.UNLIMITED),
+            operation = operation ?: NormalizationOperation(name = params.name),
+        )
+        lock.withLock { pendingSubscriptions.add(subscription) }
         return flow {
             try {
                 for (payload in subscription.channel) {
                     emit(payload)
                 }
             } finally {
-                pendingSubscriptions.remove(subscription)
+                lock.withLock { pendingSubscriptions.remove(subscription) }
             }
         }
     }
 
     public fun queueOperationResolver(resolver: (RequestParameters, Map<String, Any?>) -> GraphQLResponse) {
-        queuedResolvers.addLast(resolver)
+        lock.withLock { queuedResolvers.addLast(resolver) }
     }
 
     /** Queues a flow factory for the next subscription (subscription preview). */
     public fun queueSubscriptionResolver(
         resolver: (RequestParameters, Map<String, Any?>) -> Flow<GraphQLResponse>,
     ) {
-        queuedSubscriptionResolvers.addLast(resolver)
+        lock.withLock { queuedSubscriptionResolvers.addLast(resolver) }
     }
 
-    public fun getAllOperations(): List<PendingOperation> = pending.toList()
+    public fun getAllOperations(): List<PendingOperation> =
+        lock.withLock { pending.toList() }
 
     /** Most recent pending operation; throws if there is none (relay-test-utils behavior). */
     public fun getMostRecentOperation(): PendingOperation =
-        pending.lastOrNull() ?: error("No pending Relay operations.")
+        lock.withLock { pending.lastOrNull() } ?: error("No pending Relay operations.")
 
     public fun resolveMostRecentOperation(resolver: (PendingOperation) -> GraphQLResponse) {
-        val op = pending.removeLastOrNull()
+        val op = lock.withLock { pending.removeLastOrNull() }
             ?: error("No pending Relay operations to resolve.")
         op.deferred.complete(resolver(op))
     }
 
     public fun resolveOperation(operation: PendingOperation, payload: GraphQLResponse) {
-        check(pending.remove(operation)) { "Operation is not pending: ${operation.params.name}" }
+        val removed = lock.withLock { pending.remove(operation) }
+        check(removed) { "Operation is not pending: ${operation.params.name}" }
         operation.deferred.complete(payload)
     }
 
     public fun rejectMostRecentOperation(error: Throwable) {
-        val op = pending.removeLastOrNull()
+        val op = lock.withLock { pending.removeLastOrNull() }
             ?: error("No pending Relay operations to reject.")
         op.deferred.completeExceptionally(error)
     }
 
     public fun rejectOperation(operation: PendingOperation, error: Throwable) {
-        check(pending.remove(operation)) { "Operation is not pending: ${operation.params.name}" }
+        val removed = lock.withLock { pending.remove(operation) }
+        check(removed) { "Operation is not pending: ${operation.params.name}" }
         operation.deferred.completeExceptionally(error)
     }
 
-    public fun getAllSubscriptions(): List<PendingSubscription> = pendingSubscriptions.toList()
+    public fun getAllSubscriptions(): List<PendingSubscription> =
+        lock.withLock { pendingSubscriptions.toList() }
 
     public fun getMostRecentSubscription(): PendingSubscription =
-        pendingSubscriptions.lastOrNull() ?: error("No pending Relay subscriptions.")
+        lock.withLock { pendingSubscriptions.lastOrNull() }
+            ?: error("No pending Relay subscriptions.")
 
     /** Pushes the next payload to the most recent subscription. */
     public fun nextMostRecentSubscription(payload: GraphQLResponse) {
@@ -136,14 +180,14 @@ public class MockFunctions {
 
     /** Terminates the most recent subscription with [error]. */
     public fun errorMostRecentSubscription(error: Throwable) {
-        val subscription = pendingSubscriptions.removeLastOrNull()
+        val subscription = lock.withLock { pendingSubscriptions.removeLastOrNull() }
             ?: error("No pending Relay subscriptions to error.")
         subscription.channel.close(error)
     }
 
     /** Completes the most recent subscription normally. */
     public fun completeMostRecentSubscription() {
-        val subscription = pendingSubscriptions.removeLastOrNull()
+        val subscription = lock.withLock { pendingSubscriptions.removeLastOrNull() }
             ?: error("No pending Relay subscriptions to complete.")
         subscription.channel.close()
     }
@@ -156,15 +200,18 @@ public class MockFunctions {
      * subscriptions are completed.
      */
     public fun clear() {
-        queuedResolvers.clear()
-        queuedSubscriptionResolvers.clear()
-        val operations = pending.toList()
-        pending.clear()
+        val (operations, subscriptions) = lock.withLock {
+            queuedResolvers.clear()
+            queuedSubscriptionResolvers.clear()
+            val ops = pending.toList()
+            pending.clear()
+            val subs = pendingSubscriptions.toList()
+            pendingSubscriptions.clear()
+            ops to subs
+        }
         operations.forEach {
             it.deferred.completeExceptionally(CancellationException("Mock environment cleared"))
         }
-        val subscriptions = pendingSubscriptions.toList()
-        pendingSubscriptions.clear()
         subscriptions.forEach { it.channel.close() }
     }
 }
@@ -185,6 +232,20 @@ public fun createMockEnvironment(
         fetchFn = { params, vars -> mock.handleFetch(params, vars) },
         subscribeFn = { params, vars -> mock.handleSubscribe(params, vars) },
     )
+    // Request-aware hooks so pending operations/subscriptions expose the
+    // operation AST (loop5 L5-10); params-only Network calls above remain
+    // as the fallback with an empty named operation.
+    network.requestFetchFn = { request, vars ->
+        mock.handleFetch(request.params, vars, request.operation)
+    }
+    network.requestSubscribeFn = { request, vars ->
+        mock.handleSubscribe(request.params, vars, request.operation)
+    }
+    network.requestStreamFetchFn = { request, vars ->
+        kotlinx.coroutines.flow.flow {
+            emit(mock.handleFetch(request.params, vars, request.operation))
+        }
+    }
     return RelayMockEnvironment(mock = mock, network = network, store = store, logger = logger)
 }
 

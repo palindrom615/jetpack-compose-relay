@@ -181,7 +181,7 @@ public open class RelayEnvironment(
         operation: OperationDescriptor,
     ): GraphQLResponse {
         if (request.params.operationKind != OperationKind.QUERY) {
-            val response = network.execute(request.params, variables)
+            val response = network.executeRequest(request, variables)
             prepareResponse(response)
             if (response.hasData) {
                 publishResponse(request, variables, response, rootID = generateUniqueClientID())
@@ -221,7 +221,7 @@ public open class RelayEnvironment(
             val sharedScope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
             val shared = sharedScope.async {
                 logSafely(RelayLogEvent.QueryFetch(request.params.name, variables))
-                val response = network.execute(request.params, variables)
+                val response = network.executeRequest(request, variables)
                 prepareResponse(response)
                 if (response.hasData) {
                     withContext(normalizationDispatcher) {
@@ -263,7 +263,7 @@ public open class RelayEnvironment(
         val inFlightRetain = store.retain(operation)
         val completeTracking = trackPending(operation)
         try {
-        network.executeStream(request.params, variables).collect { chunk ->
+        network.executeStreamRequest(request, variables).collect { chunk ->
             prepareResponse(chunk)
             if (chunk.hasData) {
                 publishResponse(request, variables, chunk)
@@ -442,7 +442,7 @@ public open class RelayEnvironment(
         val completeTracking = trackPending(mutationOperation)
 
         return try {
-            val response = network.execute(request.params, variables)
+            val response = network.executeRequest(request, variables)
             prepareResponse(response)
             when {
                 response.hasData -> {
@@ -493,7 +493,7 @@ public open class RelayEnvironment(
         val inFlightRetain = store.retain(operation)
         val completeTracking = trackPending(operation)
         try {
-        network.subscribe(request.params, variables).collect { response ->
+        network.subscribeRequest(request, variables).collect { response ->
             prepareResponse(response)
             if (response.hasData) {
                 // Each subscription payload gets a fresh client:local root,
@@ -528,7 +528,7 @@ public open class RelayEnvironment(
         val inFlightRetain = store.retain(operation)
         val completeTracking = trackPending(operation)
         try {
-        network.subscribe(request.params, variables).collect { response ->
+        network.subscribeRequest(request, variables).collect { response ->
             prepareResponse(response)
             if (response.hasData) {
                 publishResponse(

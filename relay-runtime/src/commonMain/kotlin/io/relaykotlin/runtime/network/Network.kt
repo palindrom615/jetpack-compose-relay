@@ -3,6 +3,7 @@
 package io.relaykotlin.runtime.network
 
 import io.relaykotlin.runtime.RelayInternalApi
+import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.RequestParameters
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -415,6 +416,41 @@ public class Network(
     private val subscribeFn: SubscribeFunction? = null,
     private val streamFetchFn: StreamFetchFunction? = null,
 ) {
+    /**
+     * Request-aware hooks (loop5 L5-10): when set, [RelayEnvironment]
+     * execution paths hand the whole [ConcreteRequest] (params +
+     * operation/fragment AST) to these instead of only
+     * [RequestParameters]. Used by the mock environment so
+     * `PendingOperation.operation` can feed `MockPayloadGenerator`.
+     * Internal: not part of the public network contract.
+     */
+    internal var requestFetchFn:
+        (suspend (ConcreteRequest, Map<String, Any?>) -> GraphQLResponse)? = null
+    internal var requestSubscribeFn:
+        ((ConcreteRequest, Map<String, Any?>) -> Flow<GraphQLResponse>)? = null
+    internal var requestStreamFetchFn:
+        ((ConcreteRequest, Map<String, Any?>) -> Flow<GraphQLResponse>)? = null
+
+    internal suspend fun executeRequest(
+        request: ConcreteRequest,
+        variables: Map<String, Any?>,
+    ): GraphQLResponse =
+        requestFetchFn?.invoke(request, variables) ?: execute(request.params, variables)
+
+    internal fun executeStreamRequest(
+        request: ConcreteRequest,
+        variables: Map<String, Any?>,
+    ): Flow<GraphQLResponse> =
+        requestStreamFetchFn?.invoke(request, variables)
+            ?: executeStream(request.params, variables)
+
+    internal fun subscribeRequest(
+        request: ConcreteRequest,
+        variables: Map<String, Any?>,
+    ): Flow<GraphQLResponse> =
+        requestSubscribeFn?.invoke(request, variables)
+            ?: subscribe(request.params, variables)
+
     public suspend fun execute(
         params: RequestParameters,
         variables: Map<String, Any?>,

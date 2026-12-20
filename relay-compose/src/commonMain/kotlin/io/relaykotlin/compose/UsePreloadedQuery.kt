@@ -74,7 +74,8 @@ public fun <TData> usePreloadedQuery(
         val sub = env.store.subscribe(snap) { updated ->
             val updatedData = updated.data
             if (!updated.isMissingData && updatedData != null) {
-                result = QueryResult.Success(parseCache.parse(updatedData))
+                val currentErrors = (result as? QueryResult.Success)?.errors.orEmpty()
+                result = QueryResult.Success(parseCache.parse(updatedData), currentErrors)
             }
         }
         onDispose { sub.dispose() }
@@ -83,11 +84,14 @@ public fun <TData> usePreloadedQuery(
     LaunchedEffect(preloadedQuery) {
         run {
             try {
-                preloadedQuery.awaitFetch()
+                val fetchErrors = preloadedQuery.awaitFetch()
                 val snap = env.store.lookup(op.root)
                 val snapData = snap.data
                 if (snapData != null) {
-                    result = QueryResult.Success(parseCache.parse(snapData))
+                    result = QueryResult.Success(
+                        parseCache.parse(snapData),
+                        fetchErrors,
+                    )
                 }
             } catch (t: kotlinx.coroutines.CancellationException) {
                 // Disposed/unmounted while fetching: not an error state.

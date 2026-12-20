@@ -17,6 +17,16 @@ fun FeedScreen() {
 }
 ```
 
+GraphQL field errors accompanying partial data: under the default
+`GraphQLErrorPolicy.THROW` they surface as `QueryResult.Error` (partial
+data is published to the store first). Under
+`GraphQLErrorPolicy.DELIVER` they arrive on
+`QueryResult.Success(data, errors)` instead (`errors` is empty
+otherwise); mutation completions similarly gain
+`MutationConfig.onCompletedWithErrors = { data, errors -> ... }`
+alongside the legacy `onCompleted`. See the README "Known deviations"
+section for the migration path.
+
 ## `useFragment` (Data Masking)
 
 ```kotlin

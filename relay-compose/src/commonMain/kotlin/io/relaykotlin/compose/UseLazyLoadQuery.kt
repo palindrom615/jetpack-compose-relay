@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.OperationDescriptor
@@ -18,7 +19,18 @@ import io.relaykotlin.runtime.store.OperationDescriptor
 @Immutable
 public sealed interface QueryResult<out TData> {
     public data class Loading<out TData>(val data: TData? = null) : QueryResult<TData>
-    public data class Success<out TData>(val data: TData) : QueryResult<TData>
+
+    /**
+     * [errors] carries GraphQL field errors that accompanied [data]
+     * under `GraphQLErrorPolicy.DELIVER` (loop5 L5-8); empty under the
+     * default THROW policy (errors surface as [Error] instead) and for
+     * store-only/cached reads. The default keeps `Success(data)`
+     * source-compatible.
+     */
+    public data class Success<out TData>(
+        val data: TData,
+        val errors: List<GraphQLError> = emptyList(),
+    ) : QueryResult<TData>
     public data class Error<out TData>(val throwable: Throwable, val data: TData? = null) : QueryResult<TData>
 }
 
@@ -55,7 +67,7 @@ public fun <TData> useLazyLoadQuery(
     // callback, and the post-fetch lookup (previously the same data
     // was parsed by both the subscription and LaunchedEffect paths).
     val parseCache = remember(query) { ParsedDataCache<TData> { query.parseData(it) } }
-    val (initialAvailability, initialSnapshot) = remember(environment, operation, fetchKey) {
+    val (initialAvailability, initialSnapshot) = remember(environment, operation, fetchPolicy, fetchKey) {
         environment.store.checkAndLookup(operation)
     }
     val initialParsed = remember(initialSnapshot) {
@@ -93,20 +105,45 @@ public fun <TData> useLazyLoadQuery(
         mutableStateOf(init)
     }
 
-    // Retain operation & subscribe to store updates
-    DisposableEffect(environment, operation, fetchKey) {
+    // Retain operation & subscribe to store updates. fetchPolicy is an
+    // effect key (loop5 L5-1): result state is remembered per policy, so
+    // a policy change must resubscribe or this callback would keep
+    // writing to the previous policy's state object.
+    DisposableEffect(environment, operation, fetchPolicy, fetchKey) {
         val retainDisposable = environment.store.retain(operation)
         val snapshot = environment.store.lookup(operation.root)
         val subDisposable = environment.store.subscribe(snapshot) { updated ->
             val updatedData = updated.data
             if (!updated.isMissingData && updatedData != null) {
-                result = QueryResult.Success(parseCache.parse(updatedData))
-            } else if (updated.isMissingData) {
-                // Data that was available became missing: surface it instead
-                // of silently keeping stale Success.
+                val parsed = parseCache.parse(updatedData)
+                result = when (val current = result) {
+                    // A store update must not flip Loading to Success
+                    // while the policy's fetch is still in flight
+                    // (STORE_AND_NETWORK / NETWORK_ONLY, or an unrelated
+                    // write satisfying a missing STORE_OR_NETWORK query):
+                    // refresh the cached data and let the fetch's
+                    // completion settle Success/Error. NETWORK_ONLY
+                    // keeps hiding cached data until then.
+                    is QueryResult.Loading -> QueryResult.Loading(
+                        data = if (fetchPolicy == FetchPolicy.NETWORK_ONLY) {
+                            current.data
+                        } else {
+                            parsed
+                        },
+                    )
+                    is QueryResult.Success -> QueryResult.Success(parsed, current.errors)
+                    // Data arriving after an error is a recovery.
+                    is QueryResult.Error -> QueryResult.Success(parsed)
+                }
+            } else {
+                // Missing data, or a deleted root record (reader reports
+                // data == null with isMissingData == false for a deleted
+                // record, loop5 L5-1): surface it instead of silently
+                // keeping stale Success/Loading data. A Loading state
+                // with no data yet simply stays Loading (fetch pending).
                 val cached = (result as? QueryResult.Success)?.data
                     ?: (result as? QueryResult.Loading)?.data
-                if (cached != null) {
+                if (result is QueryResult.Success || cached != null) {
                     result = QueryResult.Error(
                         io.relaykotlin.runtime.store.MissingFragmentDataException(
                             query.request.params.name,
@@ -141,11 +178,14 @@ public fun <TData> useLazyLoadQuery(
         }
         if (shouldFetch) {
             try {
-                environment.execute(query.request, variables)
+                val response = environment.execute(query.request, variables)
                 val updated = environment.store.lookup(operation.root)
                 val updatedData = updated.data
-                if (updatedData != null) {
-                    result = QueryResult.Success(parseCache.parse(updatedData))
+                if (!updated.isMissingData && updatedData != null) {
+                    result = QueryResult.Success(
+                        parseCache.parse(updatedData),
+                        response.errors.orEmpty(),
+                    )
                 } else {
                     result = QueryResult.Error(IllegalStateException("Query ${query.request.params.name} returned empty data"))
                 }

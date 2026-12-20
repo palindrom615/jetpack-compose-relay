@@ -248,8 +248,8 @@ public final class io/relaykotlin/runtime/environment/RelayImperativeApiKt {
 	public static final fun commitLocalUpdate (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlin/jvm/functions/Function1;)V
 	public static final fun commitMutation (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lio/relaykotlin/runtime/query/RelayMutation;Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun commitMutation$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lio/relaykotlin/runtime/query/RelayMutation;Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun commitMutationDisposable (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayMutation;Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
-	public static synthetic fun commitMutationDisposable$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayMutation;Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
+	public static final fun commitMutationDisposable (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayMutation;Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)Lio/relaykotlin/runtime/store/Disposable;
+	public static synthetic fun commitMutationDisposable$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayMutation;Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
 	public static final fun fetchQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun fetchQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static final fun fetchQueryFlow (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;)Lkotlinx/coroutines/flow/Flow;
@@ -1404,6 +1404,7 @@ public abstract interface class io/relaykotlin/runtime/store/Disposable {
 
 public final class io/relaykotlin/runtime/store/FileRecordSourceStorage {
 	public fun <init> (Ljava/io/File;)V
+	public fun <init> (Ljava/io/File;Lio/relaykotlin/runtime/store/ScalarCodecRegistry;)V
 	public final fun load ()Lio/relaykotlin/runtime/store/RecordSource;
 	public final fun save (Lio/relaykotlin/runtime/store/RelayStore;)V
 }
@@ -1908,12 +1909,15 @@ public final class io/relaykotlin/runtime/testing/MockPayloadGenerator$Null {
 }
 
 public final class io/relaykotlin/runtime/testing/PendingOperation {
-	public fun <init> (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lkotlinx/coroutines/CompletableDeferred;)V
+	public fun <init> (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/query/NormalizationOperation;Lkotlinx/coroutines/CompletableDeferred;)V
+	public synthetic fun <init> (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/query/NormalizationOperation;Lkotlinx/coroutines/CompletableDeferred;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/relaykotlin/runtime/query/RequestParameters;
 	public final fun component2 ()Ljava/util/Map;
-	public final fun copy (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lkotlinx/coroutines/CompletableDeferred;)Lio/relaykotlin/runtime/testing/PendingOperation;
-	public static synthetic fun copy$default (Lio/relaykotlin/runtime/testing/PendingOperation;Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lkotlinx/coroutines/CompletableDeferred;ILjava/lang/Object;)Lio/relaykotlin/runtime/testing/PendingOperation;
+	public final fun component3 ()Lio/relaykotlin/runtime/query/NormalizationOperation;
+	public final fun copy (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/query/NormalizationOperation;Lkotlinx/coroutines/CompletableDeferred;)Lio/relaykotlin/runtime/testing/PendingOperation;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/testing/PendingOperation;Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/query/NormalizationOperation;Lkotlinx/coroutines/CompletableDeferred;ILjava/lang/Object;)Lio/relaykotlin/runtime/testing/PendingOperation;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOperation ()Lio/relaykotlin/runtime/query/NormalizationOperation;
 	public final fun getParams ()Lio/relaykotlin/runtime/query/RequestParameters;
 	public final fun getVariables ()Ljava/util/Map;
 	public fun hashCode ()I
@@ -1921,6 +1925,7 @@ public final class io/relaykotlin/runtime/testing/PendingOperation {
 }
 
 public final class io/relaykotlin/runtime/testing/PendingSubscription {
+	public final fun getOperation ()Lio/relaykotlin/runtime/query/NormalizationOperation;
 	public final fun getParams ()Lio/relaykotlin/runtime/query/RequestParameters;
 	public final fun getVariables ()Ljava/util/Map;
 }

@@ -7,7 +7,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import io.relaykotlin.runtime.query.RelaySubscription
 import io.relaykotlin.runtime.store.RecordSourceProxy
-import kotlinx.coroutines.flow.catch
+import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import kotlinx.coroutines.launch
 
 /**
@@ -20,7 +20,11 @@ import kotlinx.coroutines.launch
  * a callback identity changes). Data-less payloads (keepalives) do not invoke
  * [onNext]; use the runtime `requestSubscriptionDisposable` to observe them.
  * [onCompleted] fires when the subscription completes normally, not on
- * disposal.
+ * disposal, and never after [onError] (loop5 L5-1). A payload carrying
+ * GraphQL `errors` with partial data invokes [onNext] with that data
+ * under [GraphQLErrorPolicy.DELIVER]; under the default
+ * [GraphQLErrorPolicy.THROW] it terminates via [onError] instead
+ * (partial data is still published to the store first).
  */
 @Composable
 public fun <TData> useSubscription(
@@ -40,24 +44,40 @@ public fun <TData> useSubscription(
 
     DisposableEffect(environment, subscription, variables) {
         val job = scope.launch {
-            environment.executeSubscription(
-                request = subscription.request,
-                variables = variables,
-                updater = { proxy, raw ->
-                    currentUpdater?.invoke(
-                        proxy,
-                        raw?.let { subscription.parseData(it) },
-                    )
-                },
-            )
-                .catch { t -> currentOnError?.invoke(t) }
-                .collect { response ->
+            var failed = false
+            try {
+                environment.executeSubscription(
+                    request = subscription.request,
+                    variables = variables,
+                    updater = { proxy, raw ->
+                        currentUpdater?.invoke(
+                            proxy,
+                            raw?.let { subscription.parseData(it) },
+                        )
+                    },
+                ).collect { response ->
                     val data = response.data
-                    if (data != null && response.errors.isNullOrEmpty()) {
+                    // DELIVER: errors accompanying partial data do not
+                    // suppress onNext (the errors stay on the response /
+                    // stored __errors). THROW: the flow is about to
+                    // terminate with GraphQLResponseException, so the
+                    // partial payload is not delivered as a success.
+                    if (data != null &&
+                        (response.errors.isNullOrEmpty() ||
+                            environment.graphQLErrorPolicy == GraphQLErrorPolicy.DELIVER)
+                    ) {
                         currentOnNext?.invoke(subscription.parseData(data))
                     }
                 }
-            currentOnCompleted?.invoke()
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                failed = true
+                currentOnError?.invoke(t)
+            }
+            if (!failed) {
+                currentOnCompleted?.invoke()
+            }
         }
         onDispose { job.cancel() }
     }

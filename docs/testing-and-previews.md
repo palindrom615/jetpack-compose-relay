@@ -30,7 +30,11 @@ imperative demo (`main()` in `sample-app/src/jvmMain`, running
 - Operations: `queueOperationResolver`, `getAllOperations()`,
   `getMostRecentOperation()`, `resolveMostRecentOperation { ... }`,
   `resolveOperation(op, payload)`, `rejectMostRecentOperation(error)`,
-  `rejectOperation(op, error)`.
+  `rejectOperation(op, error)`. Each `PendingOperation` (and
+  `PendingSubscription`) exposes its `operation` AST, so
+  `resolveMostRecentOperation { MockPayloadGenerator.generate(it.operation) }`
+  works without capturing the request. Cancelling the awaiting coroutine
+  removes the pending operation; mock state is thread-safe.
 - Subscriptions: `queueSubscriptionResolver { params, vars -> flow }`,
   `getAllSubscriptions()`, `getMostRecentSubscription()`,
   `nextMostRecentSubscription(payload)`, `nextSubscription(sub, payload)`,

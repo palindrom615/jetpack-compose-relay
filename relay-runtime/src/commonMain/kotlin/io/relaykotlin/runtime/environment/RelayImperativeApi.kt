@@ -1,5 +1,7 @@
 package io.relaykotlin.runtime.environment
 
+import io.relaykotlin.runtime.network.GraphQLError
+import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.query.RelaySubscription
@@ -179,9 +181,12 @@ public fun <TData> requestSubscription(
  * disposing the returned handle cancels the mutation: the optimistic layer
  * is rolled back, a late server response is not published, and neither
  * callback is invoked. [onCompleted] fires only on success; GraphQL
- * `errors` (see item 01 policy) and network failures go to [onError]
- * exactly once. Deviation from relay-runtime: `onCompleted` does not
- * receive an errors array, because errors are never delivered as success.
+ * `errors` and network failures go to [onError] exactly once under the
+ * default [GraphQLErrorPolicy.THROW]. Under
+ * [GraphQLErrorPolicy.DELIVER] (loop5 L5-8) a response with partial data
+ * and errors completes normally: [onCompleted] still fires (compat) and
+ * [onCompletedWithErrors] receives `(data, errors)` like
+ * relay-runtime's `onCompleted(response, errors)`.
  */
 public fun <TData> commitMutationDisposable(
     environment: RelayEnvironment,
@@ -193,18 +198,22 @@ public fun <TData> commitMutationDisposable(
     updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
     onCompleted: ((TData?) -> Unit)? = null,
     onError: ((Throwable) -> Unit)? = null,
+    onCompletedWithErrors: ((TData?, List<GraphQLError>) -> Unit)? = null,
 ): io.relaykotlin.runtime.store.Disposable {
     val job = scope.launch {
         try {
-            val result = commitMutation(
-                environment = environment,
-                mutation = mutation,
+            val response = environment.executeMutation(
+                request = mutation.request,
                 variables = variables,
                 optimisticResponse = optimisticResponse,
                 optimisticUpdater = optimisticUpdater,
-                updater = updater,
+                updater = updater?.let { userUpdater ->
+                    { proxy, raw -> userUpdater(proxy, raw?.let { mutation.parseData(it) }) }
+                },
             )
+            val result = response.data?.let { mutation.parseData(it) }
             onCompleted?.invoke(result)
+            onCompletedWithErrors?.invoke(result, response.errors.orEmpty())
         } catch (t: kotlinx.coroutines.CancellationException) {
             throw t
         } catch (t: Throwable) {
@@ -220,7 +229,10 @@ public fun <TData> commitMutationDisposable(
  * [onNext] receives parsed data, or `null` for a data-less payload without
  * errors (e.g. a keepalive), which the [Flow] variant drops. A payload with
  * GraphQL `errors` publishes partial data, then terminates via [onError]
- * (no [onNext] for that payload). [onCompleted] fires when the subscription
+ * (no [onNext] for that payload) under the default
+ * [GraphQLErrorPolicy.THROW]; under [GraphQLErrorPolicy.DELIVER] the
+ * partial data reaches [onNext] and the subscription continues.
+ * [onCompleted] fires when the subscription
  * completes normally. Disposing cancels collection; neither [onError] nor
  * [onCompleted] fires for disposal.
  */
@@ -243,7 +255,11 @@ public fun <TData> requestSubscriptionDisposable(
                     { proxy, raw -> userUpdater(proxy, raw?.let { subscription.parseData(it) }) }
                 },
             ).collect { response ->
-                if (response.errors.isNullOrEmpty()) {
+                // DELIVER: partial data accompanying errors is delivered;
+                // THROW: the flow terminates via onError right after.
+                if (response.errors.isNullOrEmpty() ||
+                    environment.graphQLErrorPolicy == GraphQLErrorPolicy.DELIVER
+                ) {
                     onNext?.invoke(response.data?.let { subscription.parseData(it) })
                 }
             }

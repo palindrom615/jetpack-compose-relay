@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.commitMutationDisposable
+import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.store.Disposable
 import io.relaykotlin.runtime.store.RecordSourceProxy
@@ -19,6 +20,15 @@ public data class MutationConfig<TData>(
     val updater: ((RecordSourceProxy, TData?) -> Unit)? = null,
     val onCompleted: ((TData?) -> Unit)? = null,
     val onError: ((Throwable) -> Unit)? = null,
+    /**
+     * relay-runtime-shaped completion callback (loop5 L5-8): receives
+     * `(data, errors)`. Under `GraphQLErrorPolicy.DELIVER`, errors
+     * accompanying partial data arrive here instead of [onError];
+     * under the default THROW they go to [onError] and this fires only
+     * with an empty error list. Fires in addition to [onCompleted]
+     * when both are set.
+     */
+    val onCompletedWithErrors: ((TData?, List<GraphQLError>) -> Unit)? = null,
 )
 
 public typealias MutationCommit<TData> = (MutationConfig<TData>) -> Unit
@@ -41,8 +51,10 @@ public data class MutationResult<TData>(
  * `optimisticResponse`, `optimisticUpdater`, and server `updater`.
  * `isInFlight` stays true until ALL concurrent commits settle.
  * [MutationConfig.onCompleted] fires only on success; GraphQL errors and
- * network failures go to [MutationConfig.onError] exactly once; neither
- * fires on cancellation/disposal.
+ * network failures go to [MutationConfig.onError] exactly once under the
+ * default THROW policy (under DELIVER, partial-data errors arrive via
+ * [MutationConfig.onCompletedWithErrors]); neither fires on
+ * cancellation/disposal.
  */
 @Composable
 public fun <TData> useMutation(
@@ -87,6 +99,10 @@ public fun <TData> useMutationState(
                     onError = { error ->
                         settle()
                         config.onError?.invoke(error)
+                    },
+                    onCompletedWithErrors = { data, errors ->
+                        settle()
+                        config.onCompletedWithErrors?.invoke(data, errors)
                     },
                 )
                 Disposable {

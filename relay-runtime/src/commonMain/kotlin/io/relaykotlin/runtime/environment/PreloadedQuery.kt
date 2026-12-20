@@ -1,6 +1,7 @@
 package io.relaykotlin.runtime.environment
 
 import io.relaykotlin.runtime.RelayInternalApi
+import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.Disposable
@@ -25,17 +26,21 @@ public class PreloadedQuery<TData>(
     public val variables: Map<String, Any?>,
     public val fetchPolicy: FetchPolicy,
     public val operation: OperationDescriptor,
-    @RelayInternalApi public val deferred: Deferred<Unit>?,
+    @RelayInternalApi public val deferred: Deferred<List<GraphQLError>>?,
     private val retainDisposable: Disposable,
 ) : Disposable {
     public var isDisposed: Boolean = false
         private set
 
-    /** Suspends until the preload fetch completes (no-op if none was started). */
+    /**
+     * Suspends until the preload fetch completes (no-op if none was
+     * started) and returns the GraphQL `errors` delivered with its data
+     * under `GraphQLErrorPolicy.DELIVER` (loop5 L5-8); empty otherwise.
+     * Under THROW the fetch failure is thrown here instead.
+     */
     @OptIn(RelayInternalApi::class)
-    public suspend fun awaitFetch() {
-        deferred?.await()
-    }
+    public suspend fun awaitFetch(): List<GraphQLError> =
+        deferred?.await().orEmpty()
 
     override fun dispose() {
         if (isDisposed) return
@@ -68,8 +73,7 @@ public fun <TData> loadQuery(
     }
     val deferred = if (shouldFetch) {
         scope.async {
-            environment.execute(query.request, variables)
-            Unit
+            environment.execute(query.request, variables).errors.orEmpty()
         }
     } else {
         null
