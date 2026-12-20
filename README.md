@@ -157,7 +157,7 @@ println(env.store.dumpDebugString())
 
 - [Official relay-compiler reuse](docs/relay-compiler.md) — pinned compiler pipeline, fixtures, what remains Kotlin-side
 - [Cross-language golden traces](tools/golden-traces/README.md) — official relay-runtime 21.0.1 traces replayed against the Kotlin runtime
-- [Getting Started](docs/getting-started.md) — Maven Central (`io.github.palindrom615.relay:relay-compose:0.1.0`), Gradle Plugin & `RelayEnvironment` setup
+- [Getting Started](docs/getting-started.md) — Maven Central (`io.github.palindrom615.relay:relay-compose:0.2.0`), Gradle Plugin & `RelayEnvironment` setup
 - [Compose Hooks Guide](docs/compose-hooks-guide.md) — `useLazyLoadQuery`, `useFragment`, `usePaginationFragment`, `useMutation`, `useSubscription`
 - [Testing, `@Preview` & Debugging](docs/testing-and-previews.md) — `RelayMockEnvironment`, `MockPayloadGenerator`, `dumpDebugString()`
 
@@ -184,7 +184,7 @@ Deliberate or platform-driven differences from React Relay v21.0.1 (see `docs/pa
 
 ## Versioning & Release Policy
 
-- Follows [Semantic Versioning](https://semver.org/). While in `0.x` (currently `0.1.0`), minor versions may include breaking API changes; public binary APIs across all 5 published modules (`relay-runtime`, `relay-compose`, `relay-compiler-adapter`, `relay-gradle-plugin`, `relay-network-okhttp`) are tracked via `apiCheck` (`.api` files) in CI.
+- Follows [Semantic Versioning](https://semver.org/). While in `0.x` (currently `0.2.0`), minor versions may include breaking API changes; public binary APIs across all 5 published modules (`relay-runtime`, `relay-compose`, `relay-compiler-adapter`, `relay-gradle-plugin`, `relay-network-okhttp`) are tracked via `apiCheck` (`.api` files) in CI.
 - Releases are published to Maven Central via `com.vanniktech.maven.publish` (`SonatypeHost.CENTRAL_PORTAL`) and `.github/workflows/release.yml`, with `publishToMavenLocal` dry-run verified on every CI build.
 
 ## Specifications

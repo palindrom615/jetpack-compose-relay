@@ -6,7 +6,7 @@ Add the runtime & Compose hooks to your module's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("io.github.palindrom615.relay:relay-compose:0.1.0")
+    implementation("io.github.palindrom615.relay:relay-compose:0.2.0")
     // relay-runtime is transitively included via `api`
 }
 ```
@@ -15,7 +15,7 @@ dependencies {
 
 ```kotlin
 plugins {
-    id("io.relaykotlin") version "0.1.0"
+    id("io.relaykotlin") version "0.2.0"
 }
 
 relay {
