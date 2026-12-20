@@ -134,7 +134,8 @@ public class RelayGradlePlugin : Plugin<Project> {
             ).orElse(project.layout.projectDirectory.dir("__generated__")),
         )
         extension.clientSchemaFiles.convention(
-            configValues.map { values -> values.schemaExtensionPaths.map(::File) },
+            configValues.map { values -> values.schemaExtensionPaths.map(::File) }
+                .orElse(emptyList()),
         )
         // Surface non-fatal auto-read warnings (dynamic JS values,
         // multi-project config) once per configuration. Querying the

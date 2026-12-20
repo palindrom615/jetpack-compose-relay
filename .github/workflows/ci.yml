@@ -62,3 +62,39 @@ jobs:
         run: |
           python3 tools/check-api-order.py
           bash tools/api-dump.sh | diff -u docs/api-surface.txt -
+
+  # iOS phase 1 (loop6 L6-3): Kotlin/Native iOS targets can only be
+  # compiled on macOS, so the ubuntu job above leaves
+  # compileKotlinIosArm64/compileKotlinIosSimulatorArm64 disabled.
+  # This job compiles both iOS targets of relay-runtime/relay-compose,
+  # runs the runtime common tests on the iOS simulator, and dry-runs
+  # publishToMavenLocal with the iOS publications enabled.
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compile iOS targets (runtime + compose)
+        run: >-
+          ./gradlew
+          :relay-runtime:compileKotlinIosArm64
+          :relay-runtime:compileKotlinIosSimulatorArm64
+          :relay-compose:compileKotlinIosArm64
+          :relay-compose:compileKotlinIosSimulatorArm64
+          --no-configuration-cache
+
+      - name: Run runtime tests on iOS simulator
+        run: ./gradlew :relay-runtime:iosSimulatorArm64Test --no-configuration-cache
+
+      - name: Verify publishToMavenLocal dry-run (incl. iOS publications)
+        if: '!cancelled()'
+        run: ./gradlew publishToMavenLocal --no-configuration-cache

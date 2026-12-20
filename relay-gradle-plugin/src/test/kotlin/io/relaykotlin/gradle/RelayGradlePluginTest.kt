@@ -181,6 +181,7 @@ class RelayGradlePluginTest {
                 "ARTIFACT\n",
         )
         fakeCompiler.setExecutable(true)
+        File(projectDir, "schema.graphql").writeText("type Query { node: User }\ntype User { id: ID! }\n")
         File(projectDir, "relay.config.json").writeText(
             "{\"src\": \"./src\", \"schema\": \"./schema.graphql\", " +
                 "\"artifactDirectory\": \"./__generated__\"}",
@@ -369,6 +370,7 @@ class RelayGradlePluginTest {
                 "ARTIFACT\n",
         )
         fakeCompiler.setExecutable(true)
+        File(jsDir, "schema.graphql").writeText("type Query { node: User }\ntype User { id: ID! }\n")
         File(jsDir, "relay.config.js").writeText(
             "module.exports = {src: './app', schema: './schema.graphql', " +
                 "artifactDirectory: './__generated__'};\n",
@@ -510,6 +512,7 @@ class RelayGradlePluginTest {
                 "ARTIFACT\n",
         )
         fakeCompiler.setExecutable(true)
+        File(projectDir, "schema.graphql").writeText("type Query { node: User }\ntype User { id: ID! }\n")
         File(projectDir, "relay.config.json").writeText(
             "{\"src\": \"./src\", \"schema\": \"./schema.graphql\", " +
                 "\"artifactDirectory\": \"./__generated__\"}",

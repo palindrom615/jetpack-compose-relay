@@ -8,7 +8,11 @@ on:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    # macOS since loop6 L6-3: the iOS klib publications of
+    # relay-runtime/relay-compose can only be built on macOS; an
+    # ubuntu release would publish metadata referencing iOS
+    # variants that were never uploaded.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 

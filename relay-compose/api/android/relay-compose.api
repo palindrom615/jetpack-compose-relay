@@ -53,9 +53,9 @@ public final class io/relaykotlin/compose/MutationResult {
 public final class io/relaykotlin/compose/MutationUnmountPolicy : java/lang/Enum {
 	public static final field CANCEL_ON_UNMOUNT Lio/relaykotlin/compose/MutationUnmountPolicy;
 	public static final field CONTINUE_ON_UNMOUNT Lio/relaykotlin/compose/MutationUnmountPolicy;
-	public static final fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static final fun valueOf (Ljava/lang/String;)Lio/relaykotlin/compose/MutationUnmountPolicy;
-	public static final fun values ()[Lio/relaykotlin/compose/MutationUnmountPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/relaykotlin/compose/MutationUnmountPolicy;
+	public static fun values ()[Lio/relaykotlin/compose/MutationUnmountPolicy;
 }
 
 public final class io/relaykotlin/compose/PaginationResult {
@@ -196,7 +196,7 @@ public final class io/relaykotlin/compose/TypedEntryPointLoader {
 }
 
 public final class io/relaykotlin/compose/UseClientQueryKt {
-	public static final fun useClientQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Landroidx/compose/runtime/Composer;II)Ljava/lang/Object;
+	public static final fun useClientQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;
 	public static final fun useClientQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Landroidx/compose/runtime/Composer;II)Ljava/lang/Object;
 }
 

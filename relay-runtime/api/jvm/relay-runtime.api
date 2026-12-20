@@ -613,6 +613,7 @@ public final class io/relaykotlin/runtime/network/HttpResponseData {
 }
 
 public final class io/relaykotlin/runtime/network/HttpRetryPolicy {
+	public fun <init> ()V
 	public fun <init> (IJJDDLjava/util/Set;Z)V
 	public synthetic fun <init> (IJJDDLjava/util/Set;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
