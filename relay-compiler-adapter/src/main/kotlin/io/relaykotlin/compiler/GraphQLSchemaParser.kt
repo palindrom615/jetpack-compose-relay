@@ -13,14 +13,16 @@ public sealed interface GraphQLTypeRef {
                 "Int" -> "Int"
                 "Float" -> "Double"
                 "Boolean" -> "Boolean"
-                // Enum/input names become generated Kotlin types; custom
-                // scalars and object types have no scalar Kotlin mapping
-                // and degrade to Any (see GraphQLSchema.scalars).
-                else -> if (schema.enums.containsKey(name) || schema.inputs.containsKey(name)) {
-                    kotlinIdentifier(name)
-                } else {
-                    "Any"
-                }
+                // Custom scalar with a configured Kotlin type mapping
+                // (loop5 L5-7, GraphQLSchema.scalarTypes) wins; enum/input
+                // names become generated Kotlin types; unmapped custom
+                // scalars and object types degrade to Any.
+                else -> schema.scalarTypes[name]
+                    ?: if (schema.enums.containsKey(name) || schema.inputs.containsKey(name)) {
+                        kotlinIdentifier(name)
+                    } else {
+                        "Any"
+                    }
             }
             is ListType -> "List<${element.toKotlinType(schema)}>"
         }
@@ -35,7 +37,7 @@ public data class GraphQLSchema(
     val inputs: Map<String, Map<String, GraphQLTypeRef>> = emptyMap(),
     /** Input name -> field name -> SDL default value (only fields declaring one). */
     val inputDefaults: Map<String, Map<String, Any?>> = emptyMap(),
-    /** Custom scalar names declared in the SDL. Typed as Any/Any? in codegen. */
+    /** Custom scalar names declared in the SDL. Typed via [scalarTypes] when mapped, else Any/Any?. */
     val scalars: Set<String> = emptySet(),
     /** Type/interface name -> interfaces it directly implements. */
     val interfaces: Map<String, List<String>> = emptyMap(),
@@ -52,6 +54,16 @@ public data class GraphQLSchema(
      * so codegen excludes them there (loop4 L4-3).
      */
     val fieldsWithRequiredArguments: Map<String, Set<String>> = emptyMap(),
+    /**
+     * Custom scalar type mapping (loop5 L5-7): GraphQL scalar name ->
+     * fully-qualified Kotlin type name (e.g. `"DateTime" to
+     * "java.time.Instant"`). Configured via Gradle `relay.scalarTypes`,
+     * CLI `--scalar-type`, or the runner/generator `scalarTypes`
+     * parameter — never parsed from SDL. Unmapped custom scalars stay
+     * `Any`/`Any?`. See `KotlinCodeGenerator` for the decode/encode
+     * contract of mapped types.
+     */
+    val scalarTypes: Map<String, String> = emptyMap(),
 ) {
     public fun resolveFieldType(parentType: String, fieldName: String): GraphQLTypeRef? {
         types[parentType]?.get(fieldName)?.let { return it }

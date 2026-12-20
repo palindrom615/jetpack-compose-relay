@@ -14,12 +14,12 @@ import io.relaykotlin.runtime.network.GraphQLResponse
 import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.IncrementalPayload
+import io.relaykotlin.runtime.network.IncrementalPending
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.network.QueryResponseCache
 import io.relaykotlin.runtime.network.RawResponseEnvelope
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.OperationKind
-import io.relaykotlin.runtime.store.generateClientID
 import io.relaykotlin.runtime.store.generateUniqueClientID
 import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.store.HandlerProvider
@@ -34,6 +34,7 @@ import io.relaykotlin.runtime.store.StreamingJsonNormalizer
 import io.relaykotlin.runtime.store.RelayResolverRegistry
 import io.relaykotlin.runtime.store.JsonPayloadNode
 import io.relaykotlin.runtime.store.MapPayloadNode
+import io.relaykotlin.runtime.store.jsonScalarValue
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.PayloadNode
 import io.relaykotlin.runtime.store.RelayStore
@@ -182,12 +183,12 @@ public open class RelayEnvironment(
     ): GraphQLResponse {
         if (request.params.operationKind != OperationKind.QUERY) {
             val response = network.executeRequest(request, variables)
-            prepareResponse(response)
-            if (response.hasData) {
-                publishResponse(request, variables, response, rootID = generateUniqueClientID())
-            }
-            throwIfErrors(response)
-            return response
+            val outcome = applyChunk(
+                request, variables, response,
+                rootID = generateUniqueClientID(), state = IncrementalState(),
+            )
+            throwIfChunkErrors(outcome, response)
+            return mergedResponse(listOf(response), listOf(outcome))
         }
 
         val cacheID = request.params.id ?: request.params.name
@@ -221,15 +222,29 @@ public open class RelayEnvironment(
             val sharedScope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
             val shared = sharedScope.async {
                 logSafely(RelayLogEvent.QueryFetch(request.params.name, variables))
-                val response = network.executeRequest(request, variables)
-                prepareResponse(response)
-                if (response.hasData) {
-                    withContext(normalizationDispatcher) {
-                        publishResponse(request, variables, response)
+                // Loop5 L5-6: `@defer`/`@stream` queries consume the
+                // network stream function so chunks publish
+                // progressively to store subscribers (Compose
+                // `useLazyLoadQuery` renders partial data, then the
+                // completed data); the awaited result is the merged
+                // final response. Ordinary queries keep the single
+                // fetch (batching/GET/APQ untouched), and a single
+                // response that still carries incremental entries has
+                // them applied too.
+                val response = if (operationHasIncremental(request) && network.hasStreamFetch) {
+                    collectIncrementalQuery(request, variables)
+                } else {
+                    val single = network.executeRequest(request, variables)
+                    val outcome = withContext(normalizationDispatcher) {
+                        applyChunk(request, variables, single, ROOT_ID, IncrementalState())
                     }
+                    throwIfChunkErrors(outcome, single)
+                    mergedResponse(listOf(single), listOf(outcome))
                 }
-                throwIfErrors(response)
                 // Only error-free responses are cached (also under DELIVER).
+                // Incremental responses are cached in merged form, so a
+                // cache hit republishes complete data (stream items are
+                // not appended twice).
                 if (response.errors.isNullOrEmpty()) {
                     queryResponseCache?.set(cacheID, variables, response)
                 }
@@ -253,7 +268,21 @@ public open class RelayEnvironment(
     }
 
     /**
-     * Executes a query supporting `@defer` and `@stream` incremental delivery chunks.
+     * Executes a query supporting `@defer` and `@stream` incremental
+     * delivery chunks, emitting each chunk after it has been published
+     * to the store. Both envelope generations are consumed
+     * (`deferSpec=20220824` label/path entries and the newer
+     * pending/completed id/subPath entries, loop5 L5-6). GraphQL
+     * errors follow [graphQLErrorPolicy]: under THROW the chunk is
+     * emitted, then the flow terminates with [GraphQLResponseException];
+     * under DELIVER errors are delivered on the chunk (field errors are
+     * also stored as `__errors`) and the flow continues, unless no data
+     * or incremental payload has been delivered at all.
+     *
+     * The standard [execute] path (and therefore Compose
+     * `useLazyLoadQuery`) consumes incremental delivery the same way
+     * for operations containing `@defer`/`@stream`; this entry point
+     * remains for callers that want the chunk stream itself.
      */
     public fun executeIncremental(
         request: ConcreteRequest,
@@ -263,127 +292,308 @@ public open class RelayEnvironment(
         val inFlightRetain = store.retain(operation)
         val completeTracking = trackPending(operation)
         try {
-        network.executeStreamRequest(request, variables).collect { chunk ->
-            prepareResponse(chunk)
-            if (chunk.hasData) {
-                publishResponse(request, variables, chunk)
+            val state = IncrementalState()
+            network.executeStreamRequest(request, variables).collect { chunk ->
+                val outcome = applyChunk(request, variables, chunk, ROOT_ID, state)
+                emit(chunk)
+                throwIfChunkErrors(outcome, chunk)
             }
-            val incrementalList = chunk.incremental
-            if (!incrementalList.isNullOrEmpty()) {
-                for (inc in incrementalList) {
-                    applyIncrementalPayload(inc)
-                }
-            }
-            val incrementalErrors = incrementalList.orEmpty().flatMap { it.errors.orEmpty() }
-            if (incrementalErrors.isNotEmpty()) {
-                store.commitUpdate { proxy ->
-                    applyFieldErrors(proxy.source, ROOT_ID, incrementalErrors)
-                }
-            }
-            emit(chunk)
-            val errors = chunk.errors.orEmpty() +
-                incrementalList.orEmpty().flatMap { it.errors.orEmpty() }
-            if (errors.isNotEmpty() &&
-                (graphQLErrorPolicy == GraphQLErrorPolicy.THROW || !chunk.hasData)
-            ) {
-                throw GraphQLResponseException(errors, chunk.data)
-            }
-        }
         } finally {
             completeTracking()
             inFlightRetain.dispose()
         }
     }
 
+    /** Cross-chunk incremental state: pending announcements + delivery flag. */
+    private class IncrementalState {
+        val pendingByID: MutableMap<String, IncrementalPending> = mutableMapOf()
+        var deliveredPayload: Boolean = false
+    }
+
+    private class ChunkOutcome(
+        /** Top-level + incremental + completed errors of the chunk. */
+        val errors: List<GraphQLError>,
+        /** True when this or an earlier chunk delivered data/incremental payload. */
+        val hasPayload: Boolean,
+        /** Incremental entries with their effective (resolved) paths. */
+        val effectiveIncremental: List<Pair<IncrementalPayload, List<Any>>>,
+    )
+
     /**
-     * Applies one `@defer`/`@stream` chunk as a sparse delta overlay over
-     * the base source (parity item 23): only the target/parent record and
-     * the records carried by the chunk are copied/merged, so a chunk costs
-     * O(chunk + path) instead of O(store size) per chunk. Reads fall
-     * through the overlay to the live base; every mutated record is
-     * obtained via `getForWrite` (copy-on-write) or newly created.
+     * Publishes one response chunk: `data` normalization, then all
+     * incremental entries merged (AST-based, see [IncrementalMerger])
+     * plus incremental/completed field errors as one sparse delta
+     * overlay over the base source (parity item 23: O(chunk + path),
+     * independent of store size), so subscribers see one publish per
+     * chunk. Pending announcements are registered before entries are
+     * resolved; completed ids are retired after.
      */
-    private fun applyIncrementalPayload(payload: IncrementalPayload) {
-        // Payloads are consumed as PayloadNodes so JSON chunks never
-        // materialize an intermediate Map tree (parity item 25).
-        val dataNode: PayloadNode? = payload.dataJson?.let { JsonPayloadNode(it) }
-            ?: payload.data?.let { MapPayloadNode(it) }
-        // @defer: merge deferred scalar/linked fields into target record at `path`
-        if (dataNode != null) {
-            store.applyBaseDelta { working ->
-                val targetId = resolveRecordIdAtPath(working, payload.path) ?: ROOT_ID
-                val targetRecord = working.getForWrite(targetId) ?: return@applyBaseDelta false
-                for (k in dataNode.keys) {
-                    val child = dataNode.child(k)
-                    if (child != null) {
-                        val childId = (child.scalar("id") as? String) ?: generateClientID(targetId, k)
-                        val childRec = working.getForWrite(childId)
-                            ?: Record(childId, (child.scalar("__typename") as? String) ?: "Unknown").also {
-                                working.set(childId, it)
-                            }
-                        for (ck in child.keys) {
-                            if (ck != "__typename") childRec.setScalar(ck, child.scalar(ck))
-                        }
-                        targetRecord.setLinkedRecordId(k, childId)
-                    } else if (k != "__typename") {
-                        targetRecord.setScalar(k, dataNode.scalar(k))
+    private fun applyChunk(
+        request: ConcreteRequest,
+        variables: Map<String, Any?>,
+        chunk: GraphQLResponse,
+        rootID: DataID,
+        state: IncrementalState,
+        publishData: Boolean = true,
+        updater: ((RecordSourceProxy, Map<String, Any?>?) -> Unit)? = null,
+        storeTopLevelFieldErrors: Boolean? = null,
+    ): ChunkOutcome {
+        prepareResponse(chunk)
+        if (publishData && chunk.hasData) {
+            publishResponse(request, variables, chunk, updater, rootID = rootID)
+        }
+        for (pending in chunk.pending.orEmpty()) {
+            state.pendingByID[pending.id] = pending
+        }
+        val incrementalList = chunk.incremental.orEmpty()
+        val effective = incrementalList.map { payload ->
+            payload to effectivePath(payload, state)
+        }
+        val incrementalErrors = incrementalList.flatMap { it.errors.orEmpty() }
+        val completedErrors = chunk.completed.orEmpty().flatMap { it.errors.orEmpty() }
+        // Top-level field errors were already stored by normalization
+        // when data was published; store them here only otherwise.
+        val fieldErrors = incrementalErrors + completedErrors +
+            if (storeTopLevelFieldErrors ?: !(publishData && chunk.hasData)) {
+                chunk.errors.orEmpty()
+            } else {
+                emptyList()
+            }
+        if (effective.isNotEmpty() || fieldErrors.isNotEmpty()) {
+            store.applyBaseDelta { overlay ->
+                val merger = IncrementalMerger(
+                    overlay, store.scalarCodecs, request.operation, variables,
+                )
+                for ((payload, path) in effective) {
+                    val dataNode: PayloadNode? = payload.dataJson?.let { JsonPayloadNode(it) }
+                        ?: payload.data?.let { MapPayloadNode(it) }
+                    if (dataNode != null) {
+                        merger.applyData(rootID, path, dataNode)
                     }
+                    val items = incrementalItems(payload)
+                    if (items != null) {
+                        merger.applyItems(rootID, path, items)
+                    }
+                }
+                applyFieldErrors(overlay, rootID, fieldErrors, request, variables)
+                if (merger.handlePayloads.isNotEmpty()) {
+                    val proxy = RecordSourceProxy(
+                        overlay, invalidateStore = { store.invalidateStore() },
+                    )
+                    applyHandlers(proxy, merger.handlePayloads)
                 }
                 true
             }
-            return
+        }
+        for (completed in chunk.completed.orEmpty()) {
+            state.pendingByID.remove(completed.id)
+        }
+        val chunkHasPayload = chunk.hasData || incrementalList.any {
+            it.data != null || it.itemValues != null
+        }
+        val hasPayload = state.deliveredPayload || chunkHasPayload
+        state.deliveredPayload = hasPayload
+        return ChunkOutcome(
+            errors = chunk.errors.orEmpty() + incrementalErrors + completedErrors,
+            hasPayload = hasPayload,
+            effectiveIncremental = effective,
+        )
+    }
+
+    /**
+     * Effective merge path of an incremental entry: its own `path`
+     * (20220824 envelope, or servers sending path + completed), else
+     * the pending announcement's path plus `subPath` (newer envelope).
+     */
+    private fun effectivePath(payload: IncrementalPayload, state: IncrementalState): List<Any> =
+        if (payload.path.isNotEmpty()) {
+            payload.path
+        } else {
+            val pending = payload.id?.let { state.pendingByID[it] }
+            pending?.path.orEmpty() + payload.subPath.orEmpty()
         }
 
-        // @stream: append streamed items to linked record list at `path`
-        val itemNodes: List<PayloadNode?>? = payload.itemsJson?.let { array ->
-            array.map { element ->
-                (element as? kotlinx.serialization.json.JsonObject)?.let { JsonPayloadNode(it) }
-            }
-        } ?: payload.items?.map { item -> item?.let { MapPayloadNode(it) } }
-        if (itemNodes != null && payload.path.isNotEmpty()) {
-            val listField = payload.path.last() as? String ?: return
-            val parentPath = payload.path.dropLast(1)
-            store.applyBaseDelta { working ->
-                val parentId = resolveRecordIdAtPath(working, parentPath) ?: ROOT_ID
-                val parentRecord = working.getForWrite(parentId) ?: return@applyBaseDelta false
-                val existingIds = parentRecord.getLinkedRecordIds(listField).orEmpty().toMutableList()
-                itemNodes.forEachIndexed { offset, item ->
-                    if (item == null) {
-                        existingIds.add(null)
-                    } else {
-                        val idx = existingIds.size
-                        val itemId = (item.scalar("id") as? String) ?: generateClientID(parentId, listField, idx + offset)
-                        val itemRec = working.getForWrite(itemId)
-                            ?: Record(itemId, (item.scalar("__typename") as? String) ?: "Unknown").also {
-                                working.set(itemId, it)
-                            }
-                        for (ik in item.keys) {
-                            if (ik != "__typename") itemRec.setScalar(ik, item.scalar(ik))
-                        }
-                        existingIds.add(itemId)
-                    }
+    /** Streamed items as merger items, preserving scalar items verbatim. */
+    private fun incrementalItems(payload: IncrementalPayload): List<IncrementalMerger.Item>? {
+        payload.itemsJson?.let { array ->
+            return array.map { element ->
+                val obj = element as? kotlinx.serialization.json.JsonObject
+                if (obj != null) {
+                    IncrementalMerger.Item(JsonPayloadNode(obj), null)
+                } else {
+                    IncrementalMerger.Item(null, jsonScalarValue(element))
                 }
-                parentRecord.setLinkedRecordIds(listField, existingIds)
-                true
+            }
+        }
+        return payload.itemValues?.map { value ->
+            @Suppress("UNCHECKED_CAST")
+            val map = value as? Map<String, Any?>
+            if (map != null) {
+                IncrementalMerger.Item(MapPayloadNode(map), null)
+            } else {
+                IncrementalMerger.Item(null, value)
             }
         }
     }
 
-    private fun resolveRecordIdAtPath(source: RecordSource, path: List<Any>): DataID? {
-        var currentId: DataID = ROOT_ID
-        for (segment in path) {
-            val record = source.get(currentId) ?: return null
-            when (segment) {
-                is String -> {
-                    currentId = record.getLinkedRecordId(segment) ?: return null
+    /**
+     * Surfaces chunk errors per [graphQLErrorPolicy] after the chunk
+     * has been published (and, for flow entry points, emitted).
+     */
+    private fun throwIfChunkErrors(outcome: ChunkOutcome, chunk: GraphQLResponse) {
+        if (outcome.errors.isNotEmpty() &&
+            (graphQLErrorPolicy == GraphQLErrorPolicy.THROW || !outcome.hasPayload)
+        ) {
+            throw GraphQLResponseException(outcome.errors, chunk.data)
+        }
+    }
+
+    /**
+     * Consumes the network stream for a `@defer`/`@stream` query on
+     * the standard [execute] path (loop5 L5-6): each chunk publishes
+     * progressively; the result is the merged final response. Under
+     * THROW the first error chunk terminates the stream after being
+     * applied, exactly as [executeIncremental].
+     */
+    private suspend fun collectIncrementalQuery(
+        request: ConcreteRequest,
+        variables: Map<String, Any?>,
+    ): GraphQLResponse {
+        val state = IncrementalState()
+        val chunks = mutableListOf<GraphQLResponse>()
+        val outcomes = mutableListOf<ChunkOutcome>()
+        network.executeStreamRequest(request, variables).collect { chunk ->
+            val outcome = withContext(normalizationDispatcher) {
+                applyChunk(request, variables, chunk, ROOT_ID, state)
+            }
+            chunks.add(chunk)
+            outcomes.add(outcome)
+            throwIfChunkErrors(outcome, chunk)
+        }
+        return mergedResponse(chunks, outcomes)
+    }
+
+    /**
+     * The response [execute] returns for incremental delivery: a
+     * single plain chunk passes through untouched; otherwise `data`
+     * is the deep merge of every chunk's data with incremental
+     * `data` merged at its effective path and `items` appended at
+     * theirs, `errors`/`incremental`/`pending`/`completed` are the
+     * concatenation across chunks, and `hasNext` is false.
+     */
+    private fun mergedResponse(
+        chunks: List<GraphQLResponse>,
+        outcomes: List<ChunkOutcome>,
+    ): GraphQLResponse {
+        val only = chunks.singleOrNull()
+        if (only != null && only.incremental.isNullOrEmpty() &&
+            only.pending.isNullOrEmpty() && only.completed.isNullOrEmpty()
+        ) {
+            return only
+        }
+        var mergedData: MutableMap<String, Any?>? = null
+        fun ensureData(): MutableMap<String, Any?> =
+            mergedData ?: mutableMapOf<String, Any?>().also { mergedData = it }
+        for ((chunk, outcome) in chunks.zip(outcomes)) {
+            chunk.data?.let { deepMergeData(ensureData(), it) }
+            for ((payload, path) in outcome.effectiveIncremental) {
+                payload.data?.let { data ->
+                    deepMergeData(navigateDataPath(ensureData(), path), data)
                 }
-                is Int -> {
-                    // Already handled by previous list field lookup if needed
-                    return currentId
+                payload.itemValues?.let { items ->
+                    appendDataItems(ensureData(), path, items)
                 }
             }
         }
-        return currentId
+        val errors = outcomes.flatMap { it.errors }
+        return GraphQLResponse(
+            data = mergedData,
+            errors = errors.ifEmpty { null },
+            incremental = chunks.flatMap { it.incremental.orEmpty() }.ifEmpty { null },
+            hasNext = false,
+            extensions = chunks.lastOrNull { it.extensions != null }?.extensions,
+            httpStatus = chunks.firstOrNull()?.httpStatus,
+            httpHeaders = chunks.firstOrNull()?.httpHeaders ?: emptyMap(),
+            pending = chunks.flatMap { it.pending.orEmpty() }.ifEmpty { null },
+            completed = chunks.flatMap { it.completed.orEmpty() }.ifEmpty { null },
+        )
+    }
+
+    private fun deepMergeData(target: MutableMap<String, Any?>, source: Map<String, Any?>) {
+        for ((key, value) in source) {
+            val existing = target[key]
+            if (existing is MutableMap<*, *> && value is Map<*, *>) {
+                @Suppress("UNCHECKED_CAST")
+                deepMergeData(
+                    existing as MutableMap<String, Any?>,
+                    @Suppress("UNCHECKED_CAST") (value as Map<String, Any?>),
+                )
+            } else {
+                target[key] = mutableDataCopy(value)
+            }
+        }
+    }
+
+    private fun mutableDataCopy(value: Any?): Any? = when (value) {
+        is Map<*, *> -> value.entries.associateTo(mutableMapOf<String, Any?>()) {
+            it.key.toString() to mutableDataCopy(it.value)
+        }
+        is List<*> -> value.mapTo(mutableListOf()) { mutableDataCopy(it) }
+        else -> value
+    }
+
+    /** Map at [path] inside merged data, creating containers as needed. */
+    private fun navigateDataPath(
+        root: MutableMap<String, Any?>,
+        path: List<Any>,
+    ): MutableMap<String, Any?> {
+        var current: Any = root
+        for (segment in path) {
+            current = when (segment) {
+                is String -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val map = current as? MutableMap<String, Any?> ?: return root
+                    val next = map[segment]
+                    if (next is MutableMap<*, *>) {
+                        next
+                    } else {
+                        mutableMapOf<String, Any?>().also { map[segment] = it }
+                    }
+                }
+                is Number -> {
+                    val list = current as? MutableList<*> ?: return root
+                    @Suppress("UNCHECKED_CAST")
+                    val mutable = list as MutableList<Any?>
+                    val index = segment.toInt()
+                    while (mutable.size <= index) mutable.add(null)
+                    val next = mutable[index]
+                    if (next is MutableMap<*, *>) {
+                        next
+                    } else {
+                        mutableMapOf<String, Any?>().also { mutable[index] = it }
+                    }
+                }
+                else -> return root
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        return current as? MutableMap<String, Any?> ?: root
+    }
+
+    private fun appendDataItems(
+        root: MutableMap<String, Any?>,
+        path: List<Any>,
+        items: List<Any?>,
+    ) {
+        val field = path.lastOrNull() as? String ?: return
+        val parent = navigateDataPath(root, path.dropLast(1))
+        val existing = parent[field] as? MutableList<*>
+        @Suppress("UNCHECKED_CAST")
+        val list = (existing as? MutableList<Any?>)
+            ?: mutableListOf<Any?>().also { parent[field] = it }
+        for (item in items) {
+            list.add(mutableDataCopy(item))
+        }
     }
 
     /**
@@ -469,9 +679,16 @@ public open class RelayEnvironment(
                     }
                 }
             }
+            // Incremental entries in the mutation response merge under
+            // the mutation root (loop5 L5-6); data was published above.
+            val outcome = applyChunk(
+                request, variables, response, mutationRootID, IncrementalState(),
+                publishData = false,
+                storeTopLevelFieldErrors = !response.hasData,
+            )
             optimisticSettled = true
-            throwIfErrors(response)
-            response
+            throwIfChunkErrors(outcome, response)
+            mergedResponse(listOf(response), listOf(outcome))
         } catch (t: Throwable) {
             optimisticDisposable?.dispose()
             if (optimisticDisposable != null && !optimisticSettled) {
@@ -493,18 +710,17 @@ public open class RelayEnvironment(
         val inFlightRetain = store.retain(operation)
         val completeTracking = trackPending(operation)
         try {
+        val state = IncrementalState()
         network.subscribeRequest(request, variables).collect { response ->
-            prepareResponse(response)
-            if (response.hasData) {
-                // Each subscription payload gets a fresh client:local root,
-                // mirroring relay-runtime's requestSubscription.
-                publishResponse(
-                    request, variables, response, updater,
-                    rootID = generateUniqueClientID(),
-                )
-            }
+            // Each subscription payload gets a fresh client:local root,
+            // mirroring relay-runtime's requestSubscription; incremental
+            // entries in the payload merge under the same root.
+            val outcome = applyChunk(
+                request, variables, response,
+                rootID = generateUniqueClientID(), state = state, updater = updater,
+            )
             emit(response)
-            throwIfErrors(response)
+            throwIfChunkErrors(outcome, response)
         }
         } finally {
             completeTracking()
@@ -528,16 +744,11 @@ public open class RelayEnvironment(
         val inFlightRetain = store.retain(operation)
         val completeTracking = trackPending(operation)
         try {
+        val state = IncrementalState()
         network.subscribeRequest(request, variables).collect { response ->
-            prepareResponse(response)
-            if (response.hasData) {
-                publishResponse(
-                    request, variables, response,
-                    rootID = ROOT_ID,
-                )
-            }
+            val outcome = applyChunk(request, variables, response, ROOT_ID, state)
             emit(response)
-            throwIfErrors(response)
+            throwIfChunkErrors(outcome, response)
         }
         } finally {
             completeTracking()
@@ -620,6 +831,8 @@ public open class RelayEnvironment(
                         hasNext = result.hasNext,
                         extensions = result.extensions,
                         hasData = result.hasData,
+                        pending = result.pending,
+                        completed = result.completed,
                     ),
                 )
                 result.handlePayloads to result.errors.orEmpty()
@@ -659,7 +872,7 @@ public open class RelayEnvironment(
         }
         // Field errors are stored on the owning record as __errors before
         // handlers/updaters run, mirroring relay-runtime normalization.
-        applyFieldErrors(overlay, rootID, fieldErrors)
+        applyFieldErrors(overlay, rootID, fieldErrors, request, variables)
         val proxy = RecordSourceProxy(overlay, invalidateStore = { store.invalidateStore() })
         applyHandlers(proxy, handlePayloads)
         if (updater != null) {
@@ -675,17 +888,39 @@ public open class RelayEnvironment(
      * (e.g. the field's parent is null), are not stored; they still surface
      * through [GraphQLResponseException] per the item-01 error policy.
      */
-    private fun applyFieldErrors(source: RecordSource, rootID: DataID, errors: List<GraphQLError>) {
+    private fun applyFieldErrors(
+        source: RecordSource,
+        rootID: DataID,
+        errors: List<GraphQLError>,
+        request: ConcreteRequest? = null,
+        variables: Map<String, Any?> = emptyMap(),
+    ) {
+        // AST-aware owner/storage-key resolution (loop5 L5-6): error
+        // paths carry response keys, so aliased/argument fields only
+        // resolve through the operation selections.
+        val merger = request?.let {
+            IncrementalMerger(source, store.scalarCodecs, it.operation, variables)
+        }
         for (error in errors) {
             val path = error.path?.takeIf { it.isNotEmpty() } ?: continue
             val field = path.last() as? String ?: continue
-            val ownerID = resolveOwnerRecordId(source, rootID, path.dropLast(1)) ?: continue
+            val (ownerID, storageKey) = merger?.fieldErrorTarget(rootID, path)
+                ?: run {
+                    val owner = resolveOwnerRecordId(source, rootID, path.dropLast(1))
+                        ?: return@run null
+                    val record = source.get(owner) ?: return@run null
+                    val key = record.fields.keys.firstOrNull { k ->
+                        k == field || k.startsWith("$field(")
+                    } ?: return@run null
+                    owner to key
+                }
+                ?: continue
             val record = source.getForWrite(ownerID) ?: continue
             // relay-runtime only stores field errors when the field value is
             // null; an error accompanying non-null partial data is surfaced
             // but not written to __errors. The __errors key is the storage key.
             val fieldEntry = record.fields.entries.firstOrNull { (key, _) ->
-                key == field || key.startsWith("$field(")
+                key == storageKey
             } ?: continue
             val fieldIsNull = when (val value = fieldEntry.value) {
                 is io.relaykotlin.runtime.store.RecordValue.ScalarValue -> value.value == null

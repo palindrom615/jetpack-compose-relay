@@ -5,8 +5,10 @@ import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.SourceDirectorySet
+import org.gradle.api.file.FileCollection
+import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.TaskProvider
-import java.io.File
+import java.io.Serializable
 import java.lang.reflect.Proxy
 
 public class RelayGradlePlugin : Plugin<Project> {
@@ -14,6 +16,10 @@ public class RelayGradlePlugin : Plugin<Project> {
         val extension = project.extensions.create("relay", RelayExtension::class.java)
         extension.artifactDirectory.convention(project.layout.projectDirectory.dir("__generated__"))
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/source/relay/kotlin"))
+        // Convention (not a task-execution `project.projectDir` fallback)
+        // so tasks never touch Project at execution time: configuration
+        // cache compatible (loop5 L5-9).
+        extension.compilerWorkingDirectory.convention(project.layout.projectDirectory)
         extension.compilerInputs.convention(defaultCompilerInputs(project, extension))
 
         val runCompilerTask = project.tasks.register(
@@ -23,11 +29,14 @@ public class RelayGradlePlugin : Plugin<Project> {
             task.group = "relay"
             task.description =
                 "Runs the official Meta relay-compiler to produce GraphQL artifacts."
-            task.onlyIf { it is RunRelayCompilerTask && it.runRelayCompiler.get() }
+            // Serializable Spec, not a lambda: configuration cache must
+            // serialize the onlyIf condition (loop5 L5-9).
+            task.onlyIf(RunRelayCompilerSpec())
             task.runRelayCompiler.set(extension.runRelayCompiler)
             task.compilerCommand.set(extension.compilerCommand)
             task.compilerConfigFile.set(extension.compilerConfigFile)
             task.schemaFile.set(extension.schemaFile)
+            task.clientSchemaFiles.from(extension.clientSchemaFiles)
             task.compilerInputs.from(extension.compilerInputs)
             task.compilerWorkingDirectory.set(extension.compilerWorkingDirectory)
             task.compilerTimeoutSeconds.set(extension.compilerTimeoutSeconds)
@@ -48,6 +57,7 @@ public class RelayGradlePlugin : Plugin<Project> {
             task.schemaFile.set(extension.schemaFile)
             task.clientSchemaFiles.from(extension.clientSchemaFiles)
             task.resolverSourceFiles.from(extension.resolverSourceFiles)
+            task.scalarTypes.set(extension.scalarTypes)
         }
 
         // Wire the generated directory into Kotlin source sets:
@@ -80,44 +90,44 @@ public class RelayGradlePlugin : Plugin<Project> {
     }
 
     /**
-     * Convention for `relay.compilerInputs`: relay config, package
-     * manifest/lockfile (compiler version pin), and document sources under
-     * `src/` of the compiler working directory. Evaluated lazily at input
-     * snapshot time so user configuration of the working/artifact
-     * directories is honored; the artifact directory is excluded so the
-     * compiler's own output never invalidates its inputs.
+     * Convention for `relay.compilerInputs`: relay config
+     * (json/js/cjs/mjs), package manifest and lockfiles (npm/yarn/pnpm;
+     * compiler version pin), and document sources anywhere under the
+     * compiler working directory (node_modules/build/.git/__generated__
+     * excluded), so non-`src/` layouts are tracked (loop5 L5-2).
+     *
+     * Built only from lazy providers/file trees rooted at the extension
+     * properties — no `project.provider {}` lambda capturing Project or
+     * the extension, and no exclude-spec lambda — so the resulting task
+     * input collection is configuration-cache serializable (loop5 L5-9).
+     * The artifact directory is subtracted as a file tree so the
+     * compiler's own output never invalidates its inputs, wherever the
+     * user points it. Config/lockfile entries are tracked even while
+     * missing, so creating one re-runs the compiler.
      */
     private fun defaultCompilerInputs(
         project: Project,
         extension: RelayExtension,
-    ): org.gradle.api.file.FileCollection = project.files(
-        project.provider {
-            val base = extension.compilerWorkingDirectory.orNull?.asFile ?: project.projectDir
-            val artifactDir = extension.artifactDirectory.orNull?.asFile
-            val inputs = mutableListOf<Any>()
-            for (name in listOf("relay.config.json", "package.json", "package-lock.json")) {
-                val file = File(base, name)
-                if (file.isFile) inputs.add(file)
-            }
-            val srcDir = File(base, "src")
-            if (srcDir.isDirectory) {
-                inputs.add(
-                    project.fileTree(srcDir) { tree ->
-                        tree.include("**/*.js", "**/*.ts", "**/*.tsx", "**/*.graphql")
-                        tree.exclude("**/__generated__/**")
-                        if (artifactDir != null) {
-                            val artifactPath = artifactDir.absolutePath
-                            tree.exclude { element ->
-                                element.file.absolutePath == artifactPath ||
-                                    element.file.absolutePath.startsWith(artifactPath + File.separator)
-                            }
-                        }
-                    },
-                )
-            }
-            inputs
-        },
-    )
+    ): FileCollection {
+        val base = extension.compilerWorkingDirectory
+        val configAndLockFiles = listOf(
+            "relay.config.json", "relay.config.js", "relay.config.cjs",
+            "relay.config.mjs", "package.json", "package-lock.json",
+            "yarn.lock", "pnpm-lock.yaml",
+        ).map { name -> base.file(name) }
+        val documents = project.objects.fileTree().from(base).apply {
+            include(
+                "**/*.js", "**/*.jsx", "**/*.ts", "**/*.tsx",
+                "**/*.graphql", "**/*.gql",
+            )
+            exclude(
+                "**/node_modules/**", "**/build/**", "**/.git/**",
+                "**/__generated__/**",
+            )
+        }
+        val artifacts = project.objects.fileTree().from(extension.artifactDirectory)
+        return project.files(configAndLockFiles, documents.minus(artifacts))
+    }
 
     /**
      * Adds the generated output directory to the named Kotlin source set.
@@ -166,4 +176,15 @@ public class RelayGradlePlugin : Plugin<Project> {
         }
         configure.invoke(provider, proxy)
     }
+}
+
+/**
+ * `onlyIf` condition for `runRelayCompiler`: run only when
+ * `relay.runRelayCompiler` is true. A named [Serializable] [Spec] (not a
+ * lambda) so the configuration cache can serialize it (loop5 L5-9); it
+ * reads the task's own input property, capturing nothing.
+ */
+internal class RunRelayCompilerSpec : Spec<org.gradle.api.Task>, Serializable {
+    override fun isSatisfiedBy(task: org.gradle.api.Task): Boolean =
+        task is RunRelayCompilerTask && task.runRelayCompiler.get()
 }

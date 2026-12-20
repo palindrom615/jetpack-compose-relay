@@ -33,6 +33,12 @@ public class PreloadedQuery<TData>(
         private set
 
     /**
+     * Auto-started `@live`/`@client_polling` handle (loop5 L5-3), set by
+     * [loadQuery] before the handle is returned; disposed with it.
+     */
+    internal var directiveDisposable: Disposable? = null
+
+    /**
      * Suspends until the preload fetch completes (no-op if none was
      * started) and returns the GraphQL `errors` delivered with its data
      * under `GraphQLErrorPolicy.DELIVER` (loop5 L5-8); empty otherwise.
@@ -45,6 +51,8 @@ public class PreloadedQuery<TData>(
     override fun dispose() {
         if (isDisposed) return
         isDisposed = true
+        directiveDisposable?.dispose()
+        directiveDisposable = null
         @OptIn(RelayInternalApi::class)
         deferred?.cancel()
         retainDisposable.dispose()
@@ -54,6 +62,18 @@ public class PreloadedQuery<TData>(
 /**
  * Starts fetching a [RelayQuery] outside of composition (Render-as-You-Fetch),
  * retaining its operation until the returned handle is disposed.
+ *
+ * When the query document carries `@live` / `@client_polling(interval:)`
+ * (metadata on the request; loop5 L5-3), polling / the live stream
+ * auto-starts in [scope] alongside the preload fetch — the directive
+ * handle itself does no initial fetch, so there is no double fetch —
+ * and stops when the returned handle is disposed. Poll/live failures
+ * after the initial load report to [onDirectiveError] (polling
+ * continues; a live-stream failure terminates the stream). Pass
+ * [enableDirectiveLivePolling] = false to opt out (e.g. when the caller
+ * drives [startDirectedQuery] itself). [fetchQuery] deliberately does
+ * not auto-start: it is a single-value call with no lifecycle handle to
+ * stop polling/streaming.
  */
 public fun <TData> loadQuery(
     environment: RelayEnvironment,
@@ -61,6 +81,8 @@ public fun <TData> loadQuery(
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
     fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    enableDirectiveLivePolling: Boolean = true,
+    onDirectiveError: ((Throwable) -> Unit)? = null,
 ): PreloadedQuery<TData> {
     val operation = OperationDescriptor(query.request, variables)
     val retain = environment.store.retain(operation)
@@ -79,7 +101,7 @@ public fun <TData> loadQuery(
         null
     }
     @OptIn(RelayInternalApi::class)
-    return PreloadedQuery(
+    val preloaded = PreloadedQuery(
         environment = environment,
         query = query,
         variables = variables,
@@ -88,4 +110,16 @@ public fun <TData> loadQuery(
         deferred = deferred,
         retainDisposable = retain,
     )
+    if (enableDirectiveLivePolling) {
+        // STORE_ONLY: the preload fetch above owns the initial load.
+        preloaded.directiveDisposable = startMetadataDirectedQuery(
+            environment = environment,
+            scope = scope,
+            query = query,
+            variables = variables,
+            fetchPolicy = FetchPolicy.STORE_ONLY,
+            onError = onDirectiveError,
+        )
+    }
+    return preloaded
 }

@@ -1,9 +1,10 @@
 public final class io/relaykotlin/compiler/GraphQLSchema {
 	public fun <init> ()V
-	public fun <init> (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)V
-	public synthetic fun <init> (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Map;
 	public final fun component10 ()Ljava/util/Map;
+	public final fun component11 ()Ljava/util/Map;
 	public final fun component2 ()Ljava/util/Map;
 	public final fun component3 ()Ljava/util/Map;
 	public final fun component4 ()Ljava/util/Map;
@@ -12,8 +13,8 @@ public final class io/relaykotlin/compiler/GraphQLSchema {
 	public final fun component7 ()Ljava/util/Map;
 	public final fun component8 ()Ljava/util/Map;
 	public final fun component9 ()Ljava/util/Map;
-	public final fun copy (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)Lio/relaykotlin/compiler/GraphQLSchema;
-	public static synthetic fun copy$default (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lio/relaykotlin/compiler/GraphQLSchema;
+	public final fun copy (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)Lio/relaykotlin/compiler/GraphQLSchema;
+	public static synthetic fun copy$default (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)Lio/relaykotlin/compiler/GraphQLSchema;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDirectiveDefinitions ()Ljava/util/Map;
 	public final fun getEnums ()Ljava/util/Map;
@@ -23,6 +24,7 @@ public final class io/relaykotlin/compiler/GraphQLSchema {
 	public final fun getInterfaces ()Ljava/util/Map;
 	public final fun getPossibleTypes ()Ljava/util/Map;
 	public final fun getRootTypes ()Ljava/util/Map;
+	public final fun getScalarTypes ()Ljava/util/Map;
 	public final fun getScalars ()Ljava/util/Set;
 	public final fun getTypes ()Ljava/util/Map;
 	public fun hashCode ()I
@@ -75,10 +77,12 @@ public final class io/relaykotlin/compiler/GraphQLTypeRef$Named : io/relaykotlin
 }
 
 public final class io/relaykotlin/compiler/KotlinCodeGenerator {
+	public static final field GENERATED_HEADER Ljava/lang/String;
 	public static final field INSTANCE Lio/relaykotlin/compiler/KotlinCodeGenerator;
-	public final fun generate (Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;)Ljava/lang/String;
-	public static synthetic fun generate$default (Lio/relaykotlin/compiler/KotlinCodeGenerator;Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
-	public final fun generateSchemaTypes (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/lang/String;)Ljava/lang/String;
+	public final fun generate (Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;)Ljava/lang/String;
+	public static synthetic fun generate$default (Lio/relaykotlin/compiler/KotlinCodeGenerator;Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun generateSchemaTypes (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/lang/String;Ljava/util/Map;)Ljava/lang/String;
+	public static synthetic fun generateSchemaTypes$default (Lio/relaykotlin/compiler/KotlinCodeGenerator;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
 }
 
 public final class io/relaykotlin/compiler/ParsedRefetchMetadata {
@@ -194,10 +198,10 @@ public final class io/relaykotlin/compiler/RelayCompilerRunner {
 	public fun <init> ()V
 	public fun <init> (Ljava/util/List;J)V
 	public synthetic fun <init> (Ljava/util/List;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun compileAndGenerate (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;)Ljava/util/List;
-	public static synthetic fun compileAndGenerate$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/List;
-	public final fun generateKotlinFromArtifacts (Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;)Ljava/util/List;
-	public static synthetic fun generateKotlinFromArtifacts$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/List;
+	public final fun compileAndGenerate (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;)Ljava/util/List;
+	public static synthetic fun compileAndGenerate$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Ljava/util/List;
+	public final fun generateKotlinFromArtifacts (Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;)Ljava/util/List;
+	public static synthetic fun generateKotlinFromArtifacts$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Ljava/util/List;
 	public final fun runCompiler (Ljava/io/File;Ljava/io/File;)Lio/relaykotlin/compiler/RelayCompilerResult;
 	public static synthetic fun runCompiler$default (Lio/relaykotlin/compiler/RelayCompilerRunner;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lio/relaykotlin/compiler/RelayCompilerResult;
 }

@@ -19,6 +19,7 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import java.io.File
 
 /**
  * Runs the official Meta relay-compiler (parity item 13: split out of
@@ -58,19 +59,34 @@ public abstract class RunRelayCompilerTask : DefaultTask() {
     public abstract val schemaFile: RegularFileProperty
 
     /**
+     * Client schema extension SDL (`schemaExtensions` in relay.config).
+     * The official compiler reads these files, so they are inputs of this
+     * task as well as of codegen (loop5 L5-2): previously a client-schema
+     * change re-ran only `generateRelayKotlin` against stale artifacts.
+     */
+    @get:InputFiles
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val clientSchemaFiles: ConfigurableFileCollection
+
+    /**
      * Everything else the compiler reads: GraphQL documents, relay config,
      * package.json/lockfile (compiler version pin). The convention covers
-     * `relay.config.json`, `package.json`, `package-lock.json`, and
-     * JS/TS/GraphQL sources under `src/` (excluding the artifact
-     * directory); override with `relay.compilerInputs.setFrom(...)` when
-     * the project layout differs.
+     * `relay.config.json`/`relay.config.js`/`.cjs`/`.mjs`, `package.json`,
+     * `package-lock.json`/`yarn.lock`/`pnpm-lock.yaml`, and JS/TS/GraphQL
+     * sources anywhere under the compiler working directory (excluding
+     * `node_modules`, `build`, `.git`, `__generated__`, and the artifact
+     * directory), so non-`src/` layouts are tracked too; override with
+     * `relay.compilerInputs.setFrom(...)` when that is too broad/narrow.
      */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val compilerInputs: ConfigurableFileCollection
 
     // A path, not content: what the compiler reads from it is tracked
-    // through compilerInputs/compilerConfigFile/schemaFile above.
+    // through compilerInputs/compilerConfigFile/schemaFile above. The
+    // plugin sets a convention (project directory) so execution never
+    // falls back to `project.projectDir` (configuration cache, L5-9).
     @get:Internal
     public abstract val compilerWorkingDirectory: DirectoryProperty
 
@@ -82,7 +98,13 @@ public abstract class RunRelayCompilerTask : DefaultTask() {
 
     @TaskAction
     public fun runCompiler() {
-        val workingDir = compilerWorkingDirectory.orNull?.asFile ?: project.projectDir
+        val workingDir = compilerWorkingDirectory.orNull?.asFile
+            ?: throw GradleException(
+                "Relay-Kotlin compiler working directory is not set; " +
+                    "set relay.compilerWorkingDirectory (the plugin normally " +
+                    "defaults it to the project directory).",
+            )
+        cleanStaleArtifacts(workingDir)
         val runner = RelayCompilerRunner(
             compilerCommand = compilerCommand.get(),
             timeoutSeconds = compilerTimeoutSeconds.get(),
@@ -113,6 +135,36 @@ public abstract class RunRelayCompilerTask : DefaultTask() {
                     "matches artifactDirectory in your relay.config.",
             )
         }
+    }
+
+    /**
+     * Deletes previous compiler artifacts before re-running (loop5 L5-2):
+     * relay-compiler overwrites artifacts for operations that still exist
+     * but a deleted/renamed operation's artifact would otherwise survive
+     * and codegen would regenerate Kotlin for it. Only artifact-suffixed
+     * files under [artifactDirectory] are removed. Refuses when the
+     * artifact directory is the working directory or an ancestor of it
+     * (a misconfiguration that would delete documents' neighbouring
+     * artifacts project-wide); point `relay.artifactDirectory` at the
+     * compiler's dedicated output directory instead.
+     */
+    private fun cleanStaleArtifacts(workingDir: File) {
+        val artifacts = artifactDirectory.get().asFile.canonicalFile
+        if (!artifacts.isDirectory) return
+        val working = workingDir.canonicalFile
+        if (artifacts == working ||
+            working.path.startsWith(artifacts.path + File.separator)
+        ) {
+            throw GradleException(
+                "Relay-Kotlin artifact directory ${artifacts.path} contains the compiler " +
+                    "working directory ${working.path}; refusing to clean stale artifacts " +
+                    "there. Set relay.artifactDirectory to the dedicated directory " +
+                    "relay-compiler writes to (artifactDirectory in relay.config).",
+            )
+        }
+        artifacts.walkTopDown()
+            .filter { it.isFile && ARTIFACT_SUFFIXES.any { suffix -> it.name.endsWith(suffix) } }
+            .forEach { it.delete() }
     }
 
     private companion object {

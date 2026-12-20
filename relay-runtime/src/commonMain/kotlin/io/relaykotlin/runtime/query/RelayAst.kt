@@ -15,6 +15,14 @@ public data class RequestParameters(
     val text: String? = null,
     /** relay-compiler `params.cacheID` (md5 of the operation text); null for hand-built requests. */
     val cacheID: String? = null,
+    /**
+     * relay-compiler `params.metadata` (loop5 L5-3): carries
+     * `@live`/`@client_polling` as [RequestMetadata.live] when the
+     * operation was annotated with those directives. Null for plain
+     * operations and hand-built requests. See [LiveQueryMetadata] for
+     * how the compiler lowers each directive.
+     */
+    val metadata: RequestMetadata? = null,
 )
 
 public data class ConcreteRequest(

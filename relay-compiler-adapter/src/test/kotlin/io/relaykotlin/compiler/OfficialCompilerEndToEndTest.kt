@@ -58,8 +58,8 @@ class OfficialCompilerEndToEndTest {
             packageName = "com.fixtures.generated",
             schemaFile = RelayCompilerFixtures.schemaFile,
         )
-        // 20 compiler artifacts + RelaySchemaTypes (enums/inputs/possible types)
-        assertEquals(21, generated.size, generated.map { it.name }.toString())
+        // 23 compiler artifacts + RelaySchemaTypes (enums/inputs/possible types)
+        assertEquals(24, generated.size, generated.map { it.name }.toString())
 
         val args = K2JVMCompiler().createArguments().apply {
             destination = classesDir.absolutePath
@@ -96,6 +96,21 @@ class OfficialCompilerEndToEndTest {
             as ConcreteRequest
         assertEquals(request("FixturesQuery.graphql.js").params.cacheID, generatedRequest.params.cacheID)
         assertEquals("FixturesQuery", generatedRequest.params.name)
+
+        // Generated @live/@client_polling queries carry directive metadata
+        // (loop5 L5-3): polling interval from compiler metadata, plain
+        // @live recovered from the operation text.
+        val pollingObj = loader.loadClass("com.fixtures.generated.FixturesPollingQuery")
+            .getField("INSTANCE").get(null)
+        val pollingRequest = pollingObj.javaClass.getMethod("getRequest").invoke(pollingObj)
+            as ConcreteRequest
+        assertEquals(5_000L, pollingRequest.params.metadata?.live?.pollingIntervalMs)
+        val liveObj = loader.loadClass("com.fixtures.generated.FixturesLiveQuery")
+            .getField("INSTANCE").get(null)
+        val liveRequest = liveObj.javaClass.getMethod("getRequest").invoke(liveObj)
+            as ConcreteRequest
+        assertTrue(liveRequest.params.metadata?.live != null)
+        assertEquals(null, liveRequest.params.metadata?.live?.pollingIntervalMs)
 
         // Generated pagination fragment carries recovered connection metadata.
         val feedObj = loader.loadClass("com.fixtures.generated.FixturesFeed_query")

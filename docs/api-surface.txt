@@ -16,6 +16,7 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePolli
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> RelayQuery<TData>.withLive(): DirectedRelayQuery<TData> =
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> RelayQuery<TData>.withClientPolling(intervalMs: Long): DirectedRelayQuery<TData> =
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> startDirectedQuery(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> startMetadataDirectedQuery(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class LazyEntryPointResource<T>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:public class PreloadedQuery<TData>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:public fun <TData> loadQuery(
@@ -61,6 +62,8 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNe
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:public object MultipartIncrementalParser {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:public class MultipartIncrementalStreamParser(boundary: String = "-") {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public data class GraphQLError(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public data class IncrementalPending(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public data class IncrementalCompleted(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class IncrementalPayload(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public enum class GraphQLErrorPolicy { THROW, DELIVER }
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class GraphQLResponseException(
@@ -71,6 +74,12 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:pu
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public fun interface SubscribeFunction {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class Network(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/QueryResponseCache.kt:public class QueryResponseCache(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public data class LiveQueryMetadata(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public data class RequestMetadata(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public data class OperationHeaderDirective(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public fun parseOperationHeaderDirectives(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public fun stripLivePollingDirectives(operationText: String): String {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public fun RequestParameters.textForNetwork(): String? =
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public enum class OperationKind {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class RequestParameters(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class ConcreteRequest(

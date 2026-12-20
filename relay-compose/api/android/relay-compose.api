@@ -186,7 +186,7 @@ public final class io/relaykotlin/compose/UseFragmentKt {
 
 public final class io/relaykotlin/compose/UseLazyLoadQueryKt {
 	public static final fun fold (Lio/relaykotlin/compose/QueryResult;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
-	public static final fun useLazyLoadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Ljava/lang/Object;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
+	public static final fun useLazyLoadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Ljava/lang/Object;ZLkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
 }
 
 public final class io/relaykotlin/compose/UseLivePollingEntrypointKt {
@@ -212,8 +212,8 @@ public final class io/relaykotlin/compose/UsePluralFragmentKt {
 }
 
 public final class io/relaykotlin/compose/UsePreloadedQueryKt {
-	public static final fun loadQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
-	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static final fun loadQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
 	public static final fun usePreloadedQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/environment/PreloadedQuery;Landroidx/compose/runtime/Composer;I)Lio/relaykotlin/compose/QueryResult;
 }
 

@@ -42,6 +42,9 @@ Options:
   --resolver-sources <path> JS/TS file or directory with @relayField Relay
                            Resolver docblocks (repeatable); return types are
                            merged so resolver fields are typed
+  --scalar-type <S=FQN>    Map a custom GraphQL scalar to a fully-qualified
+                           Kotlin type, e.g. DateTime=java.time.Instant
+                           (repeatable); unmapped scalars stay Any
   --run-compiler           Run the official relay-compiler before generating
   --working-dir <dir>      Compiler working directory (default: current dir;
                            only with --run-compiler)
@@ -66,6 +69,7 @@ Options:
         var schema: File? = null
         val clientSchemas = mutableListOf<File>()
         val resolverSources = mutableListOf<File>()
+        val scalarTypes = mutableMapOf<String, String>()
         var runCompiler = false
         var workingDir: File? = null
         var config: File? = null
@@ -93,6 +97,15 @@ Options:
                 "--schema" -> schema = value(arg)?.let(::File) ?: return 2
                 "--client-schema" -> clientSchemas.add(value(arg)?.let(::File) ?: return 2)
                 "--resolver-sources" -> resolverSources.add(value(arg)?.let(::File) ?: return 2)
+                "--scalar-type" -> {
+                    val raw = value(arg) ?: return 2
+                    val parts = raw.split("=", limit = 2)
+                    if (parts.size != 2 || parts.any { it.isBlank() }) {
+                        err.println("--scalar-type must be <ScalarName>=<fully.qualified.KotlinType>, was: $raw")
+                        return 2
+                    }
+                    scalarTypes[parts[0].trim()] = parts[1].trim()
+                }
                 "--run-compiler" -> runCompiler = true
                 "--working-dir" -> workingDir = value(arg)?.let(::File) ?: return 2
                 "--config" -> config = value(arg)?.let(::File) ?: return 2
@@ -166,6 +179,7 @@ Options:
                     schemaFile = schema,
                     clientSchemaFiles = clientSchemas,
                     resolverSourceFiles = resolverSources,
+                    scalarTypes = scalarTypes,
                 )
             } else {
                 if (!artifacts!!.isDirectory) {
@@ -179,6 +193,7 @@ Options:
                     schemaFile = schema,
                     clientSchemaFiles = clientSchemas,
                     resolverSourceFiles = resolverSources,
+                    scalarTypes = scalarTypes,
                 )
             }
             if (generated.isEmpty()) {

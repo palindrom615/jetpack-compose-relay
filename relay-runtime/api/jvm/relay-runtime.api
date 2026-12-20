@@ -45,6 +45,8 @@ public final class io/relaykotlin/runtime/environment/LivePollingEntrypointKt {
 	public static synthetic fun startDirectedQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/environment/DirectedRelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
 	public static final fun startLiveQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
 	public static synthetic fun startLiveQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
+	public static final fun startMetadataDirectedQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
+	public static synthetic fun startMetadataDirectedQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
 	public static final fun startPollingQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
 	public static synthetic fun startPollingQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
 	public static final fun withClientPolling (Lio/relaykotlin/runtime/query/RelayQuery;J)Lio/relaykotlin/runtime/environment/DirectedRelayQuery;
@@ -123,8 +125,8 @@ public final class io/relaykotlin/runtime/environment/PreloadedQuery : io/relayk
 }
 
 public final class io/relaykotlin/runtime/environment/PreloadedQueryKt {
-	public static final fun loadQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
-	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static final fun loadQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
 }
 
 public abstract interface class io/relaykotlin/runtime/environment/QueryDirective {
@@ -433,8 +435,8 @@ public final class io/relaykotlin/runtime/network/GraphQLJsonCodec {
 
 public final class io/relaykotlin/runtime/network/GraphQLResponse {
 	public fun <init> ()V
-	public fun <init> (Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;Lkotlinx/serialization/json/JsonObject;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;Lkotlinx/serialization/json/JsonObject;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;Lkotlinx/serialization/json/JsonObject;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;Lkotlinx/serialization/json/JsonObject;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Map;
 	public final fun component2 ()Ljava/util/List;
 	public final fun component3 ()Ljava/util/List;
@@ -442,9 +444,12 @@ public final class io/relaykotlin/runtime/network/GraphQLResponse {
 	public final fun component5 ()Ljava/util/Map;
 	public final fun component6 ()Ljava/lang/Integer;
 	public final fun component7 ()Ljava/util/Map;
-	public final fun copy (Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;)Lio/relaykotlin/runtime/network/GraphQLResponse;
-	public static synthetic fun copy$default (Lio/relaykotlin/runtime/network/GraphQLResponse;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/GraphQLResponse;
+	public final fun component8 ()Ljava/util/List;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)Lio/relaykotlin/runtime/network/GraphQLResponse;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/network/GraphQLResponse;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/GraphQLResponse;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCompleted ()Ljava/util/List;
 	public final fun getData ()Ljava/util/Map;
 	public final fun getDataJson ()Lkotlinx/serialization/json/JsonObject;
 	public final fun getErrors ()Ljava/util/List;
@@ -454,6 +459,7 @@ public final class io/relaykotlin/runtime/network/GraphQLResponse {
 	public final fun getHttpHeaders ()Ljava/util/Map;
 	public final fun getHttpStatus ()Ljava/lang/Integer;
 	public final fun getIncremental ()Ljava/util/List;
+	public final fun getPending ()Ljava/util/List;
 	public final fun getRawJson ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -564,23 +570,59 @@ public final class io/relaykotlin/runtime/network/HttpTransport$DefaultImpls {
 	public static fun postMultipart (Lio/relaykotlin/runtime/network/HttpTransport;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class io/relaykotlin/runtime/network/IncrementalCompleted {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lio/relaykotlin/runtime/network/IncrementalCompleted;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/network/IncrementalCompleted;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/IncrementalCompleted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getErrors ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/relaykotlin/runtime/network/IncrementalPayload {
 	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Lkotlinx/serialization/json/JsonObject;Lkotlinx/serialization/json/JsonArray;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Lkotlinx/serialization/json/JsonObject;Lkotlinx/serialization/json/JsonArray;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Lkotlinx/serialization/json/JsonObject;Lkotlinx/serialization/json/JsonArray;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Lkotlinx/serialization/json/JsonObject;Lkotlinx/serialization/json/JsonArray;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/util/List;
 	public final fun component3 ()Ljava/util/Map;
 	public final fun component4 ()Ljava/util/List;
 	public final fun component5 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)Lio/relaykotlin/runtime/network/IncrementalPayload;
-	public static synthetic fun copy$default (Lio/relaykotlin/runtime/network/IncrementalPayload;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/IncrementalPayload;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/util/List;
+	public final fun component8 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Lio/relaykotlin/runtime/network/IncrementalPayload;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/network/IncrementalPayload;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/IncrementalPayload;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getData ()Ljava/util/Map;
 	public final fun getDataJson ()Lkotlinx/serialization/json/JsonObject;
 	public final fun getErrors ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getItemValues ()Ljava/util/List;
 	public final fun getItems ()Ljava/util/List;
 	public final fun getItemsJson ()Lkotlinx/serialization/json/JsonArray;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getPath ()Ljava/util/List;
+	public final fun getSubPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/runtime/network/IncrementalPending {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lio/relaykotlin/runtime/network/IncrementalPending;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/network/IncrementalPending;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/IncrementalPending;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
 	public final fun getLabel ()Ljava/lang/String;
 	public final fun getPath ()Ljava/util/List;
 	public fun hashCode ()I
@@ -723,6 +765,25 @@ public final class io/relaykotlin/runtime/query/DefaultFragmentRef : io/relaykot
 public abstract interface class io/relaykotlin/runtime/query/FragmentRef {
 	public abstract fun get__fragments ()Ljava/util/Map;
 	public abstract fun get__id ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/runtime/query/LiveQueryMetadata {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Long;)V
+	public synthetic fun <init> (Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Long;
+	public final fun copy (Ljava/lang/Long;)Lio/relaykotlin/runtime/query/LiveQueryMetadata;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/query/LiveQueryMetadata;Ljava/lang/Long;ILjava/lang/Object;)Lio/relaykotlin/runtime/query/LiveQueryMetadata;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPollingIntervalMs ()Ljava/lang/Long;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/runtime/query/LiveQueryMetadataKt {
+	public static final fun parseOperationHeaderDirectives (Ljava/lang/String;)Ljava/util/List;
+	public static final fun stripLivePollingDirectives (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun textForNetwork (Lio/relaykotlin/runtime/query/RequestParameters;)Ljava/lang/String;
 }
 
 public abstract interface class io/relaykotlin/runtime/query/NormalizationArgument {
@@ -989,6 +1050,23 @@ public final class io/relaykotlin/runtime/query/NormalizationSelection$TypeDiscr
 	public static synthetic fun copy$default (Lio/relaykotlin/runtime/query/NormalizationSelection$TypeDiscriminator;Ljava/lang/String;ILjava/lang/Object;)Lio/relaykotlin/runtime/query/NormalizationSelection$TypeDiscriminator;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAbstractKey ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/runtime/query/OperationHeaderDirective {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;II)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;II)Lio/relaykotlin/runtime/query/OperationHeaderDirective;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/query/OperationHeaderDirective;Ljava/lang/String;Ljava/lang/String;IIIILjava/lang/Object;)Lio/relaykotlin/runtime/query/OperationHeaderDirective;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArgumentsText ()Ljava/lang/String;
+	public final fun getEnd ()I
+	public final fun getName ()Ljava/lang/String;
+	public final fun getStart ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -1363,19 +1441,34 @@ public abstract interface class io/relaykotlin/runtime/query/RelaySubscription {
 	public abstract fun parseData (Ljava/util/Map;)Ljava/lang/Object;
 }
 
+public final class io/relaykotlin/runtime/query/RequestMetadata {
+	public fun <init> ()V
+	public fun <init> (Lio/relaykotlin/runtime/query/LiveQueryMetadata;)V
+	public synthetic fun <init> (Lio/relaykotlin/runtime/query/LiveQueryMetadata;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/relaykotlin/runtime/query/LiveQueryMetadata;
+	public final fun copy (Lio/relaykotlin/runtime/query/LiveQueryMetadata;)Lio/relaykotlin/runtime/query/RequestMetadata;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/query/RequestMetadata;Lio/relaykotlin/runtime/query/LiveQueryMetadata;ILjava/lang/Object;)Lio/relaykotlin/runtime/query/RequestMetadata;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLive ()Lio/relaykotlin/runtime/query/LiveQueryMetadata;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/relaykotlin/runtime/query/RequestParameters {
-	public fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/runtime/query/RequestMetadata;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/runtime/query/RequestMetadata;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Lio/relaykotlin/runtime/query/OperationKind;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/relaykotlin/runtime/query/RequestParameters;
-	public static synthetic fun copy$default (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/relaykotlin/runtime/query/RequestParameters;
+	public final fun component6 ()Lio/relaykotlin/runtime/query/RequestMetadata;
+	public final fun copy (Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/runtime/query/RequestMetadata;)Lio/relaykotlin/runtime/query/RequestParameters;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/lang/String;Lio/relaykotlin/runtime/query/OperationKind;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/relaykotlin/runtime/query/RequestMetadata;ILjava/lang/Object;)Lio/relaykotlin/runtime/query/RequestParameters;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCacheID ()Ljava/lang/String;
 	public final fun getId ()Ljava/lang/String;
+	public final fun getMetadata ()Lio/relaykotlin/runtime/query/RequestMetadata;
 	public final fun getName ()Ljava/lang/String;
 	public final fun getOperationKind ()Lio/relaykotlin/runtime/query/OperationKind;
 	public final fun getText ()Ljava/lang/String;
@@ -1862,8 +1955,8 @@ public final class io/relaykotlin/runtime/store/StreamingJsonNormalizer {
 }
 
 public final class io/relaykotlin/runtime/store/StreamingNormalizationResult {
-	public fun <init> (Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Z)V
-	public synthetic fun <init> (Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;ZLjava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;ZLjava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/relaykotlin/runtime/store/RecordSource;
 	public final fun component2 ()Ljava/util/List;
 	public final fun component3 ()Ljava/util/List;
@@ -1871,15 +1964,19 @@ public final class io/relaykotlin/runtime/store/StreamingNormalizationResult {
 	public final fun component5 ()Z
 	public final fun component6 ()Ljava/util/Map;
 	public final fun component7 ()Z
-	public final fun copy (Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;Z)Lio/relaykotlin/runtime/store/StreamingNormalizationResult;
-	public static synthetic fun copy$default (Lio/relaykotlin/runtime/store/StreamingNormalizationResult;Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;ZILjava/lang/Object;)Lio/relaykotlin/runtime/store/StreamingNormalizationResult;
+	public final fun component8 ()Ljava/util/List;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;ZLjava/util/List;Ljava/util/List;)Lio/relaykotlin/runtime/store/StreamingNormalizationResult;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/store/StreamingNormalizationResult;Lio/relaykotlin/runtime/store/RecordSource;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZLjava/util/Map;ZLjava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/StreamingNormalizationResult;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCompleted ()Ljava/util/List;
 	public final fun getErrors ()Ljava/util/List;
 	public final fun getExtensions ()Ljava/util/Map;
 	public final fun getHandlePayloads ()Ljava/util/List;
 	public final fun getHasData ()Z
 	public final fun getHasNext ()Z
 	public final fun getIncremental ()Ljava/util/List;
+	public final fun getPending ()Ljava/util/List;
 	public final fun getRecordSource ()Lio/relaykotlin/runtime/store/RecordSource;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

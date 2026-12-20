@@ -14,14 +14,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * `@live` / `@client_polling` equivalents and entrypoint preloading
- * (parity item 17).
+ * `@live` / `@client_polling` support and entrypoint preloading
+ * (parity item 17, loop5 L5-3).
  *
- * The OSS relay-compiler 21.0.1 does not accept `@live` or
- * `@client_polling` directives (verified against the pinned compiler:
- * both are "Unknown directive"; `@live_query` was removed in v21), so
- * these are runtime APIs with the same semantics rather than document
- * directives:
+ * Document directives work when declared in the schema fed to the
+ * official relay-compiler 21.0.1 (see
+ * `docs/live-polling-and-entrypoints.md` for the exact lowering:
+ * `@client_polling(interval:)` becomes `params.metadata.live.
+ * polling_interval`; `@live` alone emits no metadata and is recovered
+ * from the operation text by the compiler-adapter). The resulting
+ * [io.relaykotlin.runtime.query.RequestMetadata.live] auto-starts via
+ * [startMetadataDirectedQuery] from `useLazyLoadQuery` and [loadQuery].
+ * Without the directives in the schema the compiler rejects them as
+ * "Unknown directive" (`@live_query` was removed in v21), so the
+ * runtime APIs below remain available with the same semantics:
  *
  * - [startPollingQuery]: `@client_polling(interval)` — initial fetch
  *   honoring the fetch policy, then refetch on an interval while active.
@@ -224,10 +230,14 @@ public fun <TProps> preloadEntryPoint(
 /**
  * Directive-style query execution modifiers (loop3 L3-5).
  *
- * Because OSS `relay-compiler@21.0.1` rejects `@live` and `@client_polling`
- * in GraphQL documents as unknown directives, these Kotlin-side directive
- * descriptors let callers attach equivalent semantics directly to a
- * [RelayQuery] and execute it uniformly via [startDirectedQuery].
+ * These Kotlin-side directive descriptors attach `@live` /
+ * `@client_polling` semantics directly to a [RelayQuery] and execute it
+ * uniformly via [startDirectedQuery] — for queries whose documents do
+ * not carry the directives (document directives declared in the schema
+ * are supported directly since loop5 L5-3 and auto-start from
+ * `useLazyLoadQuery`/`loadQuery`; an explicit [startDirectedQuery] on
+ * such a query replaces, not stacks with, that auto-start only when the
+ * caller opts out there).
  */
 public sealed interface QueryDirective {
     /** Equivalent of `@live`: initial fetch followed by subscription-transport pushes. */
@@ -299,6 +309,57 @@ public fun <TData> startDirectedQuery(
         fetchPolicy = fetchPolicy,
         onError = onError,
     )
+}
+
+/**
+ * Starts the live/polling behavior declared by [query]'s document
+ * directives (`@live` / `@client_polling(interval:)`, carried as
+ * `request.params.metadata.live`; loop5 L5-3), or returns null when the
+ * query carries no such metadata.
+ *
+ * Dispatch: a polling interval starts [startPollingQuery]; plain
+ * `@live` starts [startLiveQuery]. When both directives were present
+ * the compiler metadata carries only the interval, so polling wins.
+ *
+ * [fetchPolicy] governs only the initial fetch of the started handle
+ * (default [FetchPolicy.STORE_OR_NETWORK], like [startDirectedQuery]):
+ * `useLazyLoadQuery` and [loadQuery] pass [FetchPolicy.STORE_ONLY]
+ * because they own the initial load themselves (no double fetch), while
+ * interval polls / the live stream still run. Poll failures report to
+ * [onError] and polling continues; a live-stream failure reports to
+ * [onError] and terminates the stream. Disposing the returned handle
+ * stops polling/streaming and releases its retain.
+ */
+public fun <TData> startMetadataDirectedQuery(
+    environment: RelayEnvironment,
+    scope: CoroutineScope,
+    query: RelayQuery<TData>,
+    variables: Map<String, Any?> = emptyMap(),
+    fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    onError: ((Throwable) -> Unit)? = null,
+): Disposable? {
+    val live = query.request.params.metadata?.live ?: return null
+    val intervalMs = live.pollingIntervalMs
+    return if (intervalMs != null) {
+        startPollingQuery(
+            environment = environment,
+            scope = scope,
+            query = query,
+            variables = variables,
+            intervalMs = intervalMs,
+            fetchPolicy = fetchPolicy,
+            onError = onError,
+        )
+    } else {
+        startLiveQuery(
+            environment = environment,
+            scope = scope,
+            query = query,
+            variables = variables,
+            fetchPolicy = fetchPolicy,
+            onError = onError,
+        )
+    }
 }
 
 /**

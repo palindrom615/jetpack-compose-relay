@@ -20,7 +20,11 @@ import io.relaykotlin.runtime.query.RelayQuery
  * `@client_polling(interval)` equivalent (parity item 17): loads [query]
  * like [useLazyLoadQuery] and refetches it every [intervalMs] while
  * composed. Poll failures keep the last data and report to [onPollError];
- * polling stops on unmount / variables / interval change.
+ * polling stops on unmount / variables / interval change. For a query
+ * whose document already carries `@client_polling`, plain
+ * [useLazyLoadQuery] auto-starts polling (loop5 L5-3) and this hook is
+ * only needed to override the interval/callback; either way polling
+ * does not double-start.
  */
 @Composable
 public fun <TData> usePollingQuery(
@@ -41,7 +45,11 @@ public fun <TData> usePollingQuery(
         ) { currentOnPollError?.invoke(it) }
         onDispose { disposable.dispose() }
     }
-    return useLazyLoadQuery(query, variables, fetchPolicy)
+    // Opt out of directive auto-start: this hook owns live/polling.
+    return useLazyLoadQuery(
+        query, variables, fetchPolicy,
+        enableDirectiveLivePolling = false,
+    )
 }
 
 /**
@@ -49,7 +57,10 @@ public fun <TData> usePollingQuery(
  * [useLazyLoadQuery] and applies server-pushed live updates over the
  * subscription transport while composed. The server must support live
  * queries on its subscription endpoint. Stream errors keep the last data
- * and report to [onLiveError]; the stream stops on unmount.
+ * and report to [onLiveError]; the stream stops on unmount. For a query
+ * whose document already carries `@live`, plain [useLazyLoadQuery]
+ * auto-starts the stream (loop5 L5-3); either way it does not
+ * double-start.
  */
 @Composable
 public fun <TData> useLiveQuery(
@@ -69,7 +80,11 @@ public fun <TData> useLiveQuery(
         ) { currentOnLiveError?.invoke(it) }
         onDispose { disposable.dispose() }
     }
-    return useLazyLoadQuery(query, variables, fetchPolicy)
+    // Opt out of directive auto-start: this hook owns live/polling.
+    return useLazyLoadQuery(
+        query, variables, fetchPolicy,
+        enableDirectiveLivePolling = false,
+    )
 }
 
 /** Loader returned by [useEntryPointLoader]. */

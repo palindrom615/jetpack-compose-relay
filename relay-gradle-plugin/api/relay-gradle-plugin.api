@@ -6,6 +6,7 @@ public abstract class io/relaykotlin/gradle/GenerateRelayKotlinTask : org/gradle
 	public abstract fun getOutputDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPackageName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getResolverSourceFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getScalarTypes ()Lorg/gradle/api/provider/MapProperty;
 	public abstract fun getSchemaFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
@@ -22,6 +23,7 @@ public abstract class io/relaykotlin/gradle/RelayExtension {
 	public final fun getPackageName ()Lorg/gradle/api/provider/Property;
 	public final fun getResolverSourceFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public final fun getRunRelayCompiler ()Lorg/gradle/api/provider/Property;
+	public final fun getScalarTypes ()Lorg/gradle/api/provider/MapProperty;
 	public final fun getSchemaFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
@@ -34,6 +36,7 @@ public final class io/relaykotlin/gradle/RelayGradlePlugin : org/gradle/api/Plug
 public abstract class io/relaykotlin/gradle/RunRelayCompilerTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getClientSchemaFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getCompilerCommand ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getCompilerConfigFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getCompilerInputs ()Lorg/gradle/api/file/ConfigurableFileCollection;

@@ -163,3 +163,14 @@ type Hardening {
   maybeChildren: [Hardening]
   echo(status: PostStatus, maybeStatus: PostStatus, count: Int, term: String): String
 }
+
+# --- @live / @client_polling (loop5 L5-3) ---
+# Declared in the main schema (not clientSchema.graphql): the pinned
+# relay-compiler 21.0.1 lowers @client_polling(interval:) to
+# params.metadata.live.polling_interval either way, but @live alone emits
+# no metadata (params.metadata stays {}), so the adapter recovers it from
+# the operation text -- which only retains the directive when it is
+# declared here. Declared via schemaExtensions, @live is stripped from the
+# text and the artifact is indistinguishable from a plain query.
+directive @live on QUERY
+directive @client_polling(interval: Int!) on QUERY

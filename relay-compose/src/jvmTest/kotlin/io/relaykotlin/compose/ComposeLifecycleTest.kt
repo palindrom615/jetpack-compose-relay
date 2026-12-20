@@ -14,10 +14,12 @@ import io.relaykotlin.runtime.environment.RelayEnvironment
 import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.network.GraphQLErrorPolicy
 import io.relaykotlin.runtime.network.GraphQLResponse
+import io.relaykotlin.runtime.network.IncrementalPayload
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.DefaultFragmentRef
 import io.relaykotlin.runtime.query.FragmentRef
+import io.relaykotlin.runtime.query.LiveQueryMetadata
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationOperation
 import io.relaykotlin.runtime.query.NormalizationSelection
@@ -31,6 +33,7 @@ import io.relaykotlin.runtime.query.RelayMutation
 import io.relaykotlin.runtime.query.RelayPaginationFragment
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.query.RelaySubscription
+import io.relaykotlin.runtime.query.RequestMetadata
 import io.relaykotlin.runtime.query.RequestParameters
 import io.relaykotlin.runtime.store.MissingFragmentDataException
 import io.relaykotlin.runtime.store.RelayStore
@@ -41,7 +44,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -83,6 +88,25 @@ class ComposeLifecycleTest {
                 Snapshot.sendApplyNotifications()
                 frameClock.sendFrame(System.nanoTime())
                 scope.advanceUntilIdle()
+            }
+        }
+
+        /**
+         * Bounded variant for polling content (loop5 L5-3): a polling
+         * query reschedules its delay forever, so [pump]'s
+         * advanceUntilIdle would never go idle. Runs only work due at
+         * the current virtual time.
+         */
+        fun setContentBounded(content: @Composable () -> Unit) {
+            composition.setContent(content)
+            pumpCurrent()
+        }
+
+        fun pumpCurrent() {
+            repeat(5) {
+                Snapshot.sendApplyNotifications()
+                frameClock.sendFrame(System.nanoTime())
+                scope.testScheduler.runCurrent()
             }
         }
 
@@ -820,5 +844,265 @@ class ComposeLifecycleTest {
         assertEquals(null, errored)
         assertFalse(mutationResult!!.isInFlight)
         headless.dispose()
+    }
+
+    @Test
+    fun useLazyLoadQueryRendersDeferredChunksProgressively() = runTest {
+        // Loop5 L5-6: a @defer query on the standard useLazyLoadQuery
+        // path consumes the network stream; the first chunk renders as
+        // Loading(partial), the deferred chunk completes to Success.
+        val gate = CompletableDeferred<Unit>()
+        val deferQuery = object : RelayQuery<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters(
+                    "UserDeferQuery", OperationKind.QUERY,
+                    text = "query UserDeferQuery { user { id name ...Bio @defer } }",
+                ),
+                operation = NormalizationOperation(
+                    name = "UserDeferQuery",
+                    selections = listOf(
+                        NormalizationSelection.LinkedField(
+                            name = "user",
+                            concreteType = "User",
+                            selections = listOf(
+                                NormalizationSelection.ScalarField("id"),
+                                NormalizationSelection.ScalarField("name"),
+                                NormalizationSelection.Defer(
+                                    label = "Bio_defer",
+                                    selections = listOf(
+                                        NormalizationSelection.ScalarField("bio"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                fragment = ReaderFragment(
+                    "UserDeferQuery",
+                    "Query",
+                    selections = listOf(
+                        ReaderSelection.LinkedField(
+                            name = "user",
+                            selections = listOf(
+                                ReaderSelection.ScalarField("id"),
+                                ReaderSelection.ScalarField("name"),
+                                ReaderSelection.ScalarField("bio"),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            @Suppress("UNCHECKED_CAST")
+            override fun parseData(raw: Map<String, Any?>): String {
+                val user = raw["user"] as Map<String, Any?>
+                return "${user["name"]}/${user["bio"]}"
+            }
+        }
+        val env = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ -> GraphQLResponse() },
+                streamFetchFn = { _, _ ->
+                    flow {
+                        emit(
+                            GraphQLResponse(
+                                data = mapOf(
+                                    "user" to mapOf("id" to "u1", "name" to "Alice"),
+                                ),
+                                hasNext = true,
+                            ),
+                        )
+                        gate.await()
+                        emit(
+                            GraphQLResponse(
+                                incremental = listOf(
+                                    IncrementalPayload(
+                                        label = "Bio_defer",
+                                        path = listOf("user"),
+                                        data = mapOf("bio" to "Deferred"),
+                                    ),
+                                ),
+                                hasNext = false,
+                            ),
+                        )
+                    }
+                },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(deferQuery, fetchPolicy = FetchPolicy.STORE_OR_NETWORK)
+            }
+        }
+        // First chunk published progressively: partial data renders
+        // under Loading while the deferred chunk is still in flight.
+        assertEquals(QueryResult.Loading("Alice/null"), result)
+        gate.complete(Unit)
+        headless.pump()
+        assertEquals(QueryResult.Success("Alice/Deferred"), result)
+        headless.dispose()
+    }
+
+    // --- Loop5 L5-3: @live/@client_polling directive auto-start ---
+
+    private fun counterQuery(metadata: RequestMetadata?): RelayQuery<Int?> =
+        object : RelayQuery<Int?> {
+            override val request = ConcreteRequest(
+                params = RequestParameters(
+                    "CounterQuery", OperationKind.QUERY,
+                    text = "query CounterQuery { counter }", metadata = metadata,
+                ),
+                operation = NormalizationOperation(
+                    "CounterQuery",
+                    selections = listOf(NormalizationSelection.ScalarField("counter")),
+                ),
+                fragment = ReaderFragment(
+                    "CounterQuery", "Query",
+                    selections = listOf(ReaderSelection.ScalarField("counter")),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): Int? =
+                (raw["counter"] as? Number)?.toInt()
+        }
+
+    private val pollingCounterQuery = counterQuery(
+        RequestMetadata(live = LiveQueryMetadata(pollingIntervalMs = 1_000)),
+    )
+    private val liveCounterQuery = counterQuery(
+        RequestMetadata(live = LiveQueryMetadata()),
+    )
+
+    @Test
+    fun lazyLoadQueryAutoStartsClientPollingWithoutDoubleFetch() = runTest {
+        var networkCalls = 0
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                GraphQLResponse(data = mapOf("counter" to ++networkCalls))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<Int?>? = null
+        headless.setContentBounded {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(pollingCounterQuery)
+            }
+        }
+        assertEquals(QueryResult.Success(1), result)
+        assertEquals(1, networkCalls, "initial fetch only, no double fetch")
+
+        advanceTimeBy(1_000)
+        headless.pumpCurrent()
+        assertEquals(2, networkCalls, "first interval poll")
+        assertEquals(QueryResult.Success(2), result)
+
+        advanceTimeBy(1_000)
+        headless.pumpCurrent()
+        assertEquals(3, networkCalls)
+        assertEquals(QueryResult.Success(3), result)
+
+        headless.dispose()
+        advanceTimeBy(5_000)
+        assertEquals(3, networkCalls, "polling stops on unmount")
+    }
+
+    @Test
+    fun lazyLoadQueryDirectiveOptOutDoesNotPoll() = runTest {
+        var networkCalls = 0
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                GraphQLResponse(data = mapOf("counter" to ++networkCalls))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<Int?>? = null
+        headless.setContentBounded {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(
+                    pollingCounterQuery, enableDirectiveLivePolling = false,
+                )
+            }
+        }
+        assertEquals(QueryResult.Success(1), result)
+        advanceTimeBy(5_000)
+        headless.pumpCurrent()
+        assertEquals(1, networkCalls, "opted out: no interval polls")
+        headless.dispose()
+    }
+
+    @Test
+    fun usePollingQueryDoesNotDoubleStartDirectivePolling() = runTest {
+        var networkCalls = 0
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                GraphQLResponse(data = mapOf("counter" to ++networkCalls))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<Int?>? = null
+        headless.setContentBounded {
+            RelayEnvironmentProvider(env) {
+                // Explicit 3s interval over a @client_polling(1000) query:
+                // only the explicit hook may poll.
+                result = usePollingQuery(pollingCounterQuery, intervalMs = 3_000)
+            }
+        }
+        assertEquals(QueryResult.Success(1), result)
+        assertEquals(1, networkCalls)
+        advanceTimeBy(1_000)
+        headless.pumpCurrent()
+        assertEquals(1, networkCalls, "directive auto-start must not also poll")
+        advanceTimeBy(2_000)
+        headless.pumpCurrent()
+        assertEquals(2, networkCalls, "explicit interval poll")
+        assertEquals(QueryResult.Success(2), result)
+        headless.dispose()
+    }
+
+    @Test
+    fun lazyLoadQueryAutoStartsLiveStream() = runTest {
+        var networkCalls = 0
+        var subscribeCalls = 0
+        var streamCancelled = false
+        val pushes = MutableSharedFlow<GraphQLResponse>(extraBufferCapacity = 8)
+        val env = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ ->
+                    GraphQLResponse(data = mapOf("counter" to ++networkCalls))
+                },
+                subscribeFn = { _, _ ->
+                    subscribeCalls++
+                    pushes.onCompletion { streamCancelled = true }
+                },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<Int?>? = null
+        headless.setContentBounded {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(liveCounterQuery)
+            }
+        }
+        assertEquals(QueryResult.Success(1), result)
+        assertEquals(1, networkCalls, "initial fetch only, no double fetch")
+        assertEquals(1, subscribeCalls, "live stream opened")
+
+        pushes.emit(GraphQLResponse(data = mapOf("counter" to 42)))
+        headless.pumpCurrent()
+        assertEquals(QueryResult.Success(42), result, "pushed payload recomposes")
+
+        headless.dispose()
+        assertTrue(streamCancelled, "live stream stops on unmount")
     }
 }

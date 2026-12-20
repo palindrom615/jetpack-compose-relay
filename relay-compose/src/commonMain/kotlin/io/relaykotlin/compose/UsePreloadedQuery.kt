@@ -22,6 +22,10 @@ public typealias PreloadedQuery<TData> = io.relaykotlin.runtime.environment.Prel
 
 /**
  * Starts fetching a [RelayQuery] outside of composition (Render-as-You-Fetch).
+ * `@live`/`@client_polling` document directives auto-start alongside the
+ * preload (loop5 L5-3) unless [enableDirectiveLivePolling] is false;
+ * poll/live failures report to [onDirectiveError]. See the runtime
+ * `loadQuery` for the full semantics.
  */
 public fun <TData> loadQuery(
     environment: RelayEnvironment,
@@ -29,8 +33,13 @@ public fun <TData> loadQuery(
     query: RelayQuery<TData>,
     variables: Map<String, Any?> = emptyMap(),
     fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+    enableDirectiveLivePolling: Boolean = true,
+    onDirectiveError: ((Throwable) -> Unit)? = null,
 ): PreloadedQuery<TData> =
-    io.relaykotlin.runtime.environment.loadQuery(environment, scope, query, variables, fetchPolicy)
+    io.relaykotlin.runtime.environment.loadQuery(
+        environment, scope, query, variables, fetchPolicy,
+        enableDirectiveLivePolling, onDirectiveError,
+    )
 
 /**
  * Consumes a [PreloadedQuery] started by [loadQuery] and subscribes to store updates.

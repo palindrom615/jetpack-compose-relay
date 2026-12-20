@@ -553,7 +553,7 @@ internal class JsonPayloadNode(private val data: JsonObject) : PayloadNode {
 }
 
 /** Converts a JSON leaf (or custom-scalar subtree) to plain Kotlin values. */
-private fun jsonScalarValue(element: JsonElement): Any? = when (element) {
+internal fun jsonScalarValue(element: JsonElement): Any? = when (element) {
     is JsonNull -> null
     is JsonPrimitive ->
         if (element.isString) {

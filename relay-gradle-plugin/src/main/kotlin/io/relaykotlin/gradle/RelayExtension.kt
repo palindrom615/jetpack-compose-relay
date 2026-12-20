@@ -6,6 +6,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.model.ObjectFactory
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import javax.inject.Inject
 
@@ -23,7 +24,9 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
     /**
      * Client schema extension SDL files (the same files passed to
      * relay-compiler via `schemaExtensions`); merged with [schemaFile] so
-     * client-extension fields are typed in generated Kotlin.
+     * client-extension fields are typed in generated Kotlin. Tracked as
+     * an input of both the compiler task and codegen, so editing one
+     * re-runs relay-compiler, not just codegen over stale artifacts.
      */
     public val clientSchemaFiles: ConfigurableFileCollection = objects.fileCollection()
 
@@ -53,7 +56,10 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
     /** Explicit relay.config file; when unset the compiler searches upward from [compilerWorkingDirectory]. */
     public val compilerConfigFile: RegularFileProperty = objects.fileProperty()
 
-    /** Working directory for the compiler process; defaults to the project directory. */
+    /**
+     * Working directory for the compiler process; convention is the
+     * project directory (set by the plugin, configuration-cache safe).
+     */
     public val compilerWorkingDirectory: DirectoryProperty = objects.directoryProperty()
 
     public val compilerTimeoutSeconds: Property<Long> = objects.property(Long::class.java)
@@ -62,13 +68,32 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
     /**
      * Files the official compiler reads, tracked as inputs of the
      * `runRelayCompiler` task so document/config changes re-run it
-     * (parity item 13). Convention: `relay.config.json`, `package.json`,
-     * `package-lock.json`, and JS/TS/GraphQL sources under `src/` of the
-     * compiler working directory (artifact directory excluded). Add with
-     * `compilerInputs.from(...)`, or replace entirely with
-     * `compilerInputs.setFrom(...)` for non-standard layouts — in
-     * particular when documents live outside `src/` or the compiler
-     * binary/version pin is not captured by package.json.
+     * (parity item 13, loop5 L5-2). Convention: `relay.config.json` /
+     * `relay.config.js` / `.cjs` / `.mjs`, `package.json`,
+     * `package-lock.json` / `yarn.lock` / `pnpm-lock.yaml`, and
+     * JS/TS/GraphQL sources anywhere under the compiler working
+     * directory (`node_modules`, `build`, `.git`, `__generated__`, and
+     * the artifact directory excluded), so non-`src/` layouts are
+     * covered. Add with `compilerInputs.from(...)`, or replace entirely
+     * with `compilerInputs.setFrom(...)` — in particular for monorepos
+     * where scanning the whole working directory is too broad, or when
+     * the compiler binary/version pin is not captured by a lockfile.
      */
     public val compilerInputs: ConfigurableFileCollection = objects.fileCollection()
+
+    /**
+     * Custom scalar type mapping (loop5 L5-7): GraphQL scalar name ->
+     * fully-qualified Kotlin type name, e.g.
+     * `scalarTypes.put("DateTime", "java.time.Instant")`. Mapped scalars
+     * type generated fields, operation variables, and input fields
+     * (including inside lists) instead of `Any`; unmapped scalars keep
+     * the `Any`/`Any?` default. String wire values decode via
+     * parse/fromString/constructor for well-known types
+     * (java.time.*, UUID, BigDecimal/BigInteger, kotlinx-datetime);
+     * other mapped types must arrive already typed (register a runtime
+     * `ScalarCodec` for the scalar). Variables encode via `toString()`
+     * (identity for String/number/Boolean mappings).
+     */
+    public val scalarTypes: MapProperty<String, String> =
+        objects.mapProperty(String::class.java, String::class.java)
 }

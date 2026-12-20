@@ -1,7 +1,9 @@
 package io.relaykotlin.runtime.store
 
 import io.relaykotlin.runtime.network.GraphQLError
+import io.relaykotlin.runtime.network.IncrementalCompleted
 import io.relaykotlin.runtime.network.IncrementalPayload
+import io.relaykotlin.runtime.network.IncrementalPending
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationOperation
 import io.relaykotlin.runtime.query.NormalizationSelection
@@ -29,6 +31,10 @@ public data class StreamingNormalizationResult(
     val extensions: Map<String, Any?>? = null,
     /** True when the envelope carried a non-null `data` object that was normalized. */
     val hasData: Boolean = false,
+    /** Top-level `pending` announcements (newer envelope, loop5 L5-6), or null when absent. */
+    val pending: List<IncrementalPending>? = null,
+    /** Top-level `completed` entries (newer envelope, loop5 L5-6), or null when absent. */
+    val completed: List<IncrementalCompleted>? = null,
 )
 
 /**
@@ -86,6 +92,8 @@ public class StreamingJsonNormalizer(
         reader.skipWhitespace()
         var errors: List<GraphQLError>? = null
         var incremental: List<IncrementalPayload>? = null
+        var pending: List<IncrementalPending>? = null
+        var completed: List<IncrementalCompleted>? = null
         var hasNext = false
         var extensions: Map<String, Any?>? = null
         var hasData = false
@@ -118,6 +126,8 @@ public class StreamingJsonNormalizer(
                 }
                 "errors" -> errors = readGraphQLErrors(reader)
                 "incremental" -> incremental = readIncrementalPayloads(reader)
+                "pending" -> pending = readIncrementalPending(reader)
+                "completed" -> completed = readIncrementalCompleted(reader)
                 "hasNext" -> hasNext = when (reader.peek()) {
                     't', 'f' -> reader.readBoolean()
                     else -> {
@@ -144,6 +154,8 @@ public class StreamingJsonNormalizer(
             hasNext = hasNext,
             extensions = extensions,
             hasData = hasData,
+            pending = pending,
+            completed = completed,
         )
     }
 
@@ -735,6 +747,11 @@ internal fun readGraphQLErrors(reader: FastJsonReader): List<GraphQLError>? {
 /**
  * Reads a GraphQL `incremental` array (or null) at the reader position,
  * materializing each entry's `data`/`items` as plain maps/lists.
+ * Both envelope generations are accepted (loop5 L5-6): the advertised
+ * `deferSpec=20220824` entries (`label`/`path`/`data`|`items`) and the
+ * newer pending/completed entries (`id`/`subPath`/`data`|`items`, with
+ * `path` also tolerated). Streamed scalar items are kept verbatim in
+ * `itemValues` (the map-typed `items` projects them to null).
  * Shared by [StreamingJsonNormalizer] and `GraphQLJsonCodec` (loop4 L4-2).
  */
 internal fun readIncrementalPayloads(reader: FastJsonReader): List<IncrementalPayload>? {
@@ -751,30 +768,18 @@ internal fun readIncrementalPayloads(reader: FastJsonReader): List<IncrementalPa
             throw IllegalArgumentException("Incremental payload entry must be an object at ${reader.pos}")
         }
         var label: String? = null
+        var id: String? = null
         var path: List<Any> = emptyList()
+        var subPath: List<Any>? = null
         var data: Map<String, Any?>? = null
-        var items: List<Map<String, Any?>?>? = null
+        var itemValues: List<Any?>? = null
         var errors: List<GraphQLError>? = null
         reader.readObjectEntries { key ->
             when (key) {
-                "label" -> {
-                    val value = reader.readAnyValue()
-                    label = when (value) {
-                        is String -> value
-                        is Number, is Boolean -> value.toString()
-                        else -> null
-                    }
-                }
-                "path" -> path = if (reader.peek() == '[') {
-                    val segments = mutableListOf<Any>()
-                    reader.readArrayItems {
-                        reader.readAnyValue()?.let { segments.add(it) }
-                    }
-                    segments
-                } else {
-                    reader.skipValue()
-                    emptyList()
-                }
+                "label" -> label = readIncrementalString(reader)
+                "id" -> id = readIncrementalString(reader)
+                "path" -> path = readIncrementalPath(reader) ?: emptyList()
+                "subPath" -> subPath = readIncrementalPath(reader)
                 "data" -> data = if (reader.peek() == '{') {
                     @Suppress("UNCHECKED_CAST")
                     reader.readAnyValue() as Map<String, Any?>
@@ -782,16 +787,10 @@ internal fun readIncrementalPayloads(reader: FastJsonReader): List<IncrementalPa
                     reader.skipValue()
                     null
                 }
-                "items" -> items = if (reader.peek() == '[') {
-                    val list = mutableListOf<Map<String, Any?>?>()
+                "items" -> itemValues = if (reader.peek() == '[') {
+                    val list = mutableListOf<Any?>()
                     reader.readArrayItems {
-                        if (reader.peek() == '{') {
-                            @Suppress("UNCHECKED_CAST")
-                            list.add(reader.readAnyValue() as Map<String, Any?>)
-                        } else {
-                            reader.skipValue()
-                            list.add(null)
-                        }
+                        list.add(reader.readAnyValue())
                     }
                     list
                 } else {
@@ -807,13 +806,97 @@ internal fun readIncrementalPayloads(reader: FastJsonReader): List<IncrementalPa
                 label = label,
                 path = path,
                 data = data,
-                items = items,
                 errors = errors,
+                id = id,
+                subPath = subPath,
+                itemValues = itemValues,
             ),
         )
     }
     return payloads
 }
+
+/** Reads a `pending` array (newer envelope) at the reader position, or null. */
+internal fun readIncrementalPending(reader: FastJsonReader): List<IncrementalPending>? {
+    if (reader.peek() == 'n') {
+        reader.readNull()
+        return null
+    }
+    if (reader.peek() != '[') {
+        throw IllegalArgumentException("GraphQL \"pending\" must be an array or null at ${reader.pos}")
+    }
+    val pending = mutableListOf<IncrementalPending>()
+    reader.readArrayItems {
+        if (reader.peek() != '{') {
+            throw IllegalArgumentException("Pending entry must be an object at ${reader.pos}")
+        }
+        var id: String? = null
+        var path: List<Any> = emptyList()
+        var label: String? = null
+        reader.readObjectEntries { key ->
+            when (key) {
+                "id" -> id = readIncrementalString(reader)
+                "path" -> path = readIncrementalPath(reader) ?: emptyList()
+                "label" -> label = readIncrementalString(reader)
+                else -> reader.skipValue()
+            }
+        }
+        // Entries without an id cannot be referenced by later chunks.
+        id?.let { pending.add(IncrementalPending(id = it, path = path, label = label)) }
+    }
+    return pending
+}
+
+/** Reads a `completed` array (newer envelope) at the reader position, or null. */
+internal fun readIncrementalCompleted(reader: FastJsonReader): List<IncrementalCompleted>? {
+    if (reader.peek() == 'n') {
+        reader.readNull()
+        return null
+    }
+    if (reader.peek() != '[') {
+        throw IllegalArgumentException("GraphQL \"completed\" must be an array or null at ${reader.pos}")
+    }
+    val completed = mutableListOf<IncrementalCompleted>()
+    reader.readArrayItems {
+        if (reader.peek() != '{') {
+            throw IllegalArgumentException("Completed entry must be an object at ${reader.pos}")
+        }
+        var id: String? = null
+        var errors: List<GraphQLError>? = null
+        reader.readObjectEntries { key ->
+            when (key) {
+                "id" -> id = readIncrementalString(reader)
+                "errors" -> errors = readGraphQLErrors(reader)
+                else -> reader.skipValue()
+            }
+        }
+        id?.let { completed.add(IncrementalCompleted(id = it, errors = errors)) }
+    }
+    return completed
+}
+
+/** String-or-number envelope scalar (ids are strings in the spec; some servers send numbers). */
+private fun readIncrementalString(reader: FastJsonReader): String? {
+    val value = reader.readAnyValue()
+    return when (value) {
+        is String -> value
+        is Number, is Boolean -> value.toString()
+        else -> null
+    }
+}
+
+/** Path array of string/number segments, or null when not an array. */
+private fun readIncrementalPath(reader: FastJsonReader): List<Any>? =
+    if (reader.peek() == '[') {
+        val segments = mutableListOf<Any>()
+        reader.readArrayItems {
+            reader.readAnyValue()?.let { segments.add(it) }
+        }
+        segments
+    } else {
+        reader.skipValue()
+        null
+    }
 
 /**
  * Minimal pull-style JSON reader over a [String] with strict grammar

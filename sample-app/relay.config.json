@@ -1,0 +1,7 @@
+{
+  "src": "./relay",
+  "schema": "./relay/schema.graphql",
+  "artifactDirectory": "./relay/__generated__",
+  "language": "javascript",
+  "eagerEsModules": false
+}

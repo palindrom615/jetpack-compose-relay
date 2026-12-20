@@ -17,11 +17,47 @@ public data class GraphQLError(
 )
 
 /**
- * One `@defer`/`@stream` incremental entry. When decoded from JSON the
- * payload is carried as raw [dataJson]/[itemsJson] (parity item 25) and
- * [data]/[items] materialize the Map/List form lazily on first access;
- * the environment consumes the JSON form directly without building the
- * intermediate tree.
+ * A deferred/streamed fragment announced by the server in a chunk's
+ * `pending` array (newer incremental-delivery envelope, loop5 L5-6):
+ * subsequent `incremental` entries reference it by [id] (with an optional
+ * `subPath` relative to [path]) and an [IncrementalCompleted] entry with
+ * the same [id] closes it. The advertised `deferSpec=20220824` envelope
+ * has no `pending`/`completed`; its entries carry `label`/`path` inline.
+ */
+public data class IncrementalPending(
+    val id: String,
+    val path: List<Any> = emptyList(),
+    val label: String? = null,
+)
+
+/**
+ * Completion of a [IncrementalPending] entry (newer envelope, loop5
+ * L5-6). [errors] carries failures of the deferred/streamed fragment
+ * itself (the entry then delivers no further `data`/`items`).
+ */
+public data class IncrementalCompleted(
+    val id: String,
+    val errors: List<GraphQLError>? = null,
+)
+
+/**
+ * One `@defer`/`@stream` incremental entry, in either envelope
+ * generation (loop5 L5-6):
+ *
+ * - `deferSpec=20220824` (Apollo-style): [label] + full [path] +
+ *   [data] (deferred fragment fields) or [items] (streamed list items).
+ * - Newer pending/completed envelope: [id] referencing an
+ *   [IncrementalPending] announcement, optional [subPath] relative to
+ *   that announcement's path, plus [data]/[items]; some servers send
+ *   both [path] and a top-level `completed` array.
+ *
+ * When decoded from JSON the payload is carried as raw
+ * [dataJson]/[itemsJson] (parity item 25) and [data]/[items]/
+ * [itemValues] materialize lazily on first access; the environment
+ * consumes the JSON form directly without building the intermediate
+ * tree. [itemValues] is the scalar-safe form of [items]: `@stream` over
+ * a list of scalars delivers plain values, which [items] (maps only)
+ * projects to nulls.
  */
 public class IncrementalPayload(
     public val label: String? = null,
@@ -31,6 +67,11 @@ public class IncrementalPayload(
     public val errors: List<GraphQLError>? = null,
     @RelayInternalApi public val dataJson: JsonObject? = null,
     @RelayInternalApi public val itemsJson: JsonArray? = null,
+    /** Pending-entry id this payload belongs to (newer envelope). */
+    public val id: String? = null,
+    /** Path relative to the pending entry's path (newer envelope). */
+    public val subPath: List<Any>? = null,
+    itemValues: List<Any?>? = null,
 ) {
     public val data: Map<String, Any?>? by lazy {
         data ?: dataJson?.let {
@@ -39,10 +80,26 @@ public class IncrementalPayload(
         }
     }
 
+    /** Streamed items as maps; scalar items project to null (see [itemValues]). */
     public val items: List<Map<String, Any?>?>? by lazy {
-        items ?: itemsJson?.let {
+        items ?: itemValues?.map { item ->
             @Suppress("UNCHECKED_CAST")
-            GraphQLJsonCodec.fromJsonElement(it) as List<Map<String, Any?>?>
+            item as? Map<String, Any?>
+        } ?: itemsJson?.let { array ->
+            array.map { element ->
+                (element as? JsonObject)?.let {
+                    @Suppress("UNCHECKED_CAST")
+                    GraphQLJsonCodec.fromJsonElement(it) as Map<String, Any?>
+                }
+            }
+        }
+    }
+
+    /** Streamed items verbatim (maps, scalars, or nulls), or null when absent. */
+    public val itemValues: List<Any?>? by lazy {
+        itemValues ?: items ?: itemsJson?.let {
+            @Suppress("UNCHECKED_CAST")
+            GraphQLJsonCodec.fromJsonElement(it) as List<Any?>
         }
     }
 
@@ -52,29 +109,49 @@ public class IncrementalPayload(
         data: Map<String, Any?>? = this.data,
         items: List<Map<String, Any?>?>? = this.items,
         errors: List<GraphQLError>? = this.errors,
-    ): IncrementalPayload = IncrementalPayload(label, path, data, items, errors)
+        id: String? = this.id,
+        subPath: List<Any>? = this.subPath,
+        itemValues: List<Any?>? = null,
+    ): IncrementalPayload = IncrementalPayload(
+        label = label,
+        path = path,
+        data = data,
+        items = items,
+        errors = errors,
+        id = id,
+        subPath = subPath,
+        // Keep the scalar-safe items unless the caller replaced `items`.
+        itemValues = itemValues ?: if (items == this.items) this.itemValues else null,
+    )
 
     public operator fun component1(): String? = label
     public operator fun component2(): List<Any> = path
     public operator fun component3(): Map<String, Any?>? = data
     public operator fun component4(): List<Map<String, Any?>?>? = items
     public operator fun component5(): List<GraphQLError>? = errors
+    public operator fun component6(): String? = id
+    public operator fun component7(): List<Any>? = subPath
+    public operator fun component8(): List<Any?>? = itemValues
 
     override fun equals(other: Any?): Boolean =
         other is IncrementalPayload && label == other.label && path == other.path &&
-            data == other.data && items == other.items && errors == other.errors
+            data == other.data && itemValues == other.itemValues &&
+            errors == other.errors && id == other.id && subPath == other.subPath
 
     override fun hashCode(): Int {
         var result = label?.hashCode() ?: 0
         result = 31 * result + path.hashCode()
         result = 31 * result + (data?.hashCode() ?: 0)
-        result = 31 * result + (items?.hashCode() ?: 0)
+        result = 31 * result + (itemValues?.hashCode() ?: 0)
         result = 31 * result + (errors?.hashCode() ?: 0)
+        result = 31 * result + (id?.hashCode() ?: 0)
+        result = 31 * result + (subPath?.hashCode() ?: 0)
         return result
     }
 
     override fun toString(): String =
-        "IncrementalPayload(label=$label, path=$path, data=$data, items=$items, errors=$errors)"
+        "IncrementalPayload(label=$label, path=$path, data=$data, items=$items, " +
+            "errors=$errors, id=$id, subPath=$subPath, itemValues=$itemValues)"
 }
 
 /**
@@ -126,6 +203,8 @@ internal data class RawResponseEnvelope(
     val hasNext: Boolean,
     val extensions: Map<String, Any?>?,
     val hasData: Boolean,
+    val pending: List<IncrementalPending>? = null,
+    val completed: List<IncrementalCompleted>? = null,
 )
 
 /**
@@ -175,12 +254,18 @@ public class GraphQLResponse(
      * reads [data]/[errors]/etc.; the environment consumes this directly.
      */
     @RelayInternalApi public val rawJson: String? = null,
+    /** Deferred/streamed fragments announced by this chunk (newer envelope). */
+    pending: List<IncrementalPending>? = null,
+    /** Deferred/streamed fragments completed by this chunk (newer envelope). */
+    completed: List<IncrementalCompleted>? = null,
 ) {
     private val providedData: Map<String, Any?>? = data
     private val providedErrors: List<GraphQLError>? = errors
     private val providedIncremental: List<IncrementalPayload>? = incremental
     private val providedHasNext: Boolean = hasNext
     private val providedExtensions: Map<String, Any?>? = extensions
+    private val providedPending: List<IncrementalPending>? = pending
+    private val providedCompleted: List<IncrementalCompleted>? = completed
 
     /**
      * Lazily scanned (or primed) raw envelope. Volatile-published; a race
@@ -245,6 +330,8 @@ public class GraphQLResponse(
             hasNext = tree.hasNext,
             extensions = tree.extensions,
             hasData = tree.hasData,
+            pending = tree.pending,
+            completed = tree.completed,
         )
         // Publish last: readers that observe treePrimed also observe
         // primedTreeDataJson/rawEnvelope above.
@@ -258,6 +345,14 @@ public class GraphQLResponse(
     /** `@defer`/`@stream` incremental payloads, or null when absent. */
     public val incremental: List<IncrementalPayload>?
         get() = if (rawJson == null) providedIncremental else envelope().incremental
+
+    /** `pending` announcements of this chunk (newer envelope), or null when absent. */
+    public val pending: List<IncrementalPending>?
+        get() = if (rawJson == null) providedPending else envelope().pending
+
+    /** `completed` entries of this chunk (newer envelope), or null when absent. */
+    public val completed: List<IncrementalCompleted>?
+        get() = if (rawJson == null) providedCompleted else envelope().completed
 
     /** True when more incremental chunks follow (`@defer`/`@stream`). */
     public val hasNext: Boolean
@@ -337,6 +432,8 @@ public class GraphQLResponse(
             httpStatus = status,
             httpHeaders = headers,
             dataJson = dataJson,
+            pending = providedPending,
+            completed = providedCompleted,
         )
     }
 
@@ -348,8 +445,18 @@ public class GraphQLResponse(
         extensions: Map<String, Any?>? = this.extensions,
         httpStatus: Int? = this.httpStatus,
         httpHeaders: Map<String, List<String>> = this.httpHeaders,
+        pending: List<IncrementalPending>? = this.pending,
+        completed: List<IncrementalCompleted>? = this.completed,
     ): GraphQLResponse = GraphQLResponse(
-        data, errors, incremental, hasNext, extensions, httpStatus, httpHeaders,
+        data = data,
+        errors = errors,
+        incremental = incremental,
+        hasNext = hasNext,
+        extensions = extensions,
+        httpStatus = httpStatus,
+        httpHeaders = httpHeaders,
+        pending = pending,
+        completed = completed,
     )
 
     public operator fun component1(): Map<String, Any?>? = data
@@ -359,12 +466,15 @@ public class GraphQLResponse(
     public operator fun component5(): Map<String, Any?>? = extensions
     public operator fun component6(): Int? = httpStatus
     public operator fun component7(): Map<String, List<String>> = httpHeaders
+    public operator fun component8(): List<IncrementalPending>? = pending
+    public operator fun component9(): List<IncrementalCompleted>? = completed
 
     override fun equals(other: Any?): Boolean =
         other is GraphQLResponse && data == other.data && errors == other.errors &&
             incremental == other.incremental && hasNext == other.hasNext &&
             extensions == other.extensions && httpStatus == other.httpStatus &&
-            httpHeaders == other.httpHeaders
+            httpHeaders == other.httpHeaders && pending == other.pending &&
+            completed == other.completed
 
     override fun hashCode(): Int {
         var result = data?.hashCode() ?: 0
@@ -374,13 +484,15 @@ public class GraphQLResponse(
         result = 31 * result + (extensions?.hashCode() ?: 0)
         result = 31 * result + (httpStatus ?: 0)
         result = 31 * result + httpHeaders.hashCode()
+        result = 31 * result + (pending?.hashCode() ?: 0)
+        result = 31 * result + (completed?.hashCode() ?: 0)
         return result
     }
 
     override fun toString(): String =
         "GraphQLResponse(data=$data, errors=$errors, incremental=$incremental, " +
             "hasNext=$hasNext, extensions=$extensions, httpStatus=$httpStatus, " +
-            "httpHeaders=$httpHeaders)"
+            "httpHeaders=$httpHeaders, pending=$pending, completed=$completed)"
 }
 
 /** Non-2xx HTTP response whose body is not a GraphQL errors payload. */
@@ -436,6 +548,16 @@ public class Network(
         variables: Map<String, Any?>,
     ): GraphQLResponse =
         requestFetchFn?.invoke(request, variables) ?: execute(request.params, variables)
+
+    /**
+     * True when a real stream function is configured (loop5 L5-6):
+     * `RelayEnvironment.execute` routes `@defer`/`@stream` queries
+     * through it so chunks publish progressively; without one it falls
+     * back to the single fetch and applies any incremental entries the
+     * single response carries.
+     */
+    internal val hasStreamFetch: Boolean
+        get() = streamFetchFn != null || requestStreamFetchFn != null
 
     internal fun executeStreamRequest(
         request: ConcreteRequest,

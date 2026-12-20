@@ -1,0 +1,24 @@
+# @live / @client_polling directive declarations for relay-compiler
+# (loop5 L5-3). Append these two lines to the schema file you pass to
+# relay-compiler (relay.config.json "schema" / relay.schemaFile) --
+# i.e. your local copy of the server SDL. The GraphQL server itself
+# does NOT need to declare or implement them: they are client-side
+# instructions, and the built-in transports strip them from the
+# operation text before sending.
+#
+# Do not put @live in a client schema extension (relay.config.json
+# "schemaExtensions" / relay.clientSchemaFiles): relay-compiler strips
+# client directives from the printed operation text and @live emits no
+# metadata, so the artifact becomes indistinguishable from a plain
+# query and live updates silently never start. @client_polling works
+# from either place (it lowers to params.metadata.live.
+# polling_interval), but keeping both declarations together in the
+# main schema is the supported setup.
+#
+# Usage:
+#   query FeedQuery @live { ... }
+#   query FeedQuery @client_polling(interval: 5000) { ... }
+# See docs/live-polling-and-entrypoints.md for semantics and limits.
+
+directive @live on QUERY
+directive @client_polling(interval: Int!) on QUERY

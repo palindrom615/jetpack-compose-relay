@@ -9,8 +9,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
+import io.relaykotlin.runtime.environment.startMetadataDirectedQuery
 import io.relaykotlin.runtime.network.GraphQLError
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.store.Availability
@@ -49,6 +52,20 @@ public inline fun <TData, R> QueryResult<TData>.fold(
  *
  * Retains the query in [RelayStore] for the lifetime of the Composable and automatically
  * recomposes when normalized records read by this query change.
+ *
+ * When the query document carries `@live` / `@client_polling(interval:)`
+ * (metadata on the request; loop5 L5-3), polling / the live stream
+ * auto-starts while composed and stops on unmount / variables /
+ * fetchKey change. This hook owns the initial fetch per [fetchPolicy],
+ * so the directive handle does no initial fetch of its own (no double
+ * fetch); interval polls and live pushes publish into the store and
+ * recompose through the normal subscription. Poll failures keep the
+ * last data and report to [onDirectiveError] (polling continues); a
+ * live-stream failure reports to [onDirectiveError] and terminates the
+ * stream, also keeping the last data. Pass
+ * [enableDirectiveLivePolling] = false to opt out (e.g. when driving
+ * `usePollingQuery`/`useLiveQuery`/`startDirectedQuery` explicitly —
+ * those hooks already opt out here so they do not double-start).
  */
 @Composable
 public fun <TData> useLazyLoadQuery(
@@ -56,6 +73,8 @@ public fun <TData> useLazyLoadQuery(
     variables: Map<String, Any?> = emptyMap(),
     fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
     fetchKey: Any? = null,
+    enableDirectiveLivePolling: Boolean = true,
+    onDirectiveError: ((Throwable) -> Unit)? = null,
 ): QueryResult<TData> {
     val environment = useRelayEnvironment()
     val operation = remember(query, variables) {
@@ -158,6 +177,29 @@ public fun <TData> useLazyLoadQuery(
             subDisposable.dispose()
             retainDisposable.dispose()
         }
+    }
+
+    // @live/@client_polling document directives (loop5 L5-3): auto-start
+    // polling / the live stream while composed. STORE_ONLY for the
+    // handle's initial fetch — the LaunchedEffect below owns the initial
+    // load per fetchPolicy, so this never double-fetches. Null (no
+    // metadata) is a no-op. Restarted on operation/fetchKey change so a
+    // variables change polls/streams the new variables.
+    val directiveScope = rememberCoroutineScope()
+    val currentOnDirectiveError by rememberUpdatedState(onDirectiveError)
+    DisposableEffect(environment, operation, fetchKey, enableDirectiveLivePolling) {
+        val directiveDisposable = if (enableDirectiveLivePolling) {
+            startMetadataDirectedQuery(
+                environment = environment,
+                scope = directiveScope,
+                query = query,
+                variables = variables,
+                fetchPolicy = FetchPolicy.STORE_ONLY,
+            ) { currentOnDirectiveError?.invoke(it) }
+        } else {
+            null
+        }
+        onDispose { directiveDisposable?.dispose() }
     }
 
     // Changing fetchKey after the first composition forces a refetch even

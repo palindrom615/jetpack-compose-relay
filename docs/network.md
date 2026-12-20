@@ -118,6 +118,66 @@ transport (built-ins), parts are emitted as their terminating boundary
 arrives (parity item 23); other transports fall back to whole-body
 parsing. Each chunk is carried as raw JSON text (see below).
 
+Both incremental envelope generations are consumed (loop5 L5-6):
+
+- **`deferSpec=20220824`** (Apollo-style): chunks of
+  `{data, hasNext}` followed by
+  `{incremental: [{label, path, data|items}], hasNext}`.
+- **Newer pending/completed envelope**: the first chunk announces
+  `pending: [{id, path, label}]`; later chunks carry
+  `incremental: [{id, subPath?, data|items}]` and
+  `completed: [{id, errors?}]` (entries that carry `path` directly
+  alongside `completed` are also accepted). These surface as
+  `GraphQLResponse.pending` / `completed` and
+  `IncrementalPayload.id` / `subPath`; scalar `@stream` items are
+  kept verbatim in `IncrementalPayload.itemValues` (the map-typed
+  `items` projects them to null).
+
+Consumption is not limited to `executeIncremental`: the standard
+`RelayEnvironment.execute` path (and therefore Compose
+`useLazyLoadQuery`, `fetchQuery`, `loadQuery`) detects
+`@defer`/`@stream` operations (AST `Defer`/`Stream` selections or the
+directive in the operation text) and, when the network has a stream
+function, collects it chunk by chunk — each chunk publishes to the
+store progressively (Compose renders `Loading(partialData)` under
+`STORE_OR_NETWORK`/`STORE_AND_NETWORK`, then `Success`), and the
+awaited result is the merged final response (deep-merged `data`,
+concatenated `errors`/`incremental`/`pending`/`completed`,
+`hasNext = false`). Ordinary queries keep the single-fetch path
+(batching, GET, APQ untouched); a single response that still carries
+incremental entries has them applied too, as do mutation, subscription,
+and live-query payloads. The query response cache stores the merged
+response, so cache hits republish complete data without re-appending
+streamed items. `executeIncremental` remains for callers that want
+the chunk stream itself.
+
+Merging is AST-based: the payload `path` (response keys + list
+indices) is walked against the operation's normalization selections,
+so aliased and argument-carrying fields resolve to their storage
+keys, list indices select the actual item record, deferred `data`
+merges recursively (nested linked/plural fields, scalar codecs,
+handles) writing only payload-present fields, and streamed `items`
+append to the declared linked-record or scalar list. Payload fields
+outside the operation AST (split-operation deferred fragments) merge
+generically and deeply under their response key; an unresolvable path
+(explicitly null parent/item) drops the payload rather than merging
+it into the root.
+
+Limits: the incremental stream path does not batch, use GET, or do
+the APQ `PersistedQueryNotFound` retry (those remain single-fetch
+behaviors, so `@defer`/`@stream` operations bypass them), and
+streamed items append to the declared list field itself — a
+`@connection` handle record derived from the initial chunk is not
+re-merged per streamed edge.
+
+Errors follow the environment's `GraphQLErrorPolicy` consistently
+across top-level, incremental, and `completed` errors: under `THROW`
+the chunk is published (and emitted, on flow entry points), then
+`GraphQLResponseException` terminates execution; under `DELIVER` the
+errors are delivered on the merged response / chunk (and stored as
+record `__errors` where the field is null), unless no data or
+incremental payload was delivered at all.
+
 ## Response decoding: streaming normalization (loop4 L4-2)
 
 Built-in paths that receive response **text** — HTTP fetch (including
@@ -131,8 +191,9 @@ records with `StreamingJsonNormalizer` by default, so query, mutation
 live-query, and incremental execution all share the streaming path.
 The envelope is parsed once during normalization and primed back onto
 the response, so the error policy (`THROW`/`DELIVER`) and incremental
-merge never rescan the text; `errors`/`incremental`/`hasNext`/
-`extensions` and the `data` Map also materialize lazily on first read
+merge never rescan the text; `errors`/`incremental`/`pending`/
+`completed`/`hasNext`/`extensions` and the `data` Map also materialize
+lazily on first read
 when a response is inspected outside the environment (e.g. APQ
 `PersistedQueryNotFound` detection, non-2xx GraphQL-errors delivery).
 

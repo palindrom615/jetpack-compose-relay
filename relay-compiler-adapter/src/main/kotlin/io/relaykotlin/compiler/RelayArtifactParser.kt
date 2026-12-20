@@ -1,7 +1,10 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.compiler
 
 import io.relaykotlin.runtime.query.CatchTo
 import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.query.LiveQueryMetadata
 import io.relaykotlin.runtime.query.NormalizationArgument
 import io.relaykotlin.runtime.query.NormalizationArgumentDefinition
 import io.relaykotlin.runtime.query.NormalizationOperation
@@ -12,8 +15,10 @@ import io.relaykotlin.runtime.query.ReaderArgument
 import io.relaykotlin.runtime.query.ReaderArgumentDefinition
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.RequestMetadata
 import io.relaykotlin.runtime.query.RequestParameters
 import io.relaykotlin.runtime.query.RequiredAction
+import io.relaykotlin.runtime.query.parseOperationHeaderDirectives
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -132,16 +137,112 @@ public object RelayArtifactParser {
             else -> error("Unknown operationKind: '$kindStr' in Request params")
         }
         val name = paramsObj.reqString("name", "Request params")
+        val text = paramsObj.optString("text")
         val params = RequestParameters(
             name = name,
             operationKind = opKind,
             id = paramsObj.optString("id"),
-            text = paramsObj.optString("text"),
+            text = text,
             cacheID = paramsObj.optString("cacheID"),
+            metadata = parseRequestMetadata(paramsObj, name, opKind, text),
         )
         val operation = parseNormalizationOperation(obj.reqObject("operation", "Request '$name'"), "operation of Request '$name'")
         val fragment = parseReaderFragment(obj.reqObject("fragment", "Request '$name'"), "fragment of Request '$name'")
         return ConcreteRequest(params = params, operation = operation, fragment = fragment)
+    }
+
+    /**
+     * `params.metadata` -> [RequestMetadata] (loop5 L5-3), modeling only
+     * the `live` entry; unknown metadata keys are ignored (the shape is
+     * extensible across compiler versions).
+     *
+     * Lowering verified against the pinned relay-compiler 21.0.1 with
+     * `directive @live on QUERY` + `directive @client_polling(interval:
+     * Int!) on QUERY` declared in the schema:
+     * - `@client_polling(interval: N)` -> `metadata.live.polling_interval
+     *   = N` (also when declared via `schemaExtensions`, in which case
+     *   the directive is stripped from the operation text).
+     * - `@live` alone -> `metadata = {}` (no signal at all); recovered
+     *   here from the operation text, which retains `@live` only when
+     *   declared in the main schema. Declared via `schemaExtensions`,
+     *   `@live` is stripped from the text and unrecoverable — the docs
+     *   tell users to declare it in the main schema.
+     * - Both -> `polling_interval` only; polling wins at runtime.
+     *
+     * The operation text is also a fallback for `@client_polling` when
+     * metadata is absent (hand-written/older artifacts). Non-query
+     * operations carrying either directive (in metadata or text) fail
+     * fast: the compiler emits no live metadata for them and silently
+     * ignoring a polling mutation would hide a document mistake.
+     * A non-positive or non-integer interval fails fast with the
+     * operation name (the compiler happily emits 0/negative intervals).
+     */
+    private fun parseRequestMetadata(
+        paramsObj: JsonObject,
+        name: String,
+        opKind: OperationKind,
+        text: String?,
+    ): RequestMetadata? {
+        val metadataObj = paramsObj["metadata"]
+            ?.takeUnless { it is JsonNull }
+            ?.let {
+                it as? JsonObject
+                    ?: error("Request '$name' params.metadata must be an object, was $it")
+            }
+        val liveObj = metadataObj?.get("live")
+            ?.takeUnless { it is JsonNull }
+            ?.let {
+                it as? JsonObject
+                    ?: error("Request '$name' params.metadata.live must be an object, was $it")
+            }
+        val headerDirectives = text?.let { parseOperationHeaderDirectives(it) }.orEmpty()
+        val textLive = headerDirectives.any { it.name == "live" }
+        val textPolling = headerDirectives.firstOrNull { it.name == "client_polling" }
+
+        if (liveObj == null && !textLive && textPolling == null) return null
+        require(opKind == OperationKind.QUERY) {
+            "Request '$name' is a ${opKind.name.lowercase()} but carries " +
+                "@live/@client_polling; those directives are only supported on queries " +
+                "(declare them 'on QUERY' and remove them from this operation)"
+        }
+
+        val metadataInterval = liveObj?.get("polling_interval")
+            ?.takeUnless { it is JsonNull }
+            ?.let { element ->
+                val primitive = element as? JsonPrimitive
+                primitive?.longOrNull
+                    ?: error(
+                        "Request '$name' params.metadata.live.polling_interval must be " +
+                            "an integer number of milliseconds, was $element",
+                    )
+            }
+        val intervalMs = metadataInterval ?: textPolling?.let {
+            parseClientPollingInterval(it.argumentsText, name)
+        }
+        if (intervalMs != null) {
+            require(intervalMs > 0) {
+                "Request '$name' @client_polling interval must be positive, was " +
+                    "$intervalMs (use @client_polling(interval: <positive milliseconds>))"
+            }
+        }
+        return RequestMetadata(live = LiveQueryMetadata(pollingIntervalMs = intervalMs))
+    }
+
+    /** Literal `interval: N` from a `@client_polling(...)` argument list. */
+    private fun parseClientPollingInterval(argumentsText: String?, name: String): Long {
+        val match = argumentsText?.let { args ->
+            // Blank out string literals so an "interval: N" inside a
+            // string argument cannot masquerade as the real argument.
+            val scrubbed = args.replace(Regex(""""(?:\\.|[^"\\])*""""), "\"\"")
+            Regex("""(?:^|,)\s*interval\s*:\s*(-?\d+)""").find(scrubbed)
+        } ?: error(
+            "Request '$name' carries @client_polling in its operation text but no " +
+                "params.metadata.live.polling_interval and no literal interval argument; " +
+                "declare 'directive @client_polling(interval: Int!) on QUERY' in the schema " +
+                "so relay-compiler lowers it, and use a literal interval",
+        )
+        return match.groupValues[1].toLongOrNull()
+            ?: error("Request '$name' @client_polling interval is out of range: ${match.groupValues[1]}")
     }
 
     private fun parseReaderFragment(obj: JsonObject, ctx: String): ReaderFragment {

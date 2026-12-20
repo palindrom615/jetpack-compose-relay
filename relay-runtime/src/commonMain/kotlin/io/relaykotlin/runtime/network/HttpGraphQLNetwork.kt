@@ -4,9 +4,12 @@ package io.relaykotlin.runtime.network
 
 import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.query.RequestParameters
+import io.relaykotlin.runtime.query.textForNetwork
 import io.relaykotlin.runtime.store.FastJsonReader
 import io.relaykotlin.runtime.store.readGraphQLErrors
+import io.relaykotlin.runtime.store.readIncrementalCompleted
 import io.relaykotlin.runtime.store.readIncrementalPayloads
+import io.relaykotlin.runtime.store.readIncrementalPending
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -181,17 +184,20 @@ public object GraphQLJsonCodec {
     ): JsonObject {
         val map = mutableMapOf<String, JsonElement>()
         map["operationName"] = JsonPrimitive(params.name)
+        // @live/@client_polling are client-side instructions: send the
+        // text without them (the server usually does not declare them).
+        val text = params.textForNetwork()
         when (persistedQueryMode) {
             PersistedQueryMode.DOC_ID_ONLY -> {
                 if (params.id != null) {
                     map["doc_id"] = JsonPrimitive(params.id)
-                } else if (params.text != null) {
-                    map["query"] = JsonPrimitive(params.text)
+                } else if (text != null) {
+                    map["query"] = JsonPrimitive(text)
                 }
             }
             PersistedQueryMode.ID_AND_QUERY -> {
                 if (params.id != null) map["id"] = JsonPrimitive(params.id)
-                if (params.text != null) map["query"] = JsonPrimitive(params.text)
+                if (text != null) map["query"] = JsonPrimitive(text)
             }
             PersistedQueryMode.APQ -> {
                 if (params.id != null) {
@@ -205,11 +211,11 @@ public object GraphQLJsonCodec {
                             ),
                         ),
                     )
-                    if (includeQueryText == true && params.text != null) {
-                        map["query"] = JsonPrimitive(params.text)
+                    if (includeQueryText == true && text != null) {
+                        map["query"] = JsonPrimitive(text)
                     }
-                } else if (params.text != null) {
-                    map["query"] = JsonPrimitive(params.text)
+                } else if (text != null) {
+                    map["query"] = JsonPrimitive(text)
                 }
             }
         }
@@ -257,6 +263,8 @@ public object GraphQLJsonCodec {
         reader.skipWhitespace()
         var errors: List<GraphQLError>? = null
         var incremental: List<IncrementalPayload>? = null
+        var pending: List<IncrementalPending>? = null
+        var completed: List<IncrementalCompleted>? = null
         var hasNext = false
         var extensions: Map<String, Any?>? = null
         var hasData = false
@@ -275,6 +283,8 @@ public object GraphQLJsonCodec {
                 }
                 "errors" -> errors = readGraphQLErrors(reader)
                 "incremental" -> incremental = readIncrementalPayloads(reader)
+                "pending" -> pending = readIncrementalPending(reader)
+                "completed" -> completed = readIncrementalCompleted(reader)
                 "hasNext" -> hasNext = when (reader.peek()) {
                     't', 'f' -> reader.readBoolean()
                     else -> {
@@ -293,7 +303,9 @@ public object GraphQLJsonCodec {
             }
         }
         reader.expectEnd()
-        return RawResponseEnvelope(errors, incremental, hasNext, extensions, hasData)
+        return RawResponseEnvelope(
+            errors, incremental, hasNext, extensions, hasData, pending, completed,
+        )
     }
 
     /**
@@ -385,19 +397,40 @@ public object GraphQLJsonCodec {
 
         val errors = parseErrors(root["errors"])
 
+        // Both envelope generations (loop5 L5-6): deferSpec=20220824
+        // label/path entries and newer id/subPath entries announced via
+        // `pending` and closed via `completed`.
         val incremental = root["incremental"]?.takeUnless { it is JsonNull }?.jsonArray?.map { el ->
             val obj = el.jsonObject
-            val label = obj["label"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
-            val path = obj["path"]?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { fromJsonElement(it) } ?: emptyList()
             val incDataJson = obj["data"]?.takeUnless { it is JsonNull } as? JsonObject
             val itemsJson = obj["items"]?.takeUnless { it is JsonNull } as? JsonArray
             IncrementalPayload(
-                label = label,
-                path = path,
+                label = parseEnvelopeString(obj["label"]),
+                path = parseEnvelopePath(obj["path"]) ?: emptyList(),
                 errors = parseErrors(obj["errors"]),
                 dataJson = incDataJson,
                 itemsJson = itemsJson,
+                id = parseEnvelopeString(obj["id"]),
+                subPath = parseEnvelopePath(obj["subPath"]),
             )
+        }
+
+        val pending = root["pending"]?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { el ->
+            val obj = el.jsonObject
+            parseEnvelopeString(obj["id"])?.let { id ->
+                IncrementalPending(
+                    id = id,
+                    path = parseEnvelopePath(obj["path"]) ?: emptyList(),
+                    label = parseEnvelopeString(obj["label"]),
+                )
+            }
+        }
+
+        val completed = root["completed"]?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { el ->
+            val obj = el.jsonObject
+            parseEnvelopeString(obj["id"])?.let { id ->
+                IncrementalCompleted(id = id, errors = parseErrors(obj["errors"]))
+            }
         }
 
         val hasNext = root["hasNext"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false
@@ -410,6 +443,8 @@ public object GraphQLJsonCodec {
             hasNext = hasNext,
             extensions = extensions,
             dataJson = dataJson,
+            pending = pending,
+            completed = completed,
         )
     }
 
@@ -422,6 +457,13 @@ public object GraphQLJsonCodec {
             val ext = obj["extensions"]?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) as? Map<String, Any?> }
             GraphQLError(message = msg, path = path, extensions = ext)
         }
+
+    /** String-or-number envelope scalar (ids are strings; some servers send numbers). */
+    private fun parseEnvelopeString(element: JsonElement?): String? =
+        element?.takeUnless { it is JsonNull }?.let { fromJsonElement(it) }?.toString()
+
+    private fun parseEnvelopePath(element: JsonElement?): List<Any>? =
+        element?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { fromJsonElement(it) }
 
     /**
      * Encodes a variables value to JSON. Supported: null, String,
@@ -834,6 +876,9 @@ private class HttpExecutor(
             useGet = false,
             includeQueryText = null,
             extraHeaders = mapOf(
+                // Advertise the 20220824 envelope; the newer
+                // pending/completed envelope is parsed too when a
+                // server sends it regardless (loop5 L5-6).
                 "Accept" to "multipart/mixed; deferSpec=20220824, application/json",
             ),
         )

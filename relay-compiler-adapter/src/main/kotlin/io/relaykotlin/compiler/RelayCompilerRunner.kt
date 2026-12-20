@@ -134,11 +134,12 @@ public class RelayCompilerRunner(
         schemaFile: File? = null,
         clientSchemaFiles: List<File> = emptyList(),
         resolverSourceFiles: List<File> = emptyList(),
+        scalarTypes: Map<String, String> = emptyMap(),
     ): List<File> {
         runCompiler(workingDir, configFile)
         return generateKotlinFromArtifacts(
             artifactDir, outputDir, packageName, schemaFile,
-            clientSchemaFiles, resolverSourceFiles,
+            clientSchemaFiles, resolverSourceFiles, scalarTypes,
         )
     }
 
@@ -165,6 +166,12 @@ public class RelayCompilerRunner(
          * merged into the schema so resolver fields are typed.
          */
         resolverSourceFiles: List<File> = emptyList(),
+        /**
+         * Custom scalar type mapping (loop5 L5-7): GraphQL scalar name ->
+         * fully-qualified Kotlin type (e.g. `"DateTime" to
+         * "java.time.Instant"`). See [KotlinCodeGenerator.generate].
+         */
+        scalarTypes: Map<String, String> = emptyMap(),
     ): List<File> {
         val generated = mutableListOf<File>()
         val packageDir = File(outputDir, packageName.replace('.', File.separatorChar))
@@ -193,7 +200,9 @@ public class RelayCompilerRunner(
         }
         if (schema != null && (schema.enums.isNotEmpty() || schema.inputs.isNotEmpty() || schema.possibleTypes.isNotEmpty())) {
             val schemaTypesFile = File(packageDir, "RelaySchemaTypes.kt")
-            schemaTypesFile.writeText(KotlinCodeGenerator.generateSchemaTypes(schema, packageName))
+            schemaTypesFile.writeText(
+                KotlinCodeGenerator.generateSchemaTypes(schema, packageName, scalarTypes),
+            )
             generated.add(schemaTypesFile)
         }
 
@@ -205,7 +214,9 @@ public class RelayCompilerRunner(
         val inlineFragments = synthesizeInlineFragments(artifacts, schema)
 
         artifactFiles.zip(artifacts).forEach { (file, artifact) ->
-            val kotlinCode = KotlinCodeGenerator.generate(artifact, packageName, schema, inlineFragments)
+            val kotlinCode = KotlinCodeGenerator.generate(
+                artifact, packageName, schema, inlineFragments, scalarTypes,
+            )
             val outName = ARTIFACT_SUFFIXES.fold(file.name) { name, suffix ->
                 name.removeSuffix(suffix)
             } + ".kt"

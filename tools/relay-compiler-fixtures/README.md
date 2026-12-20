@@ -11,7 +11,11 @@ of hand-crafted imitations of the artifact shape.
 - `package.json` / `package-lock.json` — exact pin `relay-compiler@21.0.1`
   (`node_modules/` is gitignored, never committed).
 - `schema.graphql` — Node/Actor interfaces, `SearchResult` union, connection
-  types, mutation payloads, enum/input/custom scalar.
+  types, mutation payloads, enum/input/custom scalar, and (loop5 L5-3)
+  `directive @live on QUERY` + `directive @client_polling(interval: Int!)
+  on QUERY` in the main schema (not the client schema: `@live` emits no
+  metadata and is recovered from the operation text, which only retains
+  it when declared here).
 - `clientSchema.graphql` — client schema extension (parity item 16):
   `User.isSelected/draftNote`, `Query.localCounter`.
 - `relay.config.json` — `src: ./src`, `schema: ./schema.graphql`,
