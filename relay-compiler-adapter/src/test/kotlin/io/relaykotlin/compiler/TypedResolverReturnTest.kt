@@ -5,6 +5,7 @@ import io.relaykotlin.runtime.query.NormalizationOperation
 import io.relaykotlin.runtime.query.OperationKind
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.ReaderSelection
+import io.relaykotlin.runtime.query.ResolverNormalizationInfo
 import io.relaykotlin.runtime.query.RequestParameters
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
@@ -442,5 +443,134 @@ class TypedResolverReturnTest {
         assertEquals("Owner", prop(search, "__typename"))
         @Suppress("UNCHECKED_CAST")
         assertEquals("Ada", (prop(search, "raw") as Map<String, Any?>)["name"])
+    }
+
+    /**
+     * Loop7: client-edge ResolverData model classes expose only the
+     * fields this artifact selects on the model type (weak: selected
+     * docblock fields; strong: id + selected), and fragment spreads
+     * inside an edge sub-selection resolve through fragmentDefinitions
+     * (unresolvable spread falls back to all fields).
+     */
+    @Test
+    fun clientEdgeResolverDataLimitedToSelectedFields() {
+        val schema = GraphQLSchemaParser.parse(
+            """
+            type Query { viewer: User }
+            type User { id: ID! name: String! profile: LocalProfile saved: SavedFilter }
+            type LocalProfile { displayName: String score: Int secret: String }
+            type SavedFilter { id: ID! label: String internalNote: String }
+            """.trimIndent(),
+        )
+        fun modelField(name: String, type: String) = ReaderSelection.RelayResolver(
+            name = name,
+            fragmentName = "${type}____relay_model_instance",
+            resolverModule = "Resolvers.$name",
+        )
+        fun weakProfileEdge(subSelections: List<ReaderSelection>) =
+            ReaderSelection.ClientEdgeToClientObject(
+                backingField = ReaderSelection.RelayResolver(
+                    name = "profile",
+                    fragmentName = "Edge_user",
+                    resolverModule = "Resolvers.profile",
+                    normalizationInfo = ResolverNormalizationInfo(
+                        kind = "WeakModel", concreteType = "LocalProfile",
+                    ),
+                ),
+                linkedField = ReaderSelection.LinkedField(
+                    name = "profile",
+                    concreteType = "LocalProfile",
+                    selections = subSelections,
+                ),
+                concreteType = "LocalProfile",
+            )
+        fun fragmentWith(profileEdge: ReaderSelection) = fragmentArtifact(
+            "Edge_user",
+            "User",
+            listOf(
+                ReaderSelection.ScalarField(name = "id"),
+                profileEdge,
+                ReaderSelection.ClientEdgeToClientObject(
+                    backingField = ReaderSelection.RelayResolver(
+                        name = "saved",
+                        fragmentName = "Edge_user",
+                        resolverModule = "Resolvers.saved",
+                    ),
+                    linkedField = ReaderSelection.LinkedField(
+                        name = "saved",
+                        concreteType = "SavedFilter",
+                        selections = listOf(modelField("label", "SavedFilter")),
+                    ),
+                    concreteType = "SavedFilter",
+                    modelResolvers = mapOf(
+                        "SavedFilter" to ReaderSelection.RelayResolver(
+                            name = "__relay_model_instance",
+                            fragmentName = "SavedFilter__id",
+                            resolverModule = "Resolvers.SavedFilter",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        fun body(code: String, className: String): String {
+            val start = code.indexOf("data class $className(")
+            assertTrue(start >= 0, "missing $className in:\n$code")
+            val rest = code.substring(start)
+            val end = rest.indexOf("\n}\n").let { if (it < 0) rest.length else it }
+            return rest.substring(0, end)
+        }
+
+        val code = KotlinCodeGenerator.generate(
+            fragmentWith(weakProfileEdge(listOf(modelField("displayName", "LocalProfile")))),
+            "com.example.generated",
+            schema,
+        )
+        val profile = body(code, "Edge_user_LocalProfile_ResolverData")
+        assertTrue(profile.contains("val displayName:"), profile)
+        assertFalse(profile.contains("val score:"), profile)
+        assertFalse(profile.contains("val secret:"), profile)
+        val saved = body(code, "Edge_user_SavedFilter_ResolverData")
+        assertTrue(saved.contains("val id:"), saved)
+        assertTrue(saved.contains("val label:"), saved)
+        assertFalse(saved.contains("val internalNote:"), saved)
+        // Compile+execute of selection-limited generated code is
+        // covered against the real relay-compiler fixtures in
+        // ClientEdgeCodegenTest (whole artifact set); this hand-built
+        // fragment references model-instance fragment objects that
+        // only exist in a generated set.
+
+        // Spread inside the edge sub-selection, resolved via
+        // fragmentDefinitions: only the spread's fields.
+        val spreadEdge = weakProfileEdge(
+            listOf(ReaderSelection.FragmentSpread(name = "ProfileBits")),
+        )
+        val resolved = KotlinCodeGenerator.generate(
+            fragmentWith(spreadEdge),
+            "com.example.generated",
+            schema,
+            fragmentDefinitions = mapOf(
+                "ProfileBits" to ReaderFragment(
+                    name = "ProfileBits",
+                    type = "LocalProfile",
+                    selections = listOf(modelField("score", "LocalProfile")),
+                ),
+            ),
+        )
+        val resolvedProfile = body(resolved, "Edge_user_LocalProfile_ResolverData")
+        assertTrue(resolvedProfile.contains("val score:"), resolvedProfile)
+        assertFalse(resolvedProfile.contains("val displayName:"), resolvedProfile)
+        assertFalse(resolvedProfile.contains("val secret:"), resolvedProfile)
+
+        // Same spread without definitions: cannot prove the selected
+        // set, falls back to all docblock/schema fields.
+        val unresolved = KotlinCodeGenerator.generate(
+            fragmentWith(spreadEdge),
+            "com.example.generated",
+            schema,
+        )
+        val unresolvedProfile = body(unresolved, "Edge_user_LocalProfile_ResolverData")
+        assertTrue(unresolvedProfile.contains("val displayName:"), unresolvedProfile)
+        assertTrue(unresolvedProfile.contains("val score:"), unresolvedProfile)
+        assertTrue(unresolvedProfile.contains("val secret:"), unresolvedProfile)
     }
 }

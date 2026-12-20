@@ -52,11 +52,22 @@ public object KotlinCodeGenerator {
          * (identity for String/number/Boolean mappings).
          */
         scalarTypes: Map<String, String> = emptyMap(),
+        /**
+         * Fragment definitions across the artifact set, keyed by name
+         * (loop7): lets ResolverData selection-limiting resolve fragment
+         * spreads inside client-edge sub-selections
+         * (`profile { ...ProfileBits }`) to the fields they select.
+         * [RelayCompilerRunner] builds this map automatically; without
+         * it, a spread inside an edge sub-selection cannot be proven
+         * selection-limited and that model falls back to all
+         * docblock/schema fields.
+         */
+        fragmentDefinitions: Map<String, ReaderFragment> = emptyMap(),
     ): String {
         val effectiveSchema = effectiveSchema(schema, scalarTypes)
         return GENERATED_HEADER + "\n" + when (artifact) {
-        is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, effectiveSchema)
-        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, effectiveSchema)
+        is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, effectiveSchema, fragmentDefinitions)
+        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, effectiveSchema, fragmentDefinitions)
         is ParsedRelayArtifact.SplitOperationArtifact -> generateSplitOperation(artifact.operation, packageName, effectiveSchema)
         is ParsedRelayArtifact.InlineDataFragmentArtifact -> generateFragment(
             // Fail fast (loop5 L5-11): the InlineDataFragment artifact
@@ -75,6 +86,7 @@ public object KotlinCodeGenerator {
             refetchMetadata = null,
             packageName = packageName,
             schema = effectiveSchema,
+            fragmentDefinitions = fragmentDefinitions,
         )
         }
     }
@@ -246,6 +258,7 @@ public object KotlinCodeGenerator {
         refetchMetadata: ParsedRefetchMetadata?,
         packageName: String,
         schema: GraphQLSchema?,
+        fragmentDefinitions: Map<String, ReaderFragment> = emptyMap(),
     ): String {
         val name = fragment.name
         val dataClassName = "${name}_Data"
@@ -254,7 +267,10 @@ public object KotlinCodeGenerator {
         // ResolverData classes are namespaced per artifact (loop4 L4-3):
         // two artifacts in one package returning the same GraphQL type
         // must not redeclare a shared top-level `<Type>_ResolverData`.
-        nestedClasses.addAll(collectResolverDataClasses(fragment.selections, fragment.type, name, schema))
+        // Their fields are limited to what this artifact selects on the
+        // model type (loop7; see resolverDataShapes).
+        val shapes = resolverDataShapes(fragment.selections, fragment.type, schema, fragmentDefinitions)
+        nestedClasses.addAll(collectResolverDataClasses(fragment.selections, fragment.type, name, schema, shapes))
         val rootClass = emitDataClass(
             dataClassName, fragment.type, fragment.selections, nestedClasses, schema, name,
             throwOnFieldError = fragment.throwOnFieldError,
@@ -303,7 +319,7 @@ public object KotlinCodeGenerator {
             appendLine(
                 "        ${emitParseExpression(dataClassName, fragment.type, fragment.selections, "raw", schema, name, throwOnFieldError = fragment.throwOnFieldError)}",
             )
-            emitResolverRegistrationHelpers(fragment.selections, fragment.type, schema, name)
+            emitResolverRegistrationHelpers(fragment.selections, fragment.type, schema, name, shapes)
                 .forEach { appendLine(it) }
             appendLine("}")
         }
@@ -313,6 +329,7 @@ public object KotlinCodeGenerator {
         request: ConcreteRequest,
         packageName: String,
         schema: GraphQLSchema?,
+        fragmentDefinitions: Map<String, ReaderFragment> = emptyMap(),
     ): String {
         val name = request.params.name
         val superType = when (request.params.operationKind) {
@@ -321,8 +338,11 @@ public object KotlinCodeGenerator {
             OperationKind.SUBSCRIPTION -> "RelaySubscription"
         }
         val nestedClasses = mutableListOf<String>()
+        val shapes = resolverDataShapes(
+            request.fragment.selections, request.fragment.type, schema, fragmentDefinitions,
+        )
         nestedClasses.addAll(
-            collectResolverDataClasses(request.fragment.selections, request.fragment.type, name, schema),
+            collectResolverDataClasses(request.fragment.selections, request.fragment.type, name, schema, shapes),
         )
         val rootClass = emitDataClass(
             "Data", request.fragment.type, request.fragment.selections, nestedClasses, schema, name,
@@ -381,7 +401,7 @@ public object KotlinCodeGenerator {
             appendLine(
                 "        ${emitParseExpression("Data", request.fragment.type, request.fragment.selections, "raw", schema, name, throwOnFieldError = request.fragment.throwOnFieldError)}",
             )
-            emitResolverRegistrationHelpers(request.fragment.selections, request.fragment.type, schema, name)
+            emitResolverRegistrationHelpers(request.fragment.selections, request.fragment.type, schema, name, shapes)
                 .forEach { appendLine(it) }
             appendLine("}")
         }
@@ -479,6 +499,7 @@ public object KotlinCodeGenerator {
         parentType: String,
         schema: GraphQLSchema?,
         resolverNamespace: String,
+        shapes: Map<String, ResolverDataShape> = emptyMap(),
     ): List<String> {
         val found = findRelayResolvers(selections, parentType, schema)
         if (found.isEmpty()) return emptyList()
@@ -550,7 +571,7 @@ public object KotlinCodeGenerator {
                 !foundResolver.isWeakClientEdgeBacking &&
                 resolved != null && schema != null
             ) {
-                clientEdgeReturnExpr("resolver($depExpr, args)", resolved, schema, resolverNamespace)
+                clientEdgeReturnExpr("resolver($depExpr, args)", resolved, schema, resolverNamespace, shapes)
             } else {
                 "resolver($depExpr, args)"
             }
@@ -582,11 +603,12 @@ public object KotlinCodeGenerator {
         typeRef: GraphQLTypeRef,
         schema: GraphQLSchema,
         resolverNamespace: String,
+        shapes: Map<String, ResolverDataShape> = emptyMap(),
     ): String = when (typeRef) {
         is GraphQLTypeRef.Named -> {
             val base = typeRef.name
             if (isResolverObjectType(base, schema) &&
-                "id" in resolverDataFields(base, schema)
+                "id" in resolverDataFields(base, schema, shapes[base])
             ) {
                 if (typeRef.nonNull) {
                     "($expr).let { mapOf(\"id\" to it.id) }"
@@ -598,7 +620,7 @@ public object KotlinCodeGenerator {
             }
         }
         is GraphQLTypeRef.ListType -> {
-            val elementExpr = clientEdgeReturnExpr("item", typeRef.element, schema, resolverNamespace)
+            val elementExpr = clientEdgeReturnExpr("item", typeRef.element, schema, resolverNamespace, shapes)
             if (elementExpr == "item") {
                 expr
             } else if (typeRef.nonNull) {
@@ -647,17 +669,177 @@ public object KotlinCodeGenerator {
     }
 
     /**
+     * Which fields one artifact's `<Artifact>_<Type>_ResolverData` class
+     * exposes (loop7 selection-limiting): [selected] field names the
+     * artifact actually selects on the model type, [includeId] for
+     * strong/server edge targets whose model/reference must carry the
+     * id even when the document does not select it, and [unbounded]
+     * when no selection limit can be proven (plain object-returning
+     * resolver with no sub-selection in the artifact — the whole
+     * returned object is the selection — or an unresolvable fragment
+     * spread inside an edge sub-selection), falling back to all
+     * docblock/schema fields.
+     */
+    private class ResolverDataShape {
+        var unbounded: Boolean = false
+        var includeId: Boolean = false
+        val selected: MutableSet<String> = linkedSetOf()
+    }
+
+    /**
+     * Computes [ResolverDataShape]s for every model type reachable from
+     * [selections] (loop7). A selection contributes to a model shape
+     * only in *model context*: the direct sub-selections of a
+     * client-edge target (weak model fields the edge resolver supplies,
+     * strong model fields the model resolver supplies), or the root
+     * selections of a fragment on a client type whose field resolvers
+     * receive the model as dep. Ordinary linked-field sub-selections
+     * are store data, not model fields, and do not contribute — in
+     * particular a server-edge target's sub-selection is fetched from
+     * the store, so its shape is just the `{id}` reference the backing
+     * resolver returns. Fragment spreads in model context resolve
+     * through [fragmentDefinitions] (the whole artifact set, supplied
+     * by the runner); an unresolvable spread marks the shape
+     * [ResolverDataShape.unbounded] rather than guessing. Spreads
+     * outside model context are not walked: the spread fragment's own
+     * artifact carries its helpers and ResolverData classes.
+     */
+    private fun resolverDataShapes(
+        selections: List<ReaderSelection>,
+        parentType: String,
+        schema: GraphQLSchema?,
+        fragmentDefinitions: Map<String, ReaderFragment>,
+    ): Map<String, ResolverDataShape> {
+        if (schema == null) return emptyMap()
+        val shapes = linkedMapOf<String, ResolverDataShape>()
+        fun shape(typeName: String): ResolverDataShape =
+            shapes.getOrPut(typeName) { ResolverDataShape() }
+
+        fun walk(
+            sels: List<ReaderSelection>,
+            parent: String,
+            modelType: String?,
+            spreadPath: Set<String>,
+        ) {
+            for (sel in sels) {
+                when (sel) {
+                    is ReaderSelection.ScalarField -> {
+                        if (modelType != null) shape(modelType).selected.add(sel.name)
+                    }
+                    is ReaderSelection.LinkedField -> {
+                        if (modelType != null) shape(modelType).selected.add(sel.name)
+                        val child = sel.concreteType
+                            ?: baseTypeName(schema.resolveFieldType(parent, sel.name))
+                            ?: parent
+                        walk(sel.selections, child, null, spreadPath)
+                    }
+                    is ReaderSelection.RelayResolver -> {
+                        if (modelType != null) shape(modelType).selected.add(sel.name)
+                        if (sel.fragmentName?.endsWith("____relay_model_instance") == true) {
+                            // Dep is the parent model; outside model
+                            // context its selected fields are unknown.
+                            if (modelType == null) shape(parent).unbounded = true
+                            else shape(parent)
+                        }
+                        val base = baseTypeName(schema.resolveFieldType(parent, sel.name))
+                        if (base != null && isResolverObjectType(base, schema)) {
+                            // Plain object return: no sub-selection in
+                            // the artifact, whole object is selected.
+                            shape(base).unbounded = true
+                        }
+                    }
+                    is ReaderSelection.ClientEdgeToClientObject -> {
+                        if (modelType != null) {
+                            shape(modelType).selected.add(sel.backingField.name)
+                        }
+                        val target = sel.concreteType ?: sel.linkedField.concreteType
+                            ?: baseTypeName(schema.resolveFieldType(parent, sel.backingField.name))
+                            ?: parent
+                        // Weak: edge returns the full model. Strong:
+                        // edge returns {id}, model resolver supplies
+                        // the selected fields — either way the shared
+                        // ResolverData class carries id + selected.
+                        if (sel.backingField.normalizationInfo == null ||
+                            sel.modelResolvers.isNotEmpty()
+                        ) {
+                            shape(target).includeId = true
+                        } else {
+                            shape(target)
+                        }
+                        walk(sel.linkedField.selections, target, target, spreadPath)
+                    }
+                    is ReaderSelection.ClientEdgeToServerObject -> {
+                        if (modelType != null) {
+                            shape(modelType).selected.add(sel.backingField.name)
+                        }
+                        val target = sel.linkedField.concreteType
+                            ?: baseTypeName(schema.resolveFieldType(parent, sel.backingField.name))
+                            ?: parent
+                        // Backing resolver returns an {id} reference;
+                        // sub-selections read from the store record.
+                        shape(target).selected.add("id")
+                        shape(target).includeId = true
+                        walk(sel.linkedField.selections, target, null, spreadPath)
+                    }
+                    is ReaderSelection.FragmentSpread -> {
+                        if (modelType != null && sel.name !in spreadPath) {
+                            val definition = fragmentDefinitions[sel.name]
+                            if (definition == null) {
+                                shape(modelType).unbounded = true
+                            } else {
+                                walk(
+                                    definition.selections, definition.type,
+                                    modelType, spreadPath + sel.name,
+                                )
+                            }
+                        }
+                    }
+                    is ReaderSelection.InlineFragment ->
+                        walk(sel.selections, sel.type, modelType, spreadPath)
+                    is ReaderSelection.Condition ->
+                        walk(sel.selections, parent, modelType, spreadPath)
+                    is ReaderSelection.ClientExtension ->
+                        walk(sel.selections, parent, modelType, spreadPath)
+                    is ReaderSelection.InlineDataFragmentSpread ->
+                        walk(sel.selections, parent, modelType, spreadPath)
+                    is ReaderSelection.RequiredField ->
+                        walk(listOf(sel.field), parent, modelType, spreadPath)
+                    is ReaderSelection.CatchField ->
+                        walk(listOf(sel.field), parent, modelType, spreadPath)
+                }
+            }
+        }
+
+        // Fragment directly on a client type: its field resolvers
+        // receive the model as dep, so root selections are model fields.
+        val rootModelType = if (findRelayResolvers(selections, parentType, schema).any {
+                it.parent == parentType &&
+                    it.sel.fragmentName?.endsWith("____relay_model_instance") == true
+            }
+        ) {
+            parentType
+        } else {
+            null
+        }
+        walk(selections, parentType, rootModelType, emptySet())
+        return shapes
+    }
+
+    /**
      * Fields exposed on a ResolverData class for [typeName]: the type's
      * schema fields merged over inherited interface fields (partial SDL
      * may omit the repetitions GraphQL requires), minus fields declaring
-     * a required argument, which a static data class cannot satisfy.
-     * The artifact carries no sub-selection for a resolver return value,
-     * so — unlike fragment `Data` — this is all schema fields, not only
-     * selected ones.
+     * a required argument, which a static data class cannot satisfy,
+     * limited to the fields this artifact selects on the model type
+     * ([shape], loop7; see [resolverDataShapes]). A null or
+     * [ResolverDataShape.unbounded] shape exposes all schema fields —
+     * the plain object-return case, where the artifact carries no
+     * sub-selection and the whole returned object is the selection.
      */
     private fun resolverDataFields(
         typeName: String,
         schema: GraphQLSchema,
+        shape: ResolverDataShape? = null,
     ): Map<String, GraphQLTypeRef> {
         val merged = linkedMapOf<String, GraphQLTypeRef>()
         val owners = mutableListOf(typeName)
@@ -672,21 +854,27 @@ public object KotlinCodeGenerator {
         }
         merged.putAll(schema.types[typeName].orEmpty())
         val excluded = owners.flatMap { schema.fieldsWithRequiredArguments[it].orEmpty() }.toSet()
-        return merged.filterKeys { it !in excluded }
+        val all = merged.filterKeys { it !in excluded }
+        if (shape == null || shape.unbounded) return all
+        val names = if (shape.includeId) shape.selected + "id" else shape.selected
+        return all.filterKeys { it in names }
     }
 
     /**
      * All ResolverData classes one artifact needs: the transitive closure
      * of object types reachable from its resolver return types through
-     * nested object/list fields. The visited set is the cycle guard —
-     * recursive types (e.g. `Node { child: Node }`) emit one class whose
-     * fields reference itself by name.
+     * nested object/list fields of the *selection-limited* shapes
+     * ([shapes], loop7) — a nested type only reachable through an
+     * unselected field is not emitted. The visited set is the cycle
+     * guard — recursive types (e.g. `Node { child: Node }`) emit one
+     * class whose fields reference itself by name.
      */
     private fun collectResolverDataClasses(
         selections: List<ReaderSelection>,
         parentType: String,
         resolverNamespace: String,
         schema: GraphQLSchema?,
+        shapes: Map<String, ResolverDataShape> = emptyMap(),
     ): List<String> {
         if (schema == null) return emptyList()
         val queue = ArrayDeque<String>()
@@ -707,7 +895,7 @@ public object KotlinCodeGenerator {
         while (queue.isNotEmpty()) {
             val typeName = queue.removeFirst()
             if (!visited.add(typeName)) continue
-            for ((_, fieldType) in resolverDataFields(typeName, schema)) {
+            for ((_, fieldType) in resolverDataFields(typeName, schema, shapes[typeName])) {
                 val base = baseTypeName(fieldType)
                 if (base != null && isResolverObjectType(base, schema) && base !in visited) {
                     queue.add(base)
@@ -720,6 +908,7 @@ public object KotlinCodeGenerator {
                 typeName,
                 resolverNamespace,
                 schema,
+                shapes[typeName],
             )
         }
     }
@@ -737,14 +926,18 @@ public object KotlinCodeGenerator {
         typeName: String,
         resolverNamespace: String,
         schema: GraphQLSchema,
+        shape: ResolverDataShape? = null,
     ): String {
-        val fields = resolverDataFields(typeName, schema)
+        val fields = resolverDataFields(typeName, schema, shape)
         val abstract = schema.isAbstract(typeName)
-        val hasTypename = abstract && "__typename" !in fields
+        val selectionLimited = shape != null && !shape.unbounded
+        val hasTypename = (abstract || shape?.selected?.contains("__typename") == true) &&
+            "__typename" !in fields
         return buildString {
             appendLine(
                 "/** Typed Relay Resolver return data for GraphQL type `$typeName`. " +
                     "Fields requiring arguments are excluded" +
+                    (if (selectionLimited) "; limited to fields selected in this artifact" else "") +
                     (if (abstract) "; abstract type: `__typename` + common fields only" else "") +
                     ". */",
             )

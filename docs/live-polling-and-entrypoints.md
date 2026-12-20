@@ -219,12 +219,11 @@ data class ProfileQueries(val user: PreloadedQuery<ProfileQuery.Data>)
 data class ProfileExtra(val title: String)
 
 val profileEntryPoint =
-    TypedRelayEntryPoint<ProfileProps, ProfileQueries, ProfileExtra> { env, scope, props ->
-        val user = loadQuery(env, scope, ProfileQuery, ProfileQuery.Variables(id = props.userId))
+    typedRelayEntryPoint<ProfileProps, ProfileQueries, ProfileExtra> { props ->
+        val user = loadQuery(ProfileQuery, ProfileQuery.Variables(id = props.userId))
         TypedEntryPointPreloadProps(
             queries = ProfileQueries(user = user),
             extraProps = ProfileExtra(title = "Profile"),
-            disposables = listOf(user), // owned by the preload's dispose()
         )
     }
 
@@ -234,7 +233,17 @@ val profileEntryPoint =
 // PreloadedQuery itself as TQueries; it is disposed automatically.
 ```
 
-List every preloaded query in `disposables` (a bundle data class is
-not itself `Disposable`); disposal also disposes `queries` when it is
-`Disposable`. The untyped entrypoint remains for dynamic,
-route-driven query sets.
+The `typedRelayEntryPoint` factory runs the preload lambda with an
+`EntryPointPreloadScope` receiver: queries started via the scope's
+`loadQuery` (Map or typed variables) — and polling/live handles via
+`startPollingQuery` / `startLiveQuery`, or any `Disposable` passed to
+`track(...)` — are owned by the preload and disposed with it, so a
+bundle data class does not re-list them in `disposables`. If the
+lambda throws after starting queries, the tracked handles are disposed
+before the failure propagates. The raw `TypedRelayEntryPoint`
+constructor (bare `environment, scope, props`) remains available;
+there, list every preloaded query in `disposables` explicitly (a
+bundle data class is not itself `Disposable`). Explicitly listed
+disposables are merged with scope-tracked ones and identity-deduped at
+dispose, and disposal also disposes `queries` when it is `Disposable`.
+The untyped entrypoint remains for dynamic, route-driven query sets.

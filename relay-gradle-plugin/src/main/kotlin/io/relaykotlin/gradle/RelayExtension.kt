@@ -78,13 +78,38 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
      * config (`schemaFile.set(...)`, `artifactDirectory.set(...)`;
      * `clientSchemaFiles.from(...)` replaces the config's
      * `schemaExtensions` wholesale). JSON configs are parsed fully; JS
-     * configs are never executed — only plain string/array literals are
-     * extracted, dynamic values and multi-project (`projects`) configs
-     * are skipped with a warning. Set to false to disable auto-read
-     * entirely (the compiler still reads its own config).
+     * configs are evaluated with node when [evaluateJsRelayConfig]
+     * allows it, else only plain string/array literals are extracted
+     * and dynamic values are skipped with a warning. Multi-project
+     * (`projects`) configs are skipped with a warning either way. Set
+     * to false to disable auto-read entirely (the compiler still reads
+     * its own config).
      */
     public val readRelayConfig: Property<Boolean> = objects.property(Boolean::class.java)
         .convention(true)
+
+    /**
+     * Evaluate a JS relay config (`relay.config.js` / `.cjs` / `.mjs`)
+     * with node during auto-read (loop7), so dynamic values —
+     * variables, spreads, `path.join(__dirname, ...)`, function calls,
+     * `process.env` — resolve exactly as relay-compiler sees them,
+     * instead of only plain literals being extracted.
+     *
+     * Unset (default): evaluate only while [runRelayCompiler] is true.
+     * relay-compiler executes the config itself in that case and node
+     * is already a prerequisite of the default `npx` compiler command,
+     * so evaluation adds no new code-execution surface; with
+     * pre-generated artifacts (`runRelayCompiler.set(false)`) the
+     * config is not executed unless this is set to true explicitly.
+     * Set to false to never execute the config (literal extraction
+     * only). Evaluation runs in a child process with a 10s timeout;
+     * if node is missing, the config throws, or it times out, auto-read
+     * falls back to literal extraction with a warning — the build does
+     * not fail. Files/environment the config reads are not tracked by
+     * the configuration cache (only the config file is).
+     */
+    public val evaluateJsRelayConfig: Property<Boolean> =
+        objects.property(Boolean::class.java)
 
     /**
      * Working directory for the compiler process; convention is the

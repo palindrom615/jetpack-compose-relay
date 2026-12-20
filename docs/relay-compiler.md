@@ -84,11 +84,22 @@ Entry points:
   file). Explicit DSL values override the config
   (`clientSchemaFiles.from(...)` replaces `schemaExtensions` wholesale);
   `relay.readRelayConfig.set(false)` disables auto-read. JSON configs
-  are parsed fully (invalid JSON fails fast with guidance); JS configs
-  are never executed — only plain string/array literals are extracted,
-  dynamic values (`path.join(...)`, template interpolation, spreads)
-  and multi-project (`projects`) configs are skipped with a warning
-  telling you to declare those paths in the DSL. `src`/`language` are
+  are parsed fully (invalid JSON fails fast with guidance). JS configs
+  (loop7) are evaluated with node — the same thing relay-compiler does
+  with them, and node is already a prerequisite of the default `npx`
+  compiler command — in a child process with a 10s timeout, reading
+  back only the auto-read fields, so dynamic values (variables,
+  spreads, `path.join(__dirname, ...)`, function calls, `process.env`)
+  resolve exactly as the compiler sees them. By default evaluation
+  happens only while `relay.runRelayCompiler` is true (the compiler
+  executes the config itself then); `relay.evaluateJsRelayConfig`
+  set to `true`/`false` forces/forbids it. If node is missing, the
+  config throws, or evaluation times out, auto-read falls back to
+  plain string/array literal extraction with a warning naming the
+  failure; with evaluation off, dynamic values are skipped with a
+  warning. Multi-project (`projects`) configs are skipped with a
+  warning either way. Files/environment the config reads are not
+  tracked by the configuration cache (only the config file is). `src`/`language` are
   parsed but not wired (`compilerInputs` already tracks sources;
   `.graphql.js`/`.graphql.ts` artifacts are both recognized). The
   config is read through a Gradle `ValueSource`, so editing it

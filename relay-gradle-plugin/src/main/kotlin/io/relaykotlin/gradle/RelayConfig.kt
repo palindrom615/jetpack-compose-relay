@@ -8,6 +8,7 @@ import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
 import java.io.File
 import java.io.Serializable
+import java.util.concurrent.TimeUnit
 
 /**
  * Values auto-read from the project's relay-compiler configuration
@@ -55,7 +56,23 @@ internal abstract class RelayConfigValueSource :
 
         /** `relay.readRelayConfig` opt-out. */
         val enabled: Property<Boolean>
+
+        /**
+         * `relay.evaluateJsRelayConfig`: true = always evaluate a JS
+         * config with node, false = literal extraction only, unset =
+         * evaluate only when [runRelayCompiler] is on (the compiler
+         * executes the config itself then, so evaluation adds no new
+         * code-execution surface).
+         */
+        val evaluateJsConfig: Property<Boolean>
+
+        /** `relay.runRelayCompiler`; gates the unset-[evaluateJsConfig] default. */
+        val runRelayCompiler: Property<Boolean>
     }
+
+    private fun shouldEvaluateJs(): Boolean =
+        parameters.evaluateJsConfig.orNull
+            ?: parameters.runRelayCompiler.getOrElse(true)
 
     override fun obtain(): RelayConfigValues? {
         if (!parameters.enabled.getOrElse(true)) return null
@@ -68,11 +85,11 @@ internal abstract class RelayConfigValueSource :
                         "relay.readRelayConfig.set(false) to disable relay.config auto-read.",
                 )
             }
-            return RelayConfigParser.parse(explicit)
+            return RelayConfigParser.parse(explicit, evaluateJs = shouldEvaluateJs())
         }
         val start = parameters.workingDirectory.orNull?.asFile ?: return null
         val discovered = RelayConfigParser.discover(start) ?: return null
-        return RelayConfigParser.parse(discovered)
+        return RelayConfigParser.parse(discovered, evaluateJs = shouldEvaluateJs())
     }
 }
 
@@ -82,12 +99,25 @@ internal abstract class RelayConfigValueSource :
  * - `relay.config.json` and the `relay` key of `package.json`: parsed
  *   fully as JSON. Invalid JSON fails fast (relay-compiler would reject
  *   it too), with the `readRelayConfig` opt-out named in the message.
- * - `relay.config.js` / `.cjs` / `.mjs`: never executed. Only plain
- *   string literals (`schema`, `artifactDirectory`, `src`, `language`)
- *   and string-array literals (`schemaExtensions`) are extracted.
- *   Dynamic values (variables, `path.join(...)`, template interpolation,
- *   spreads) are skipped with a warning telling the user to declare that
- *   path in the Gradle DSL instead; the build does not fail.
+ * - `relay.config.js` / `.cjs` / `.mjs` (loop7): when evaluation is
+ *   enabled (see `relay.evaluateJsRelayConfig`; by default only while
+ *   `runRelayCompiler` is on, since relay-compiler executes the config
+ *   itself and node is already a prerequisite of the default `npx`
+ *   compiler command), the config is loaded once with node — the same
+ *   thing relay-compiler does — in a child process with a timeout, and
+ *   only the five auto-read fields are read back as JSON. Dynamic
+ *   values (variables, spreads, `path.join(__dirname, ...)`, function
+ *   calls, `process.env`) therefore resolve exactly as the compiler
+ *   sees them. If node is missing, the config throws, or evaluation
+ *   times out, parsing falls back to literal extraction (plain
+ *   string/array literals only) plus a warning naming the failure;
+ *   the build does not fail. With evaluation disabled, literal
+ *   extraction is used directly and dynamic values are skipped with
+ *   a warning. Note: files/environment the config reads are not
+ *   tracked by the configuration cache (only the config file itself
+ *   is, via the value source), so a config whose output depends on
+ *   mutable external state can serve stale conventions until the
+ *   config file changes or the cache is discarded.
  * - Multi-project configs (`projects: { ... }`): auto-read is skipped
  *   with a warning, because which project's paths apply cannot be known
  *   from the Gradle side. Declare the paths in the DSL (or point
@@ -128,7 +158,12 @@ internal object RelayConfigParser {
         false
     }
 
-    fun parse(configFile: File): RelayConfigValues {
+    fun parse(
+        configFile: File,
+        evaluateJs: Boolean = false,
+        nodeExecutable: String = "node",
+        evaluateTimeoutMs: Long = DEFAULT_EVALUATE_TIMEOUT_MS,
+    ): RelayConfigValues {
         val baseDir = configFile.absoluteFile.parentFile
         val text = configFile.readText()
         return when {
@@ -144,7 +179,9 @@ internal object RelayConfigParser {
             }
             configFile.name.endsWith(".json") ->
                 fromJsonObject(parseJsonObject(text, configFile), configFile, baseDir, false)
-            else -> fromJsSource(text, configFile, baseDir)
+            else -> fromJsConfig(
+                text, configFile, baseDir, evaluateJs, nodeExecutable, evaluateTimeoutMs,
+            )
         }
     }
 
@@ -220,6 +257,139 @@ internal object RelayConfigParser {
             warnings = warnings,
         )
     }
+
+
+    const val DEFAULT_EVALUATE_TIMEOUT_MS: Long = 10_000
+
+    /**
+     * JS config entry point: evaluate with node when [evaluateJs],
+     * falling back to literal extraction ([fromJsSource]) with a
+     * warning on any evaluation failure (node missing, config throws,
+     * timeout, unparseable output). A successfully evaluated config is
+     * authoritative — literal extraction is not merged in.
+     */
+    private fun fromJsConfig(
+        text: String,
+        configFile: File,
+        baseDir: File,
+        evaluateJs: Boolean,
+        nodeExecutable: String,
+        evaluateTimeoutMs: Long,
+    ): RelayConfigValues {
+        if (!evaluateJs) return fromJsSource(text, configFile, baseDir)
+        val evaluated = try {
+            evaluateWithNode(configFile, nodeExecutable, evaluateTimeoutMs)
+        } catch (e: Exception) {
+            val fallback = fromJsSource(text, configFile, baseDir)
+            return fallback.copy(
+                warnings = listOf(evaluationFailureWarning(configFile, e)) + fallback.warnings,
+            )
+        }
+        return fromJsonObject(evaluated, configFile, baseDir, fromPackageJson = false)
+    }
+
+    private fun evaluationFailureWarning(configFile: File, cause: Exception): String =
+        "Relay-Kotlin: could not evaluate JS relay config ${configFile.path} with node " +
+            "(${cause.message}); falling back to literal extraction, so dynamic values " +
+            "are skipped. Install node (already required by the default npx " +
+            "relay-compiler command), fix the config, declare the paths in the " +
+            "relay {} Gradle DSL, or set relay.evaluateJsRelayConfig.set(false) " +
+            "to silence this."
+
+    /**
+     * Loads [configFile] in a node child process (cwd = config
+     * directory, inherited environment so `process.env`/`__dirname`
+     * configs resolve as they do under relay-compiler) and returns
+     * the auto-read fields as a JSON-shaped map for [fromJsonObject].
+     * The loader script only reads `schema`, `artifactDirectory`,
+     * `schemaExtensions`, `src`, `language`, and whether `projects`
+     * is an object; non-string values are passed through as markers
+     * so [fromJsonObject] warns about them the same way as for JSON.
+     * Output is capped and the process (tree) is killed on timeout.
+     */
+    private fun evaluateWithNode(
+        configFile: File,
+        nodeExecutable: String,
+        timeoutMs: Long,
+    ): Map<String, Any?> {
+        val process = try {
+            ProcessBuilder(
+                nodeExecutable, "--input-type=module", "-e", NODE_LOADER_SCRIPT,
+                configFile.absolutePath,
+            ).directory(configFile.absoluteFile.parentFile)
+                .redirectErrorStream(true)
+                .start()
+        } catch (e: Exception) {
+            throw IllegalStateException("could not start '$nodeExecutable': ${e.message}", e)
+        }
+        val output = StringBuilder()
+        val reader = Thread {
+            process.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    synchronized(output) {
+                        if (output.length < MAX_EVALUATOR_OUTPUT_CHARS) {
+                            output.append(line).append('\n')
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+            process.descendants().forEach { it.destroyForcibly() }
+            process.destroyForcibly()
+            throw IllegalStateException("timed out after ${timeoutMs}ms")
+        }
+        reader.join(1_000)
+        val text = synchronized(output) { output.toString() }
+        val markerLine = text.lineSequence()
+            .lastOrNull { it.startsWith(NODE_RESULT_MARKER) }
+        if (process.exitValue() != 0 || markerLine == null) {
+            val detail = (text.lineSequence().firstOrNull { "Error" in it }
+                ?: text.trim().lines().takeLast(3).joinToString(" ")).trim().take(300)
+            throw IllegalStateException(
+                "node exited with code ${process.exitValue()}" +
+                    if (detail.isEmpty()) "" else ": $detail",
+            )
+        }
+        val parsed = JsonParser(markerLine.removePrefix(NODE_RESULT_MARKER)).parse()
+        return (parsed as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
+            ?: throw IllegalStateException("evaluator returned a non-object result")
+    }
+
+    private const val NODE_RESULT_MARKER = "__RELAY_KOTLIN_CONFIG__"
+    private const val MAX_EVALUATOR_OUTPUT_CHARS = 1_000_000
+
+    // Loads CJS (.js/.cjs, module.exports) and ESM (.mjs / type:module
+    // .js, default export) configs the way relay-compiler does, via
+    // dynamic import(); a function export is called and awaited.
+    private val NODE_LOADER_SCRIPT = """
+        import { pathToFileURL } from 'node:url';
+        const mod = await import(pathToFileURL(process.argv[1]).href);
+        let cfg = (mod && typeof mod === 'object' && 'default' in mod) ? mod.default : mod;
+        if (typeof cfg === 'function') cfg = await cfg();
+        if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+          throw new Error('relay config did not export an object');
+        }
+        const field = (name) => {
+          const value = cfg[name];
+          if (value === undefined || value === null) return null;
+          return typeof value === 'string' ? value : { __nonString: typeof value };
+        };
+        const extensions = cfg.schemaExtensions;
+        const out = {
+          schema: field('schema'),
+          artifactDirectory: field('artifactDirectory'),
+          src: field('src'),
+          language: field('language'),
+          schemaExtensions: Array.isArray(extensions)
+            ? extensions.map((e) => (typeof e === 'string' ? e : { __nonString: typeof e }))
+            : (extensions === undefined || extensions === null
+                ? null : { __nonString: typeof extensions }),
+          projects: (cfg.projects && typeof cfg.projects === 'object' &&
+            !Array.isArray(cfg.projects)) ? {} : null,
+        };
+        process.stdout.write('\n__RELAY_KOTLIN_CONFIG__' + JSON.stringify(out) + '\n');
+    """.trimIndent()
 
     private fun fromJsSource(text: String, configFile: File, baseDir: File): RelayConfigValues {
         val warnings = mutableListOf<String>()
@@ -305,8 +475,9 @@ internal object RelayConfigParser {
 
     private fun dynamicWarning(name: String, configFile: File): String =
         "Relay-Kotlin: \"$name\" in ${configFile.path} is not a plain string literal; " +
-            "JS relay configs are never executed, so declare that path in the relay {} " +
-            "Gradle DSL instead (explicit DSL values override the config)."
+            "declare that path in the relay {} Gradle DSL instead (explicit DSL " +
+            "values override the config), or enable relay.evaluateJsRelayConfig " +
+            "so the config is evaluated with node like relay-compiler does."
 
     private fun multiProjectWarning(configFile: File): String =
         "Relay-Kotlin: ${configFile.path} is a multi-project relay config (\"projects\"); " +
@@ -314,8 +485,14 @@ internal object RelayConfigParser {
             "schemaFile/artifactDirectory/clientSchemaFiles in the relay {} Gradle DSL, " +
             "or point relay.compilerConfigFile at a single-project config."
 
-    private fun resolve(baseDir: File, path: String): String =
-        File(baseDir, path).canonicalPath
+    private fun resolve(baseDir: File, path: String): String {
+        // Evaluated JS configs commonly produce absolute paths
+        // (path.join(__dirname, ...)); File(parent, absoluteChild)
+        // would concatenate them on Unix instead of using the child.
+        val file = File(path)
+        return if (file.isAbsolute) file.canonicalPath
+        else File(baseDir, path).canonicalPath
+    }
 
     private fun unescapeJsString(value: String): String {
         if ('\\' !in value) return value

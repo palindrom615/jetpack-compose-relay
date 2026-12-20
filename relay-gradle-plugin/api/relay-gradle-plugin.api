@@ -20,6 +20,7 @@ public abstract class io/relaykotlin/gradle/RelayExtension {
 	public final fun getCompilerInputs ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public final fun getCompilerTimeoutSeconds ()Lorg/gradle/api/provider/Property;
 	public final fun getCompilerWorkingDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public final fun getEvaluateJsRelayConfig ()Lorg/gradle/api/provider/Property;
 	public final fun getOutputDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public final fun getPackageName ()Lorg/gradle/api/provider/Property;
 	public final fun getReadRelayConfig ()Lorg/gradle/api/provider/Property;

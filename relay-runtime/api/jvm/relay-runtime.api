@@ -23,6 +23,24 @@ public final class io/relaykotlin/runtime/environment/EntryPointPreloadProps {
 	public final fun getQueries ()Ljava/util/Map;
 }
 
+public final class io/relaykotlin/runtime/environment/EntryPointPreloadScope {
+	public final fun getEnvironment ()Lio/relaykotlin/runtime/environment/RelayEnvironment;
+	public final fun getScope ()Lkotlinx/coroutines/CoroutineScope;
+	public final fun loadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public final fun loadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/EntryPointPreloadScope;Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public static synthetic fun loadQuery$default (Lio/relaykotlin/runtime/environment/EntryPointPreloadScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/PreloadedQuery;
+	public final fun startLiveQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
+	public final fun startLiveQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
+	public static synthetic fun startLiveQuery$default (Lio/relaykotlin/runtime/environment/EntryPointPreloadScope;Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
+	public static synthetic fun startLiveQuery$default (Lio/relaykotlin/runtime/environment/EntryPointPreloadScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
+	public final fun startPollingQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
+	public final fun startPollingQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
+	public static synthetic fun startPollingQuery$default (Lio/relaykotlin/runtime/environment/EntryPointPreloadScope;Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
+	public static synthetic fun startPollingQuery$default (Lio/relaykotlin/runtime/environment/EntryPointPreloadScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
+	public final fun track (Lio/relaykotlin/runtime/store/Disposable;)Lio/relaykotlin/runtime/store/Disposable;
+}
+
 public final class io/relaykotlin/runtime/environment/FetchPolicy : java/lang/Enum {
 	public static final field NETWORK_ONLY Lio/relaykotlin/runtime/environment/FetchPolicy;
 	public static final field STORE_AND_NETWORK Lio/relaykotlin/runtime/environment/FetchPolicy;
@@ -56,6 +74,8 @@ public final class io/relaykotlin/runtime/environment/LivePollingEntrypointKt {
 	public static final fun startPollingQuery (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
 	public static synthetic fun startPollingQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
 	public static synthetic fun startPollingQuery$default (Lio/relaykotlin/runtime/environment/RelayEnvironment;Lkotlinx/coroutines/CoroutineScope;Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;JLio/relaykotlin/runtime/environment/FetchPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/relaykotlin/runtime/store/Disposable;
+	public static final fun typedRelayEntryPoint (Lio/relaykotlin/runtime/environment/LazyEntryPointResource;Lkotlin/jvm/functions/Function2;)Lio/relaykotlin/runtime/environment/TypedRelayEntryPoint;
+	public static synthetic fun typedRelayEntryPoint$default (Lio/relaykotlin/runtime/environment/LazyEntryPointResource;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/TypedRelayEntryPoint;
 	public static final fun withClientPolling (Lio/relaykotlin/runtime/query/RelayQuery;J)Lio/relaykotlin/runtime/environment/DirectedRelayQuery;
 	public static final fun withLive (Lio/relaykotlin/runtime/query/RelayQuery;)Lio/relaykotlin/runtime/environment/DirectedRelayQuery;
 }

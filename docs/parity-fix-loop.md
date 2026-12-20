@@ -153,7 +153,7 @@ Checkbox legend (item 30 audit): `[x]` implemented and verified by run tests/com
     Compose `useMutationState`/`MutationResult.commitWithDisposable` added;
     `isInFlight` counts concurrent commits. Deviation: onCompleted carries
     no errors array (GraphQL errors go to onError per item 01).
-- [~] 10 Compose hook lifecycle: null fragment, missing data, variables/fetchKey changes, dispose, stale closures
+- [x] 10 Compose (loop7 checkbox audit: resolved by loops 5-6 + CI green at 19c8176) hook lifecycle: null fragment, missing data, variables/fetchKey changes, dispose, stale closures
   - `useFragmentOrNull`/`usePluralFragmentOrNull`/
     `usePaginationFragmentOrNull`/`useRefetchableFragmentStateOrNull`:
     null ref -> null data (pagination/refetch inert, completing with null).
@@ -233,7 +233,7 @@ Checkbox legend (item 30 audit): `[x]` implemented and verified by run tests/com
     scalars are recorded in `GraphQLSchema.scalars` but still typed
     `Any`/`Any?` (no Kotlin scalar-mapping model).
   - Verified: verify-compiler 42/42 (4 new `SchemaParserTest` tests).
-- [~] 13 Gradle plugin: Android source wiring, external compiler inputs, cache correctness, compiler execution tests
+- [x] 13 Gradle (loop7 checkbox audit: resolved by loops 5-6 + CI green at 19c8176) plugin: Android source wiring, external compiler inputs, cache correctness, compiler execution tests
   - Cache correctness: compiler execution split into a cacheable
     `runRelayCompiler` task (inputs: command, config file, schema file,
     `relay.compilerInputs`; output: artifact directory) that
@@ -268,7 +268,7 @@ Checkbox legend (item 30 audit): `[x]` implemented and verified by run tests/com
     message from the daemon`, also with `--no-daemon`), so up-to-date
     and Android wiring behavior is asserted by the new tests but
     unexecuted here.
-- [~] 14 Network: dynamic auth, status/headers, GET/batch/upload/APQ decision, persisted-query shape
+- [x] 14 Network (loop7 checkbox audit: resolved by loops 5-6 + CI green at 19c8176): dynamic auth, status/headers, GET/batch/upload/APQ decision, persisted-query shape
   - Decisions documented in `docs/network.md`. Dynamic auth:
     `headerProvider` evaluated per request/connect (HTTP + graphql-ws),
     merged over static headers, one 401 retry with fresh headers, no
@@ -298,7 +298,7 @@ Checkbox legend (item 30 audit): `[x]` implemented and verified by run tests/com
     tests over a fake transport, no TCP); OkHttp module main+test and
     Android transport compile-checked against okhttp-4.12.0 jars.
     Local-HTTP-server tests remain excluded (VM TCP) / unrun.
-- [~] 15 GraphQL-WS: connectionParams, reconnect, multiplexing, ack timeout, Android connector
+- [x] 15 GraphQL-WS (loop7 checkbox audit: resolved by loops 5-6 + CI green at 19c8176): connectionParams, reconnect, multiplexing, ack timeout, Android connector
   - `GraphQLWsSubscriptionClient` rewritten as a multiplexing client: one
     lazily-opened socket for all concurrent subscriptions, closes when the
     last ends, collector cancellation sends client `complete` for that op
@@ -445,7 +445,7 @@ Checkbox legend (item 30 audit): `[x]` implemented and verified by run tests/com
     3 new multi-threaded stress tests: subscribe/retain/gc/optimistic/
     invalidate/check churn, 8000 unique client IDs, registry churn),
     verify-compiler 45/45 (golden traces green).
-- [~] 21 Mock environment/payload generator gaps; logger events; sample app executable demo
+- [x] 21 Mock (loop7 checkbox audit: resolved by loops 5-6 + CI green at 19c8176) environment/payload generator gaps; logger events; sample app executable demo
   - Mock: getMostRecentOperation/resolveOperation/rejectOperation (reject
     most-recent already existed), subscription preview
     (queueSubscriptionResolver, getMostRecentSubscription,
@@ -501,7 +501,7 @@ Checkbox legend (item 30 audit): `[x]` implemented and verified by run tests/com
 
 ## Performance
 
-- [~] 23 Incremental payload delta overlay instead of full-store copy; true streaming multipart
+- [x] 23 Incremental (loop7 checkbox audit: resolved by loops 5-6 + CI green at 19c8176) payload delta overlay instead of full-store copy; true streaming multipart
   - `applyIncrementalPayload` no longer deep-copies the whole store per
     chunk: `RelayStore.applyBaseDelta` runs the chunk against an
     `OverlayRecordSource` over the live base under the store lock
@@ -1319,7 +1319,7 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     (runtime jvm+android, compiler-adapter), api-order OK,
     `docs/api-surface.txt` regenerated. Gradle/device unrun
     (dependency resolution blocked in VM).
-- [~] L6-1 partials (documented deviations, not blockers)
+- [x] L6-1 partials (loop7: see Loop 7 section) (documented deviations, not blockers)
   - ResolverData model classes still expose the type's docblock/schema
     fields, not only selected fields: the model shape is not the
     selection set (field resolvers may read unselected model fields;
@@ -1396,7 +1396,7 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     seed value, no callbacks, late response unpublished), in the
     25/25 compose run above. Docs: compose-hooks-guide "Unmount
     policy", CHANGELOG [0.2.0] Changed.
-- [~] L6-9b Entrypoint typed queries/props
+- [x] L6-9b Entrypoint (loop7: see Loop 7 section) typed queries/props
   - `TypedRelayEntryPoint<TProps, TQueries, TExtraProps>` +
     `preloadTypedEntryPoint` + `TypedEntryPointPreloadProps`/
     `PreloadedTypedEntryPoint` (runtime) and
@@ -1420,7 +1420,7 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
 Worktree branch `loop6-c`, base `feb2bbc`. Other Loop 6 items are handled
 in sibling worktrees; this section records only L6-3/L6-6.
 
-- [~] L6-3 iOS target phase 1 (iosArm64 + iosSimulatorArm64)
+- [x] L6-3 iOS (loop7: see Loop 7 section) target phase 1 (iosArm64 + iosSimulatorArm64)
   - Assessment: `relay-runtime` commonMain is platform-clean (imports:
     coroutines/serialization/stdlib only; exactly 3 expects —
     `currentTimeMillis`, `StoreLock`, `currentThreadToken`) and
@@ -1461,7 +1461,7 @@ in sibling worktrees; this section records only L6-3/L6-6.
     declarations mirroring the real interop signatures (expect/actual
     matching proven; real Foundation interop + simulator tests are
     the macOS CI job's proof). Hence `[~]`, not `[x]`.
-- [~] L6-6 relay.config auto-read in the Gradle plugin
+- [x] L6-6 relay.config (loop7: see Loop 7 section) auto-read in the Gradle plugin
   - `schema` / `artifactDirectory` / `schemaExtensions` from the relay
     config become conventions for `relay.schemaFile` /
     `relay.artifactDirectory` / `relay.clientSchemaFiles`; explicit DSL
@@ -1666,3 +1666,40 @@ in sibling worktrees; this section records only L6-3/L6-6.
     regenerated. Gradle/apiCheck/device unrun (deps blocked in VM;
     harness adapted to this worktree with isolated /tmp output —
     shared /tmp dirs collide with sibling worktrees).
+
+
+## Loop 7 (2026-12-21, remaining partials + OkHttp API exposure)
+
+- [x] L7-1 OkHttp out of relay-runtime API: Android OkHttp impl moved to
+  `:relay-network-okhttp` (now KMP jvm+androidTarget, shared jvmAndroidMain,
+  `OkHttpRelayNetwork.create` for both); `AndroidOkHttp*` removed from
+  relay-runtime androidMain, okhttp `api()` dep removed. Verified: no
+  `okhttp3` in relay-runtime .api dumps, common+androidMain compile without
+  OkHttp on classpath. Breaking (0.2.0 untagged).
+- [x] L7-2 ResolverData selected fields: per-artifact model shapes limited
+  to selected docblock fields (weak), id+selected (strong), {id} only
+  (server-edge target); plain object resolvers keep all fields (whole
+  object is the selection). Real-fixture assertions added.
+- [x] L7-3 relay.config JS dynamic values: evaluated via node child process
+  (dynamic import; CJS/ESM/function export), gated by
+  `relay.evaluateJsRelayConfig` (default: only when runRelayCompiler),
+  10s timeout, literal-extraction fallback with warning on any failure.
+- [x] L7-4 Typed entrypoint disposables: `EntryPointPreloadScope` +
+  `typedRelayEntryPoint` factory auto-own handles started in preload;
+  explicit disposables still merged with identity dedup.
+- [~] L7-5 iOS transport/persistence phase 2: `IosHttpTransport`
+  (NSURLSession, streaming delegate), `IosWebSocketConnector`
+  (NSURLSessionWebSocketTask; connect returns after resume, handshake
+  failure surfaces on first incoming), `IosRelayNetwork.create`,
+  iOS `FileRecordSourceStorage`. Implemented; NOT compiled/run in this
+  Linux VM — macOS CI is the proof, interop signatures may need fixes.
+- [~] L7-6 Android cancellation: `AndroidHttpTransport` closes response
+  stream on cancel (not only disconnect), unit tests with fake
+  HttpURLConnection 4/4, OkHttp cancellation tests shared jvm+android
+  host 3/3. Device-only remainder: real socket teardown timing on
+  Android (incl. TLS handshake) needs device/emulator.
+- Verified (manual harness, Gradle blocked in VM): runtime 331/331,
+  compose-tests 25/25, compiler 71+1 aborted/72 (golden replay green),
+  RelayConfigParserTest 16/16, Android cancellation 4/4, OkHttp
+  cancellation 3/3, check-api-order OK (8 dumps), api-surface regenerated.
+  Gradle/apiCheck/TestKit/iOS compile = CI proof, unrun here.

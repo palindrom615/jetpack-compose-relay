@@ -2,9 +2,10 @@
 
 GraphQL-over-HTTP is implemented in `HttpGraphQLNetwork` (common code)
 over a pluggable `HttpTransport` (`JdkHttpTransport`, Android
-`AndroidHttpTransport` / `AndroidOkHttpTransport`, OkHttp
-`OkHttpTransport` / `OkHttpRelayNetwork.create`). Decisions from
-parity item 14; builder/factory wiring from loop5 L5-4:
+`AndroidHttpTransport`, OkHttp `OkHttpTransport` /
+`OkHttpRelayNetwork.create` from `:relay-network-okhttp`).
+Decisions from parity item 14; builder/factory wiring from loop5
+L5-4; OkHttp module split from loop7:
 
 ## Entry points
 
@@ -21,19 +22,27 @@ parity item 14; builder/factory wiring from loop5 L5-4:
   `subscriptions(...)` may be called before or after `http(...)`;
   neither drops the other's function (fetch/stream/subscribe are all
   preserved).
-- JVM: `OkHttpRelayNetwork.create(...)` (`:relay-network-okhttp`).
-- Android: `AndroidOkHttpRelayNetwork.create(...)` with the same
-  options, in `relay-runtime`'s `androidMain` (the
-  `:relay-network-okhttp` module is a JVM artifact, so the Android
-  OkHttp transport/connector/factory live next to
-  `AndroidOkHttpWebSocketConnector`; OkHttp is an `api` dependency of
-  the Android variant because the public API exposes `OkHttpClient`).
+- JVM and Android: `OkHttpRelayNetwork.create(...)`
+  (`:relay-network-okhttp`, which publishes JVM and Android variants
+  from one shared implementation; OkHttp is an `api` dependency of
+  that module because its public API exposes `OkHttpClient`).
+  Loop7 removed the former `AndroidOkHttpRelayNetwork` /
+  `AndroidOkHttpTransport` / `AndroidOkHttpWebSocketConnector`
+  copies from `relay-runtime`'s `androidMain`: `relay-runtime` now
+  has no OkHttp dependency and no okhttp3 types in its public API.
+  Migration: add
+  `implementation("io.github.palindrom615.relay:relay-network-okhttp:0.2.0")`
+  and rename `AndroidOkHttp*` to `OkHttp*`
+  (`io.relaykotlin.network.okhttp` package); options are unchanged.
+  The zero-dependency `AndroidHttpTransport` (`HttpURLConnection`)
+  remains in `relay-runtime` for Android consumers who do not want
+  OkHttp at all.
 
 ## Dynamic auth headers
 
 Pass `headerProvider: suspend () -> Map<String, String>` to
-`HttpGraphQLNetwork.create`, `OkHttpRelayNetwork.create`,
-`AndroidOkHttpRelayNetwork.create`, or the builder's `http(...)`. It is evaluated
+`HttpGraphQLNetwork.create`, `OkHttpRelayNetwork.create`, or the
+builder's `http(...)`. It is evaluated
 on **every** request (fetch, incremental stream, batch, each retry) and
 per WebSocket connect, merged over static `headers`. On HTTP 401 with a
 provider and/or an `authRefresh: suspend () -> Unit` hook present, the
@@ -66,18 +75,31 @@ mutation may execute twice server-side — so narrow
 ## Cancellation and timeouts (loop5 L5-5)
 
 Cancelling the calling coroutine propagates to the transport instead
-of waiting for the response: OkHttp transports (`OkHttpTransport`,
-`AndroidOkHttpTransport`) cancel the `Call`; `JdkHttpTransport` runs
-`sendAsync` and cancels the future; `AndroidHttpTransport`
-disconnects the `HttpURLConnection`. Cancelling incremental-stream
-collection likewise cancels/closes the response body, unblocking a
-pending read; the cancel-induced `IOException` is translated back to
-`CancellationException`.
+of waiting for the response: `OkHttpTransport` (JVM and Android
+variants) cancels the `Call`; `JdkHttpTransport` runs `sendAsync`
+and cancels the future; `AndroidHttpTransport` disconnects the
+`HttpURLConnection` and closes the response stream (disconnect alone
+is not guaranteed to unblock a parked body read). Cancelling
+incremental-stream collection likewise cancels/closes the response
+body, unblocking a pending read; the cancel-induced `IOException` is
+translated back to `CancellationException`.
+
+Coverage (loop7 item 6): the `invokeOnCancellation` wiring is
+unit-tested socket-free on the host JVM for both Android paths --
+`AndroidHttpTransportCancellationTest` (relay-runtime
+androidUnitTest, fake `HttpURLConnection` blocking in connect/body
+read) and `OkHttpTransportCancellationTest` (`:relay-network-okhttp`
+jvmAndroidTest, run by both the JVM and Android host unit-test
+tasks against the shared implementation). Device-only remainder:
+actual socket teardown timing through Android's `HttpURLConnection`
+implementation and OkHttp's Android dispatcher/platform, including
+mid-TLS-handshake cancellation, needs a device/emulator run; the
+connect/read/call timeouts below are the backstop.
 
 Timeouts (all opt-in; null keeps client defaults):
 
 - OkHttp: `OkHttpTransport(client, connectTimeoutMs, readTimeoutMs,
-  callTimeoutMs)` (same for `AndroidOkHttpTransport`).
+  callTimeoutMs)` (JVM and Android variants).
   Connect/read override the supplied client on a derived client
   (shared pool/dispatcher); `callTimeoutMs` caps the whole exchange
   per call, including streaming body download — leave it unset for
@@ -148,8 +170,8 @@ it).
 
 ## Incremental delivery
 
-`incrementalMultipart = true` (default in `OkHttpRelayNetwork`,
-`AndroidOkHttpRelayNetwork`, and the builder's `http(...)`) sends
+`incrementalMultipart = true` (default in `OkHttpRelayNetwork` and
+the builder's `http(...)`) sends
 `Accept: multipart/mixed; deferSpec=20220824, application/json` on the
 stream fetch and parses `@defer`/`@stream` chunks. With a streaming
 transport (built-ins), parts are emitted as their terminating boundary
@@ -298,7 +320,7 @@ Keep-alive: after ack the client sends `ping` every
 `keepAlivePingIntervalMs` (default 30s, 0 disables) and treats the socket
 as dropped if no `pong` arrives within `pongTimeoutMs` (default 10s, 0
 disables the check). Server `ping` is answered with `pong` (payload
-echoed). `OkHttpRelayNetwork.create` / `AndroidOkHttpRelayNetwork.create`
-forward all of these options. Connectors: `JdkWebSocketConnector` (JVM),
-`OkHttpWebSocketConnector` (`relay-network-okhttp`, JVM artifact), and
-`AndroidOkHttpWebSocketConnector` (`androidMain`).
+echoed). `OkHttpRelayNetwork.create` forwards all of these options.
+Connectors: `JdkWebSocketConnector` (JVM) and
+`OkHttpWebSocketConnector` (`:relay-network-okhttp`, JVM and Android
+variants).

@@ -20,11 +20,12 @@ kotlin {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
     }
-    // iOS phase 1 (loop6 L6-3): commonMain is platform-clean (only
-    // coroutines/serialization), so the runtime compiles for iOS with
-    // Foundation actuals in src/iosMain. Built-in HTTP/WebSocket
-    // transport and file persistence are phase 2 — iOS consumers supply
-    // their own HttpTransport/WebSocketConnector (see README).
+    // iOS (loop6 L6-3 phase 1, loop7 phase 2): commonMain is
+    // platform-clean (only coroutines/serialization), so the runtime
+    // compiles for iOS with Foundation actuals in src/iosMain,
+    // including NSURLSession HTTP/WebSocket transport
+    // (IosHttpTransport/IosWebSocketConnector/IosRelayNetwork) and
+    // file persistence (FileRecordSourceStorage).
     iosArm64()
     iosSimulatorArm64()
 
@@ -33,12 +34,12 @@ kotlin {
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
         }
-        androidMain.dependencies {
-            // AndroidOkHttp* transport/connector/factory (loop5 L5-4);
-            // JVM keeps JdkHttpTransport/JdkWebSocketConnector. api:
-            // the public Android API exposes OkHttpClient parameters.
-            api("com.squareup.okhttp3:okhttp:4.12.0")
-        }
+        // No androidMain dependencies (loop7): the OkHttp transport /
+        // connector / factory live in :relay-network-okhttp (JVM +
+        // Android variants) so this module's public API exposes no
+        // okhttp3 types and carries no OkHttp dependency. The
+        // zero-dependency AndroidHttpTransport (HttpURLConnection)
+        // stays in androidMain.
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

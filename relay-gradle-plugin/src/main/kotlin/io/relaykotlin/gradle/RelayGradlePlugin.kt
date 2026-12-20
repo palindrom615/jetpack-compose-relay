@@ -122,6 +122,8 @@ public class RelayGradlePlugin : Plugin<Project> {
             spec.parameters.explicitConfigFile.set(extension.compilerConfigFile)
             spec.parameters.workingDirectory.set(extension.compilerWorkingDirectory)
             spec.parameters.enabled.set(extension.readRelayConfig)
+            spec.parameters.evaluateJsConfig.set(extension.evaluateJsRelayConfig)
+            spec.parameters.runRelayCompiler.set(extension.runRelayCompiler)
         }
         extension.schemaFile.convention(
             project.layout.file(

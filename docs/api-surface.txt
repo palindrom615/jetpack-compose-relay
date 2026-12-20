@@ -1,8 +1,5 @@
 == relay-runtime
 relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidHttpTransport.kt:public class AndroidHttpTransport(
-relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpRelayNetwork.kt:public object AndroidOkHttpRelayNetwork {
-relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpTransport.kt:public class AndroidOkHttpTransport(
-relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpWebSocketConnector.kt:public class AndroidOkHttpWebSocketConnector(
 relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:public class FileRecordSourceStorage(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/RelayInternalApi.kt:public annotation class RelayInternalApi
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TData> startPollingQuery(
@@ -25,6 +22,8 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePolli
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class TypedRelayEntryPoint<TProps, TQueries, TExtraProps>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TProps, TQueries, TExtraProps> preloadTypedEntryPoint(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public class EntryPointPreloadScope internal constructor(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/LivePollingEntrypoint.kt:public fun <TProps, TQueries, TExtraProps> typedRelayEntryPoint(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:public class PreloadedQuery<TData>(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:public fun <TData> loadQuery(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/environment/PreloadedQuery.kt:public fun <TData, TQuery : RelayQuery<TData>> loadQuery(
@@ -168,6 +167,10 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvi
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public class RelayMockEnvironment internal constructor(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public fun createMockEnvironment(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/testing/RelayMockEnvironment.kt:public object MockPayloadGenerator {
+relay-runtime/src/iosMain/kotlin/io/relaykotlin/runtime/network/IosHttpTransport.kt:public class IosHttpTransport(
+relay-runtime/src/iosMain/kotlin/io/relaykotlin/runtime/network/IosRelayNetwork.kt:public object IosRelayNetwork {
+relay-runtime/src/iosMain/kotlin/io/relaykotlin/runtime/network/IosWebSocketConnector.kt:public class IosWebSocketConnector(
+relay-runtime/src/iosMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:public class FileRecordSourceStorage(
 relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkHttpTransport.kt:public class JdkHttpTransport(
 relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/network/JdkWebSocketConnector.kt:public class JdkWebSocketConnector(
 relay-runtime/src/jvmMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:public class FileRecordSourceStorage(
@@ -221,3 +224,6 @@ relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseSubscription.kt:pu
 == relay-compiler-adapter
 == relay-gradle-plugin
 == relay-network-okhttp
+relay-network-okhttp/src/jvmAndroidMain/kotlin/io/relaykotlin/network/okhttp/OkHttpRelayNetwork.kt:public class OkHttpTransport(
+relay-network-okhttp/src/jvmAndroidMain/kotlin/io/relaykotlin/network/okhttp/OkHttpRelayNetwork.kt:public class OkHttpWebSocketConnector(
+relay-network-okhttp/src/jvmAndroidMain/kotlin/io/relaykotlin/network/okhttp/OkHttpRelayNetwork.kt:public object OkHttpRelayNetwork {

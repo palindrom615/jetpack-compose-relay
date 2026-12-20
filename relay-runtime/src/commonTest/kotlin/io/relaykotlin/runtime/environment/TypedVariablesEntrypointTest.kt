@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -191,5 +192,96 @@ class TypedVariablesEntrypointTest {
         assertTrue(preloaded.isDisposed)
         assertTrue(preloaded.queries.user.isDisposed, "dispose owns bundle queries")
         preloaded.dispose() // idempotent
+    }
+
+    private data class TwoQueries(
+        val user: PreloadedQuery<String>,
+        val other: PreloadedQuery<String>,
+    )
+
+    @Test
+    fun scopedEntrypointTracksBundleQueriesWithoutExplicitDisposables() = runTest {
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, vars ->
+                GraphQLResponse(data = mapOf("name" to "user-${vars["id"]}"))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        var trackedDisposals = 0
+        val entryPoint = typedRelayEntryPoint<ProfileProps, TwoQueries, ProfileExtra> { props ->
+            // No disposables list: scope-started queries (typed and Map
+            // variables) plus track()ed handles are owned automatically.
+            val user = loadQuery(UserQuery, UserQuery.Variables(id = props.userId))
+            val other = loadQuery(UserQuery, mapOf("id" to "other-${props.userId}"))
+            track(
+                io.relaykotlin.runtime.store.Disposable { trackedDisposals++ },
+            )
+            TypedEntryPointPreloadProps(
+                queries = TwoQueries(user = user, other = other),
+                extraProps = ProfileExtra(title = "Profile ${props.userId}"),
+            )
+        }
+
+        val preloaded = preloadTypedEntryPoint(
+            env, backgroundScope, entryPoint, ProfileProps(userId = "42"),
+        )
+        preloaded.queries.user.awaitFetch()
+        preloaded.queries.other.awaitFetch()
+        runCurrent()
+
+        preloaded.dispose()
+        assertTrue(preloaded.queries.user.isDisposed, "scope-tracked typed query disposed")
+        assertTrue(preloaded.queries.other.isDisposed, "scope-tracked Map query disposed")
+        assertEquals(1, trackedDisposals)
+        preloaded.dispose() // idempotent, no double disposal
+        assertEquals(1, trackedDisposals)
+    }
+
+    @Test
+    fun scopedEntrypointFailureDisposesTrackedQueries() = runTest {
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, vars ->
+                GraphQLResponse(data = mapOf("name" to "user-${vars["id"]}"))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        var started: PreloadedQuery<String>? = null
+        val entryPoint = typedRelayEntryPoint<ProfileProps, TwoQueries, ProfileExtra> { props ->
+            started = loadQuery(UserQuery, UserQuery.Variables(id = props.userId))
+            error("preload boom")
+        }
+
+        assertFailsWith<IllegalStateException> {
+            preloadTypedEntryPoint(env, backgroundScope, entryPoint, ProfileProps(userId = "7"))
+        }
+        assertTrue(started!!.isDisposed, "failed preload disposes tracked queries")
+    }
+
+    @Test
+    fun scopedSingleQueryBundleDisposesOnce() = runTest {
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, vars ->
+                GraphQLResponse(data = mapOf("name" to "user-${vars["id"]}"))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        // queries is the PreloadedQuery itself: both scope-tracked and
+        // Disposable-as-bundle — identity dedup disposes it once.
+        val entryPoint =
+            typedRelayEntryPoint<ProfileProps, PreloadedQuery<String>, ProfileExtra> { props ->
+                TypedEntryPointPreloadProps(
+                    queries = loadQuery(UserQuery, UserQuery.Variables(id = props.userId)),
+                    extraProps = ProfileExtra(title = "Profile"),
+                )
+            }
+        val preloaded = preloadTypedEntryPoint(
+            env, backgroundScope, entryPoint, ProfileProps(userId = "9"),
+        )
+        preloaded.queries.awaitFetch()
+        preloaded.dispose()
+        assertTrue(preloaded.queries.isDisposed)
     }
 }

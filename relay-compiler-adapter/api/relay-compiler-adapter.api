@@ -85,8 +85,8 @@ public final class io/relaykotlin/compiler/GraphQLTypeRef$Named : io/relaykotlin
 public final class io/relaykotlin/compiler/KotlinCodeGenerator {
 	public static final field GENERATED_HEADER Ljava/lang/String;
 	public static final field INSTANCE Lio/relaykotlin/compiler/KotlinCodeGenerator;
-	public final fun generate (Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;)Ljava/lang/String;
-	public static synthetic fun generate$default (Lio/relaykotlin/compiler/KotlinCodeGenerator;Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun generate (Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)Ljava/lang/String;
+	public static synthetic fun generate$default (Lio/relaykotlin/compiler/KotlinCodeGenerator;Lio/relaykotlin/compiler/ParsedRelayArtifact;Ljava/lang/String;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
 	public final fun generateSchemaTypes (Lio/relaykotlin/compiler/GraphQLSchema;Ljava/lang/String;Ljava/util/Map;)Ljava/lang/String;
 	public static synthetic fun generateSchemaTypes$default (Lio/relaykotlin/compiler/KotlinCodeGenerator;Lio/relaykotlin/compiler/GraphQLSchema;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
 }

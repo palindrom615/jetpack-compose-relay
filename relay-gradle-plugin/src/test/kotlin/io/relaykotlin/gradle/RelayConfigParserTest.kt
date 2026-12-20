@@ -107,7 +107,7 @@ class RelayConfigParserTest {
     }
 
     @Test
-    fun dynamicJsValuesAreSkippedWithWarningNotExecuted(@TempDir dir: File) {
+    fun dynamicJsValuesAreSkippedWithWarningWhenNotEvaluated(@TempDir dir: File) {
         val config = File(dir, "relay.config.cjs")
         config.writeText(
             """
@@ -127,6 +127,161 @@ class RelayConfigParserTest {
         assertEquals("javascript", values.language)
         assertEquals(3, values.warnings.size, values.warnings.toString())
         assertTrue(values.warnings.all { it.contains("Gradle DSL") }, values.warnings.toString())
+    }
+
+    /** Node-evaluation tests skip (pass vacuously) where node is absent. */
+    private fun nodeAvailable(): Boolean = try {
+        ProcessBuilder("node", "--version").redirectErrorStream(true).start()
+            .waitFor() == 0
+    } catch (e: Exception) {
+        false
+    }
+
+    @Test
+    fun evaluatesDynamicCjsConfigWithNode(@TempDir dir: File) {
+        if (!nodeAvailable()) return
+        val config = File(dir, "relay.config.cjs")
+        config.writeText(
+            """
+            const path = require('path');
+            const base = { src: './src', language: 'typescript' };
+            const schemaIn = (name) => path.join(__dirname, 'graphql', name);
+            const sharedExtensions = ['./graphql/client.graphql'];
+            module.exports = {
+              ...base,
+              schema: schemaIn('schema.graphql'),
+              artifactDirectory: `${'$'}{__dirname}/src/__generated__`,
+              schemaExtensions: [...sharedExtensions, './graphql/local.graphql'],
+            };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config, evaluateJs = true)
+        assertEquals(File(dir, "graphql/schema.graphql").canonicalPath, values.schemaPath)
+        assertEquals(File(dir, "src/__generated__").canonicalPath, values.artifactDirectoryPath)
+        assertEquals(
+            listOf(
+                File(dir, "graphql/client.graphql").canonicalPath,
+                File(dir, "graphql/local.graphql").canonicalPath,
+            ),
+            values.schemaExtensionPaths,
+        )
+        assertEquals(File(dir, "src").canonicalPath, values.srcPath)
+        assertEquals("typescript", values.language)
+        assertTrue(values.warnings.isEmpty(), values.warnings.toString())
+    }
+
+    @Test
+    fun evaluatesDynamicEsmConfigWithNode(@TempDir dir: File) {
+        if (!nodeAvailable()) return
+        val config = File(dir, "relay.config.mjs")
+        config.writeText(
+            """
+            const root = './app';
+            export default {
+              src: root,
+              schema: `${'$'}{root}/schema.graphql`,
+              artifactDirectory: [root, '__generated__'].join('/'),
+            };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config, evaluateJs = true)
+        assertEquals(File(dir, "app/schema.graphql").canonicalPath, values.schemaPath)
+        assertEquals(File(dir, "app/__generated__").canonicalPath, values.artifactDirectoryPath)
+        assertTrue(values.warnings.isEmpty(), values.warnings.toString())
+    }
+
+    @Test
+    fun evaluatesFunctionExportConfigWithNode(@TempDir dir: File) {
+        if (!nodeAvailable()) return
+        val config = File(dir, "relay.config.js")
+        config.writeText(
+            "module.exports = () => ({ schema: './schema.graphql', " +
+                "artifactDirectory: './__generated__' });",
+        )
+        val values = RelayConfigParser.parse(config, evaluateJs = true)
+        assertEquals(File(dir, "schema.graphql").canonicalPath, values.schemaPath)
+        assertEquals(File(dir, "__generated__").canonicalPath, values.artifactDirectoryPath)
+    }
+
+    @Test
+    fun evaluatedMultiProjectConfigIsSkippedWithWarning(@TempDir dir: File) {
+        if (!nodeAvailable()) return
+        val config = File(dir, "relay.config.cjs")
+        config.writeText(
+            """
+            const key = 'proj' + 'ects';
+            module.exports = {
+              [key]: { app: { schema: './schema.graphql' } },
+              schema: './top.graphql',
+            };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config, evaluateJs = true)
+        assertNull(values.schemaPath)
+        assertTrue(values.warnings.single().contains("multi-project"), values.warnings.toString())
+    }
+
+    @Test
+    fun fallsBackToLiteralsWhenNodeIsMissing(@TempDir dir: File) {
+        val config = File(dir, "relay.config.js")
+        config.writeText(
+            "module.exports = { schema: './schema.graphql', " +
+                "artifactDirectory: someVariable };",
+        )
+        val values = RelayConfigParser.parse(
+            config, evaluateJs = true, nodeExecutable = "relay-kotlin-no-such-node-binary",
+        )
+        assertEquals(File(dir, "schema.graphql").canonicalPath, values.schemaPath)
+        assertNull(values.artifactDirectoryPath)
+        assertTrue(
+            values.warnings.first().contains("could not evaluate"),
+            values.warnings.toString(),
+        )
+        assertTrue(
+            values.warnings.first().contains("falling back to literal extraction"),
+            values.warnings.toString(),
+        )
+    }
+
+    @Test
+    fun fallsBackToLiteralsWhenConfigThrows(@TempDir dir: File) {
+        if (!nodeAvailable()) return
+        val config = File(dir, "relay.config.cjs")
+        config.writeText(
+            """
+            const config = { schema: './schema.graphql' };
+            throw new Error('boom from config');
+            module.exports = config;
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config, evaluateJs = true)
+        assertEquals(File(dir, "schema.graphql").canonicalPath, values.schemaPath)
+        assertTrue(
+            values.warnings.first().contains("could not evaluate") &&
+                values.warnings.first().contains("boom from config"),
+            values.warnings.toString(),
+        )
+    }
+
+    @Test
+    fun fallsBackToLiteralsOnEvaluationTimeout(@TempDir dir: File) {
+        if (!nodeAvailable()) return
+        val config = File(dir, "relay.config.cjs")
+        config.writeText(
+            """
+            const config = { schema: './schema.graphql' };
+            while (true) {}
+            module.exports = config;
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(
+            config, evaluateJs = true, evaluateTimeoutMs = 500,
+        )
+        assertEquals(File(dir, "schema.graphql").canonicalPath, values.schemaPath)
+        assertTrue(
+            values.warnings.first().contains("timed out after 500ms"),
+            values.warnings.toString(),
+        )
     }
 
     @Test

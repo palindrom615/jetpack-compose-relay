@@ -91,22 +91,33 @@ Differences from JS, by design:
   nest recursively (`[[Badge]]` included) with per-level nullability.
   Nested object fields are typed recursively, including recursive types
   (`Node { child: Node }` references its own ResolverData class).
-  Limits: the artifact carries no sub-selection for a resolver return
-  value, so ResolverData exposes all schema fields of the type (merged
-  over inherited interface fields), not only selected ones; fields
-  declaring a required argument are excluded (a static data class
-  cannot satisfy them; fields whose arguments are all optional/defaulted
-  are kept); interface return types expose `__typename` plus common
-  interface fields only — concrete-only fields are not modeled and extra
-  map keys are dropped by `fromMap`; union return types (and types
-  whose fields all require arguments) expose `__typename` (abstract
-  types only) plus the retained raw map. For client-edge returns (next
-  section) the generated `Data` property is limited to the selected
-  sub-fields; the ResolverData class itself still exposes the type's
-  docblock/schema fields, because the model shape is not the selection
-  set — field resolvers on the returned type may read model fields that
-  no selection requested, and the backing-field artifact carries no
-  sub-selection to limit by.
+  For client-edge returns (next section) the ResolverData model class
+  is limited to the fields the artifact actually selects on the model
+  type: a weak model's class carries only the selected docblock fields
+  (fragment spreads inside the edge sub-selection are resolved across
+  the artifact set), a strong model's class carries `id` plus the
+  selected fields, and a server-edge target's class is just the `{id}`
+  reference the backing resolver returns (its sub-selection is store
+  data, fetched via the waterfall query — not model fields). Nested
+  model types reachable only through unselected fields are not
+  emitted. Because each artifact's class is selection-limited, a field
+  resolver that needs a model property must select that field in the
+  artifact whose helper registers it (or use the raw-map registry
+  form, which still receives the full model map). Limits: a plain
+  object-returning resolver carries no sub-selection in the artifact —
+  the whole returned object is the selection — so its ResolverData
+  exposes all schema fields of the type (merged over inherited
+  interface fields); the same all-fields fallback applies when a
+  spread inside an edge sub-selection cannot be resolved (direct
+  `KotlinCodeGenerator.generate` without `fragmentDefinitions`; the
+  runner/Gradle path always supplies them). Fields declaring a
+  required argument are excluded (a static data class cannot satisfy
+  them; fields whose arguments are all optional/defaulted are kept);
+  interface return types expose `__typename` plus common interface
+  fields only — concrete-only fields are not modeled and extra map
+  keys are dropped by `fromMap`; union return types (and types whose
+  fields all require arguments) expose `__typename` (abstract types
+  only) plus the retained raw map.
 - Generated reader ASTs reference the root fragment's generated object
   (`UserGreeting_user.fragment`), so artifacts must be generated as a set
   into one package (the runner/Gradle path does this).
@@ -141,8 +152,9 @@ with real relay-compiler 21.0.1 artifacts (fixture:
   `$r:<field>` ref, mirroring relay-runtime record IDs and shapes
   (golden-trace verified). Null elements of a plural weak edge are
   dropped from the snapshot list, as in relay-runtime; record indexes
-  stay stable. Extra model properties beyond the docblock fields are
-  only reachable through the raw-map registry form.
+  stay stable. Extra model properties beyond the fields selected in
+  the registering artifact (or beyond the docblock fields) are only
+  reachable through the raw-map registry form.
 - **Strong client type**: `@relayType SavedFilter` with a model
   resolver `SavedFilter(id)`; the edge returns `{id: 'f1'}` and the
   reader materializes `client:SavedFilter:f1`. Register the model

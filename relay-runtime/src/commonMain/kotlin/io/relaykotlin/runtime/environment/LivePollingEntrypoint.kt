@@ -500,10 +500,14 @@ public fun <TData, TQuery : RelayQuery<TData>> startMetadataDirectedQuery(
 /**
  * Props returned by [TypedRelayEntryPoint.getPreloadProps]: the typed
  * [queries] bundle, typed [extraProps], and every [Disposable] whose
- * lifecycle the preload owns (normally each `PreloadedQuery` in
- * [queries]; a single-query bundle needs no list when [queries] itself
- * is that `PreloadedQuery`, since it is [Disposable] and is disposed
- * automatically).
+ * lifecycle the preload owns. With [typedRelayEntryPoint] the
+ * [disposables] list is normally omitted: queries started through
+ * [EntryPointPreloadScope.loadQuery] (and anything passed to
+ * [EntryPointPreloadScope.track]) are owned automatically. The explicit
+ * list remains for the raw [TypedRelayEntryPoint] constructor and for
+ * disposables created outside the scope; a single-query bundle also
+ * needs no list when [queries] itself is that `PreloadedQuery`, since
+ * it is [Disposable] and is disposed automatically.
  */
 public class TypedEntryPointPreloadProps<TQueries, TExtraProps>(
     public val queries: TQueries,
@@ -549,8 +553,15 @@ public class PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>(
     override fun dispose() {
         if (isDisposed) return
         isDisposed = true
-        disposables.forEach { it.dispose() }
-        (queries as? Disposable)?.dispose()
+        // Identity-deduped: the same handle may be both scope-tracked /
+        // listed in disposables and be the queries bundle itself.
+        val disposed = mutableListOf<Disposable>()
+        for (disposable in disposables + listOfNotNull(queries as? Disposable)) {
+            if (disposed.none { it === disposable }) {
+                disposed.add(disposable)
+                disposable.dispose()
+            }
+        }
     }
 }
 
@@ -584,3 +595,171 @@ public fun <TProps, TQueries, TExtraProps> preloadTypedEntryPoint(
         disposables = preloadProps.disposables,
     )
 }
+
+/**
+ * Receiver of the [typedRelayEntryPoint] preload lambda (loop7):
+ * everything started through this scope is owned by the resulting
+ * [PreloadedTypedEntryPoint] and disposed with it, so a data-class
+ * query bundle no longer has to re-list each `PreloadedQuery` in
+ * [TypedEntryPointPreloadProps.disposables] (the loop6 L6-9b partial:
+ * bundle disposal was explicit because a plain bundle type carries no
+ * way to derive its disposables without reflection/codegen — tracking
+ * at creation time needs neither).
+ *
+ * [loadQuery] mirrors the top-level overloads (Map and typed
+ * [RelayVariables] variables) minus the environment/scope arguments,
+ * which the scope supplies. [startPollingQuery] / [startLiveQuery]
+ * start a tracked polling/live handle alongside the preloaded queries.
+ * [track] adopts any other [Disposable] created during preload (a
+ * subscription handle, a directed-query handle, …). Handles created
+ * outside the scope (via the top-level functions on [environment] /
+ * [scope] directly) are *not* tracked — list those in
+ * [TypedEntryPointPreloadProps.disposables] as before.
+ */
+public class EntryPointPreloadScope internal constructor(
+    public val environment: RelayEnvironment,
+    public val scope: CoroutineScope,
+) {
+    private val tracked = mutableListOf<Disposable>()
+
+    internal fun trackedDisposables(): List<Disposable> = tracked.toList()
+
+    /** Disposes everything tracked so far, newest first (preload failure cleanup). */
+    internal fun disposeTracked() {
+        for (disposable in tracked.asReversed()) {
+            try {
+                disposable.dispose()
+            } catch (_: Throwable) {
+                // Cleanup must not mask the preload failure being rethrown.
+            }
+        }
+        tracked.clear()
+    }
+
+    /** Adopts [disposable] into the preload's lifecycle and returns it. */
+    public fun <T : Disposable> track(disposable: T): T {
+        tracked.add(disposable)
+        return disposable
+    }
+
+    /** Tracked [loadQuery] (Map variables); see the top-level function. */
+    public fun <TData> loadQuery(
+        query: RelayQuery<TData>,
+        variables: Map<String, Any?> = emptyMap(),
+        fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+        enableDirectiveLivePolling: Boolean = true,
+        onDirectiveError: ((Throwable) -> Unit)? = null,
+    ): PreloadedQuery<TData> = track(
+        io.relaykotlin.runtime.environment.loadQuery(
+            environment, scope, query, variables, fetchPolicy,
+            enableDirectiveLivePolling, onDirectiveError,
+        ),
+    )
+
+    /** Tracked [loadQuery] (typed variables); see [RelayVariables]. */
+    public fun <TData, TQuery : RelayQuery<TData>> loadQuery(
+        query: TQuery,
+        variables: RelayVariables<TQuery>,
+        fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+        enableDirectiveLivePolling: Boolean = true,
+        onDirectiveError: ((Throwable) -> Unit)? = null,
+    ): PreloadedQuery<TData> = track(
+        io.relaykotlin.runtime.environment.loadQuery(
+            environment, scope, query, variables, fetchPolicy,
+            enableDirectiveLivePolling, onDirectiveError,
+        ),
+    )
+
+    /** Tracked [startPollingQuery] (Map variables). */
+    public fun <TData> startPollingQuery(
+        query: RelayQuery<TData>,
+        variables: Map<String, Any?> = emptyMap(),
+        intervalMs: Long,
+        fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+        onError: ((Throwable) -> Unit)? = null,
+    ): Disposable = track(
+        io.relaykotlin.runtime.environment.startPollingQuery(
+            environment, scope, query, variables, intervalMs, fetchPolicy, onError,
+        ),
+    )
+
+    /** Tracked [startPollingQuery] (typed variables); see [RelayVariables]. */
+    public fun <TData, TQuery : RelayQuery<TData>> startPollingQuery(
+        query: TQuery,
+        variables: RelayVariables<TQuery>,
+        intervalMs: Long,
+        fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+        onError: ((Throwable) -> Unit)? = null,
+    ): Disposable = track(
+        io.relaykotlin.runtime.environment.startPollingQuery(
+            environment, scope, query, variables, intervalMs, fetchPolicy, onError,
+        ),
+    )
+
+    /** Tracked [startLiveQuery] (Map variables). */
+    public fun <TData> startLiveQuery(
+        query: RelayQuery<TData>,
+        variables: Map<String, Any?> = emptyMap(),
+        fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+        onError: ((Throwable) -> Unit)? = null,
+    ): Disposable = track(
+        io.relaykotlin.runtime.environment.startLiveQuery(
+            environment, scope, query, variables, fetchPolicy, onError,
+        ),
+    )
+
+    /** Tracked [startLiveQuery] (typed variables); see [RelayVariables]. */
+    public fun <TData, TQuery : RelayQuery<TData>> startLiveQuery(
+        query: TQuery,
+        variables: RelayVariables<TQuery>,
+        fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
+        onError: ((Throwable) -> Unit)? = null,
+    ): Disposable = track(
+        io.relaykotlin.runtime.environment.startLiveQuery(
+            environment, scope, query, variables, fetchPolicy, onError,
+        ),
+    )
+}
+
+/**
+ * Builds a [TypedRelayEntryPoint] whose preload lambda runs with an
+ * [EntryPointPreloadScope] receiver (loop7): queries started via the
+ * scope's `loadQuery` are disposed with the preload automatically, so
+ * [TypedEntryPointPreloadProps.disposables] can be omitted for a
+ * data-class bundle:
+ *
+ * ```kotlin
+ * val profileEntryPoint = typedRelayEntryPoint<ProfileProps, ProfileQueries, ProfileExtra> { props ->
+ *     val user = loadQuery(ProfileQuery, ProfileQuery.Variables(id = props.userId))
+ *     val feed = loadQuery(FeedQuery, FeedQuery.Variables(first = 20))
+ *     TypedEntryPointPreloadProps(ProfileQueries(user, feed), ProfileExtra(title = "Profile"))
+ * }
+ * ```
+ *
+ * Explicitly listed disposables are still honored (merged with the
+ * tracked ones, identity-deduped at dispose). If the lambda throws
+ * after starting queries, everything tracked so far is disposed before
+ * the failure propagates — no orphaned retains/fetches. The raw
+ * [TypedRelayEntryPoint] constructor remains for preload logic that
+ * needs the bare environment/scope pair.
+ */
+public fun <TProps, TQueries, TExtraProps> typedRelayEntryPoint(
+    rootResource: LazyEntryPointResource<*>? = null,
+    getPreloadProps: EntryPointPreloadScope.(
+        props: TProps,
+    ) -> TypedEntryPointPreloadProps<TQueries, TExtraProps>,
+): TypedRelayEntryPoint<TProps, TQueries, TExtraProps> =
+    TypedRelayEntryPoint(rootResource) { environment, scope, props ->
+        val preloadScope = EntryPointPreloadScope(environment, scope)
+        try {
+            val result = preloadScope.getPreloadProps(props)
+            TypedEntryPointPreloadProps(
+                queries = result.queries,
+                extraProps = result.extraProps,
+                disposables = result.disposables + preloadScope.trackedDisposables(),
+            )
+        } catch (t: Throwable) {
+            preloadScope.disposeTracked()
+            throw t
+        }
+    }

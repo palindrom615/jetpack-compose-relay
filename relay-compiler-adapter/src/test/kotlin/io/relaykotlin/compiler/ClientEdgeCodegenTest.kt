@@ -172,6 +172,52 @@ class ClientEdgeCodegenTest {
         assertTrue(query.contains("fun registerProfilesResolver("), query)
         assertTrue(query.contains("val profiles:"), query)
 
+        // Loop7: ResolverData model classes are limited to fields this
+        // artifact selects on the model type (plus id for strong/server
+        // edge targets), not all docblock/schema fields.
+        fun resolverDataBody(code: String, className: String): String {
+            val start = code.indexOf("data class $className(")
+            assertTrue(start >= 0, "missing $className in:\n$code")
+            val rest = code.substring(start)
+            val end = rest.indexOf("\n}\n").let { if (it < 0) rest.length else it }
+            return rest.substring(0, end)
+        }
+        // Query selects profiles { displayName score }: no friend.
+        val queryProfile = resolverDataBody(
+            query, "FixturesClientEdgeQuery_LocalProfile_ResolverData",
+        )
+        assertTrue(queryProfile.contains("val displayName:"), queryProfile)
+        assertTrue(queryProfile.contains("val score:"), queryProfile)
+        assertFalse(queryProfile.contains("val friend:"), queryProfile)
+        // Strong SavedFilter: id + selected label/owner.
+        val queryFilter = resolverDataBody(
+            query, "FixturesClientEdgeQuery_SavedFilter_ResolverData",
+        )
+        assertTrue(queryFilter.contains("val id:"), queryFilter)
+        assertTrue(queryFilter.contains("val label:"), queryFilter)
+        assertTrue(queryFilter.contains("val owner:"), queryFilter)
+        // Server-edge target User (savedFilter.owner): {id} reference
+        // only — sub-selection fields are store data, not model fields.
+        val queryUser = resolverDataBody(query, "FixturesClientEdgeQuery_User_ResolverData")
+        assertTrue(queryUser.contains("val id:"), queryUser)
+        assertFalse(queryUser.contains("val name:"), queryUser)
+        assertFalse(queryUser.contains("val bio:"), queryUser)
+        // Fragment selects profile { displayName score friend { id name } }
+        // and bestFriend { ...FixturesClientEdgeFriend_user }.
+        val fragmentProfile = resolverDataBody(
+            user, "FixturesClientEdgeUser_user_LocalProfile_ResolverData",
+        )
+        assertTrue(fragmentProfile.contains("val displayName:"), fragmentProfile)
+        assertTrue(fragmentProfile.contains("val score:"), fragmentProfile)
+        assertTrue(fragmentProfile.contains("val friend:"), fragmentProfile)
+        val fragmentUser = resolverDataBody(
+            user, "FixturesClientEdgeUser_user_User_ResolverData",
+        )
+        assertTrue(fragmentUser.contains("val id:"), fragmentUser)
+        assertFalse(fragmentUser.contains("val name:"), fragmentUser)
+        assertFalse(fragmentUser.contains("val bio:"), fragmentUser)
+        assertFalse(fragmentUser.contains("val posts:"), fragmentUser)
+
         val args = K2JVMCompiler().createArguments().apply {
             destination = classesDir.absolutePath
             classpath = System.getProperty("java.class.path")

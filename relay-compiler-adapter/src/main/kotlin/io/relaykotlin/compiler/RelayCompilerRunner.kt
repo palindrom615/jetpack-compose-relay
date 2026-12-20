@@ -224,10 +224,26 @@ public class RelayCompilerRunner(
             .toList()
         val artifacts = artifactFiles.map { RelayArtifactParser.parse(it.readText()) }
         val inlineFragments = synthesizeInlineFragments(artifacts, schema)
+        // Fragment definitions across the set (loop7): ResolverData
+        // selection-limiting resolves spreads inside client-edge
+        // sub-selections through this map.
+        val fragmentDefinitions = buildMap {
+            for (artifact in artifacts) {
+                when (artifact) {
+                    is ParsedRelayArtifact.FragmentArtifact ->
+                        put(artifact.fragment.name, artifact.fragment)
+                    is ParsedRelayArtifact.RequestArtifact ->
+                        put(artifact.request.fragment.name, artifact.request.fragment)
+                    else -> Unit
+                }
+            }
+            putAll(inlineFragments)
+        }
 
         artifactFiles.zip(artifacts).forEach { (file, artifact) ->
             val kotlinCode = KotlinCodeGenerator.generate(
                 artifact, packageName, schema, inlineFragments, scalarTypes,
+                fragmentDefinitions = fragmentDefinitions,
             )
             val outName = ARTIFACT_SUFFIXES.fold(file.name) { name, suffix ->
                 name.removeSuffix(suffix)
