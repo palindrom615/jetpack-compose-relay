@@ -2,17 +2,66 @@
 
 GraphQL-over-HTTP is implemented in `HttpGraphQLNetwork` (common code)
 over a pluggable `HttpTransport` (`JdkHttpTransport`, Android
-`AndroidHttpTransport`, OkHttp `OkHttpTransport` /
-`OkHttpRelayNetwork.create`). Decisions from parity item 14:
+`AndroidHttpTransport` / `AndroidOkHttpTransport`, OkHttp
+`OkHttpTransport` / `OkHttpRelayNetwork.create`). Decisions from
+parity item 14; builder/factory wiring from loop5 L5-4:
+
+## Entry points
+
+- `relayEnvironment { http(url, headers, transport, ...) }` accepts
+  the full `HttpGraphQLNetwork.create` option set (`headerProvider`,
+  `persistedQueryMode`, `getForQueries`, `batchWindowMs` /
+  `maxBatchSize`, `incrementalMultipart`). `incrementalMultipart`
+  defaults to **true** in the builder (opt-in in
+  `HttpGraphQLNetwork.create`): the stream request also accepts plain
+  JSON, so non-multipart servers answer normally, and
+  `executeIncremental` no longer silently degrades to a single fetch.
+  `subscriptions(...)` may be called before or after `http(...)`;
+  neither drops the other's function (fetch/stream/subscribe are all
+  preserved).
+- JVM: `OkHttpRelayNetwork.create(...)` (`:relay-network-okhttp`).
+- Android: `AndroidOkHttpRelayNetwork.create(...)` with the same
+  options, in `relay-runtime`'s `androidMain` (the
+  `:relay-network-okhttp` module is a JVM artifact, so the Android
+  OkHttp transport/connector/factory live next to
+  `AndroidOkHttpWebSocketConnector`; OkHttp is an `api` dependency of
+  the Android variant because the public API exposes `OkHttpClient`).
 
 ## Dynamic auth headers
 
 Pass `headerProvider: suspend () -> Map<String, String>` to
-`HttpGraphQLNetwork.create` / `OkHttpRelayNetwork.create`. It is evaluated
+`HttpGraphQLNetwork.create`, `OkHttpRelayNetwork.create`,
+`AndroidOkHttpRelayNetwork.create`, or the builder's `http(...)`. It is evaluated
 on **every** request (fetch, incremental stream, batch, each retry) and
 per WebSocket connect, merged over static `headers`. On HTTP 401 with a
 provider present, the request retries **once** with freshly evaluated
 headers. There is no other automatic retry/backoff.
+
+## Cancellation and timeouts (loop5 L5-5)
+
+Cancelling the calling coroutine propagates to the transport instead
+of waiting for the response: OkHttp transports (`OkHttpTransport`,
+`AndroidOkHttpTransport`) cancel the `Call`; `JdkHttpTransport` runs
+`sendAsync` and cancels the future; `AndroidHttpTransport`
+disconnects the `HttpURLConnection`. Cancelling incremental-stream
+collection likewise cancels/closes the response body, unblocking a
+pending read; the cancel-induced `IOException` is translated back to
+`CancellationException`.
+
+Timeouts (all opt-in; null keeps client defaults):
+
+- OkHttp: `OkHttpTransport(client, connectTimeoutMs, readTimeoutMs,
+  callTimeoutMs)` (same for `AndroidOkHttpTransport`).
+  Connect/read override the supplied client on a derived client
+  (shared pool/dispatcher); `callTimeoutMs` caps the whole exchange
+  per call, including streaming body download — leave it unset for
+  long-lived `@defer` streams. OkHttp defaults are 10s
+  connect/read/write with no call timeout.
+- JDK: `JdkHttpTransport(client, requestTimeoutMs)` passes
+  `HttpRequest.timeout` (the JDK client has no request timeout by
+  default); connect timeout is a `HttpClient.Builder` setting.
+- Android `HttpURLConnection`: `AndroidHttpTransport(connectTimeoutMs
+  = 15_000, readTimeoutMs = 30_000)`; read timeout applies per read.
 
 ## Status, headers, extensions
 
@@ -61,7 +110,8 @@ it).
 
 ## Incremental delivery
 
-`incrementalMultipart = true` (default in `OkHttpRelayNetwork`) sends
+`incrementalMultipart = true` (default in `OkHttpRelayNetwork`,
+`AndroidOkHttpRelayNetwork`, and the builder's `http(...)`) sends
 `Accept: multipart/mixed; deferSpec=20220824, application/json` on the
 stream fetch and parses `@defer`/`@stream` chunks. With a streaming
 transport (built-ins), parts are emitted as their terminating boundary
@@ -126,13 +176,29 @@ form the `connection_init` payload. If `connection_ack` does not arrive
 within `connectionAckTimeoutMs` (default 10s, 0 disables), the socket is
 treated as dropped. Drops, failed connects, and ack timeouts reconnect with
 exponential backoff (`initialReconnectDelayMs` × multiplier^attempt, capped
-at `maxReconnectDelayMs`, no jitter) up to `maxReconnectAttempts` (default
-5, 0 disables), re-subscribing all still-active operations; the counter
-resets on ack. Operation `error` frames throw `GraphQLWsException` for that
-operation only and never reconnect; exhausted reconnects throw
-`GraphQLWsConnectionException`. Server `ping` is answered with `pong`
-(payload echoed); there is no client keep-alive ping. `OkHttpRelayNetwork.create`
-forwards these options. Connectors: `JdkWebSocketConnector` (JVM),
+at `maxReconnectDelayMs`, ±`reconnectJitterRatio` jitter, default 0.2) up to
+`maxReconnectAttempts` (default 5, 0 disables), re-subscribing all
+still-active operations. The attempt counter resets only after a healthy
+connection — acked and either alive for `minConnectionLifetimeMs` (default
+10s) or having delivered an operation frame — so an ack-then-immediate-drop
+loop exhausts attempts instead of reconnecting forever (loop5 L5-12).
+Operation `error` frames throw `GraphQLWsException` for that operation only
+and never reconnect; exhausted reconnects throw
+`GraphQLWsConnectionException` (with `closeCode` when the peer sent one).
+
+Close codes: built-in connectors complete the incoming flow exceptionally
+with `WebSocketClosedException(code, reason)` on peer close. Codes in
+`fatalCloseCodes` (default 4401 Unauthorized / 4403 Forbidden) never
+reconnect — active operations fail immediately with
+`GraphQLWsConnectionException(closeCode = …)`, so callers can route 4401
+to re-authentication. Custom connectors must surface
+`WebSocketClosedException` the same way to get this handling.
+
+Keep-alive: after ack the client sends `ping` every
+`keepAlivePingIntervalMs` (default 30s, 0 disables) and treats the socket
+as dropped if no `pong` arrives within `pongTimeoutMs` (default 10s, 0
+disables the check). Server `ping` is answered with `pong` (payload
+echoed). `OkHttpRelayNetwork.create` / `AndroidOkHttpRelayNetwork.create`
+forward all of these options. Connectors: `JdkWebSocketConnector` (JVM),
 `OkHttpWebSocketConnector` (`relay-network-okhttp`, JVM artifact), and
-`AndroidOkHttpWebSocketConnector` (`androidMain`, OkHttp dependency scoped
-to `androidMain` only).
+`AndroidOkHttpWebSocketConnector` (`androidMain`).

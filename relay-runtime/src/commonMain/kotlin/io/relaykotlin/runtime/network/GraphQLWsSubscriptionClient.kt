@@ -24,6 +24,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.random.Random
 
 public interface WebSocketSession {
     public val incoming: Flow<String>
@@ -39,9 +40,30 @@ public fun interface WebSocketConnector {
 public class GraphQLWsException(public val payload: String?) :
     RuntimeException("GraphQL-WS subscription error: $payload")
 
-/** The socket dropped (or never acked) and reconnect attempts were exhausted / disabled. */
-public class GraphQLWsConnectionException(message: String, cause: Throwable? = null) :
-    RuntimeException(message, cause)
+/**
+ * The peer closed the WebSocket with [code]/[reason] (loop5 L5-12).
+ * Built-in connectors complete [WebSocketSession.incoming]
+ * exceptionally with this instead of closing it normally, so the
+ * client can distinguish fatal graphql-ws close codes (4401
+ * Unauthorized, 4403 Forbidden) from transient drops. Custom
+ * connectors should do the same to get fatal-code handling.
+ */
+public class WebSocketClosedException(
+    public val code: Int,
+    public val reason: String? = null,
+) : RuntimeException("WebSocket closed by peer: $code${reason?.let { " $it" } ?: ""}")
+
+/**
+ * The socket dropped (or never acked) and reconnect attempts were
+ * exhausted / disabled, or the peer closed with a fatal code.
+ * [closeCode] carries the peer's WebSocket close code when known
+ * (e.g. 4401, so callers can route to re-authentication).
+ */
+public class GraphQLWsConnectionException(
+    message: String,
+    cause: Throwable? = null,
+    public val closeCode: Int? = null,
+) : RuntimeException(message, cause)
 
 /**
  * Standard `graphql-ws` (`graphql-transport-ws`) subscription client returning a [SubscribeFunction]
@@ -60,13 +82,25 @@ public class GraphQLWsConnectionException(message: String, cause: Throwable? = n
  *   as a dropped connection.
  * - **Reconnect**: a dropped socket / failed connect / ack timeout reconnects
  *   with exponential backoff ([initialReconnectDelayMs] ×
- *   [reconnectBackoffMultiplier]^attempt, capped at [maxReconnectDelayMs])
- *   up to [maxReconnectAttempts] times (default 5, matching graphql-ws;
- *   0 disables), then re-subscribes every still-active operation on the new
- *   socket. The attempt counter resets after a successful ack. Operation
+ *   [reconnectBackoffMultiplier]^attempt, capped at [maxReconnectDelayMs],
+ *   ±[reconnectJitterRatio] jitter) up to [maxReconnectAttempts] times
+ *   (default 5, matching graphql-ws; 0 disables), then re-subscribes
+ *   every still-active operation on the new socket. The attempt counter
+ *   resets only after a *healthy* connection — acked and either alive
+ *   for [minConnectionLifetimeMs] or having delivered an operation
+ *   frame — so an ack-then-immediate-drop loop still exhausts attempts
+ *   instead of reconnecting forever at the initial delay. Operation
  *   `error` frames are terminal for that operation only and never reconnect.
- *   There is no jitter and no client keep-alive ping (server `ping` is
- *   answered with `pong`, echoing its payload).
+ * - **Fatal close codes**: a peer close with a code in [fatalCloseCodes]
+ *   (default 4401 Unauthorized / 4403 Forbidden) never reconnects;
+ *   active operations fail with [GraphQLWsConnectionException] carrying
+ *   the code. Requires the connector to surface
+ *   [WebSocketClosedException] (built-ins do).
+ * - **Keep-alive**: after ack, a client `ping` is sent every
+ *   [keepAlivePingIntervalMs] (default 30s, 0 disables; server `ping`
+ *   is still answered with `pong` echoing its payload). If no `pong`
+ *   arrives within [pongTimeoutMs] (default 10s, 0 disables the check),
+ *   the socket is treated as dropped and reconnects.
  *
  * The connection loop runs in [scope] if given, else an internal supervisor
  * scope; call [close] to tear the client down permanently.
@@ -87,8 +121,30 @@ public class GraphQLWsSubscriptionClient(
     private val initialReconnectDelayMs: Long = 1_000,
     private val maxReconnectDelayMs: Long = 30_000,
     private val reconnectBackoffMultiplier: Double = 2.0,
+    /** Client keep-alive `ping` interval after ack; 0 disables. */
+    private val keepAlivePingIntervalMs: Long = 30_000,
+    /** Max wait for `pong` after a keep-alive ping; 0 disables the check. */
+    private val pongTimeoutMs: Long = 10_000,
+    /** Backoff jitter as a fraction of the delay, in `0.0..1.0`. */
+    private val reconnectJitterRatio: Double = 0.2,
+    /**
+     * Minimum acked lifetime for the reconnect attempt counter to
+     * reset (a delivered operation frame also resets it).
+     */
+    private val minConnectionLifetimeMs: Long = 10_000,
+    /** Peer close codes that must not reconnect (graphql-ws 4401/4403). */
+    private val fatalCloseCodes: Set<Int> = setOf(4401, 4403),
     scope: CoroutineScope? = null,
 ) {
+    init {
+        require(keepAlivePingIntervalMs >= 0) { "keepAlivePingIntervalMs must be >= 0" }
+        require(pongTimeoutMs >= 0) { "pongTimeoutMs must be >= 0" }
+        require(reconnectJitterRatio in 0.0..1.0) {
+            "reconnectJitterRatio must be in 0.0..1.0, was $reconnectJitterRatio"
+        }
+        require(minConnectionLifetimeMs >= 0) { "minConnectionLifetimeMs must be >= 0" }
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
     private val clientScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ownsScope = scope == null
@@ -202,13 +258,20 @@ public class GraphQLWsSubscriptionClient(
         return """{"id":"${op.id}","type":"subscribe","payload":$payloadJson}"""
     }
 
+    /** Per-socket health signals for the reconnect-reset rule (L5-12). */
+    private class SocketOutcome {
+        var ackedAtMs: Long? = null
+        var receivedOperationFrame: Boolean = false
+    }
+
     private suspend fun connectionLoop() {
         var attempt = 0
         while (true) {
             if (mutex.withLock { ops.isEmpty() || closed }) return
             var failure: Throwable? = null
+            val outcome = SocketOutcome()
             try {
-                runSocket { attempt = 0 }
+                runSocket(outcome)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -222,12 +285,37 @@ public class GraphQLWsSubscriptionClient(
                 if (closed) emptyList() else ops.values.toList()
             }
             if (remaining.isEmpty()) return
+            val closeCode = (failure as? WebSocketClosedException)?.code
+            if (closeCode != null && closeCode in fatalCloseCodes) {
+                // 4401/4403: retrying with the same credentials cannot
+                // succeed; fail fast instead of burning reconnects.
+                val error = GraphQLWsConnectionException(
+                    "GraphQL-WS connection closed by peer with fatal code $closeCode" +
+                        ((failure as WebSocketClosedException).reason?.let { ": $it" } ?: "") +
+                        "; not reconnecting",
+                    failure,
+                    closeCode,
+                )
+                mutex.withLock { ops.clear() }
+                remaining.forEach { it.channel.close(error) }
+                return
+            }
+            // Reset the attempt counter only for a healthy connection:
+            // acked and (lived long enough or delivered a frame). An
+            // ack-then-immediate-drop loop therefore still exhausts
+            // maxReconnectAttempts (loop5 L5-12).
+            val ackedAtMs = outcome.ackedAtMs
+            val healthy = ackedAtMs != null &&
+                (outcome.receivedOperationFrame ||
+                    currentTimeMillis() - ackedAtMs >= minConnectionLifetimeMs)
+            if (healthy) attempt = 0
             attempt++
             if (attempt > maxReconnectAttempts) {
                 val error = GraphQLWsConnectionException(
                     "GraphQL-WS connection lost and reconnect attempts exhausted " +
                         "($maxReconnectAttempts)",
                     failure,
+                    closeCode,
                 )
                 mutex.withLock { ops.clear() }
                 remaining.forEach { it.channel.close(error) }
@@ -239,11 +327,16 @@ public class GraphQLWsSubscriptionClient(
 
     private fun backoffMs(attempt: Int): Long {
         val raw = initialReconnectDelayMs * reconnectBackoffMultiplier.pow(attempt - 1)
-        return min(raw.toLong(), maxReconnectDelayMs).coerceAtLeast(0)
+        val capped = min(raw.toLong(), maxReconnectDelayMs).coerceAtLeast(0)
+        if (reconnectJitterRatio <= 0.0) return capped
+        // ±ratio jitter around the capped delay, so a fleet of clients
+        // dropped together does not reconnect in lockstep.
+        val factor = 1.0 + reconnectJitterRatio * (Random.nextDouble() * 2.0 - 1.0)
+        return (capped * factor).toLong().coerceAtLeast(0)
     }
 
     /** One socket lifetime: connect, init, ack, dispatch until close/drop. */
-    private suspend fun runSocket(onAck: () -> Unit) {
+    private suspend fun runSocket(outcome: SocketOutcome) {
         val sess = connector.connect(
             url,
             mapOf("Sec-WebSocket-Protocol" to "graphql-transport-ws") + headers +
@@ -265,6 +358,8 @@ public class GraphQLWsSubscriptionClient(
 
             var ackSeen = false
             val ackSignal = CompletableDeferred<Unit>()
+            val pongSignal = PongSignalRef()
+            var collectFailure: Throwable? = null
             coroutineScope {
                 val collectJob = launch {
                     try {
@@ -280,7 +375,7 @@ public class GraphQLWsSubscriptionClient(
                                 "connection_ack" -> {
                                     if (!ackSeen) {
                                         ackSeen = true
-                                        onAck()
+                                        outcome.ackedAtMs = currentTimeMillis()
                                         val pending = mutex.withLock {
                                             acked = true
                                             ops.values.filter { !it.subscribedOnSocket }
@@ -300,7 +395,9 @@ public class GraphQLWsSubscriptionClient(
                                         },
                                     )
                                 }
+                                "pong" -> pongSignal.current?.complete(Unit)
                                 "next" -> {
+                                    outcome.receivedOperationFrame = true
                                     val op = lookup(parsed.id)
                                     val payloadJson = parsed.payloadJson
                                     if (op != null && payloadJson != null &&
@@ -312,6 +409,7 @@ public class GraphQLWsSubscriptionClient(
                                     }
                                 }
                                 "error" -> {
+                                    outcome.receivedOperationFrame = true
                                     val op = lookup(parsed.id)
                                     if (op != null) {
                                         mutex.withLock { ops.remove(op.id) }
@@ -321,6 +419,7 @@ public class GraphQLWsSubscriptionClient(
                                     }
                                 }
                                 "complete" -> {
+                                    outcome.receivedOperationFrame = true
                                     val op = lookup(parsed.id)
                                     if (op != null) {
                                         mutex.withLock { ops.remove(op.id) }
@@ -329,6 +428,13 @@ public class GraphQLWsSubscriptionClient(
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // Preserve e.g. WebSocketClosedException(4401)
+                        // racing the ack check below.
+                        collectFailure = e
+                        throw e
                     } finally {
                         ackSignal.complete(Unit)
                     }
@@ -340,6 +446,9 @@ public class GraphQLWsSubscriptionClient(
                     }
                     if (ackedInTime == null || !ackSeen) {
                         collectJob.cancel()
+                        if (ackedInTime != null) {
+                            collectFailure?.let { throw it }
+                        }
                         throw GraphQLWsConnectionException(
                             if (ackedInTime == null) {
                                 "GraphQL-WS connection_ack not received within " +
@@ -349,8 +458,51 @@ public class GraphQLWsSubscriptionClient(
                             },
                         )
                     }
+                } else {
+                    ackSignal.await()
+                    if (!ackSeen) {
+                        // Socket ended before ack; surface collectJob's
+                        // failure (e.g. fatal close code) if it had one.
+                        collectJob.join()
+                        collectFailure?.let { throw it }
+                        throw GraphQLWsConnectionException(
+                            "GraphQL-WS socket closed before connection_ack",
+                        )
+                    }
                 }
-                collectJob.join()
+                // Client keep-alive (loop5 L5-12): ping on an interval,
+                // drop the socket if pong does not arrive in time. A
+                // throw here cancels collectJob via coroutineScope and
+                // the connection loop reconnects.
+                val keepAliveJob = if (keepAlivePingIntervalMs > 0) {
+                    launch {
+                        while (true) {
+                            delay(keepAlivePingIntervalMs)
+                            val signal = CompletableDeferred<Unit>()
+                            pongSignal.current = signal
+                            sess.send("""{"type":"ping"}""")
+                            if (pongTimeoutMs > 0) {
+                                val ponged = withTimeoutOrNull(pongTimeoutMs) {
+                                    signal.await()
+                                    true
+                                }
+                                if (ponged == null) {
+                                    throw GraphQLWsConnectionException(
+                                        "GraphQL-WS pong not received within " +
+                                            "${pongTimeoutMs}ms of keep-alive ping",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                try {
+                    collectJob.join()
+                } finally {
+                    keepAliveJob?.cancel()
+                }
             }
         } finally {
             runCatching { sess.close() }
@@ -406,4 +558,10 @@ public class GraphQLWsSubscriptionClient(
             is Number, is Boolean -> value.toString()
             else -> null
         }
+}
+
+/** Volatile holder for the in-flight keep-alive pong signal (L5-12). */
+private class PongSignalRef {
+    @kotlin.concurrent.Volatile
+    var current: CompletableDeferred<Unit>? = null
 }

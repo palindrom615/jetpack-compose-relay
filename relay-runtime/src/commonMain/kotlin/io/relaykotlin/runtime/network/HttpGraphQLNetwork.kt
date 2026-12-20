@@ -8,6 +8,7 @@ import io.relaykotlin.runtime.store.FastJsonReader
 import io.relaykotlin.runtime.store.readGraphQLErrors
 import io.relaykotlin.runtime.store.readIncrementalPayloads
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -29,6 +31,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.random.Random
 
 /**
@@ -477,6 +481,33 @@ public object GraphQLJsonCodec {
             }
         }
         return sb.toString()
+    }
+}
+
+/**
+ * Runs a blocking transport call on [dispatcher] with coroutine
+ * cancellation wired to [onCancel] (loop5 L5-5). A plain
+ * `withContext(IO) { blockingCall() }` cannot be interrupted:
+ * `Job.invokeOnCompletion` only fires after the blocked block
+ * returns, so cancellation must go through
+ * [suspendCancellableCoroutine]'s `invokeOnCancellation`, which fires
+ * immediately (OkHttp `Call.cancel`, `HttpURLConnection.disconnect`,
+ * closing a response stream). The blocking block runs detached; if it
+ * finishes or fails after cancellation, resuming the cancelled
+ * continuation is a no-op and the caller sees `CancellationException`.
+ */
+internal suspend fun <T> runBlockingCancellable(
+    dispatcher: CoroutineDispatcher,
+    onCancel: () -> Unit,
+    block: () -> T,
+): T = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { onCancel() }
+    CoroutineScope(dispatcher + SupervisorJob()).launch {
+        try {
+            cont.resume(block())
+        } catch (e: Throwable) {
+            cont.resumeWithException(e)
+        }
     }
 }
 

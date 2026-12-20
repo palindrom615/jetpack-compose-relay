@@ -9,14 +9,20 @@ import io.relaykotlin.runtime.network.HttpStreamingResponse
 import io.relaykotlin.runtime.network.HttpTransport
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.network.PersistedQueryMode
+import io.relaykotlin.runtime.network.WebSocketClosedException
 import io.relaykotlin.runtime.network.WebSocketConnector
 import io.relaykotlin.runtime.network.WebSocketSession
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,6 +30,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * OkHttp-backed [HttpTransport] for Android and JVM GraphQL HTTP requests.
@@ -31,9 +39,36 @@ import okhttp3.WebSocketListener
  * [post] keeps the legacy throw-on-non-2xx behavior for direct callers.
  */
 public class OkHttpTransport(
-    private val client: OkHttpClient = OkHttpClient(),
+    client: OkHttpClient = OkHttpClient(),
+    connectTimeoutMs: Long? = null,
+    readTimeoutMs: Long? = null,
+    private val callTimeoutMs: Long? = null,
 ) : HttpTransport {
+    /**
+     * [connectTimeoutMs]/[readTimeoutMs], when set, override the
+     * supplied client's timeouts on a derived client (shared pool and
+     * dispatcher); [callTimeoutMs] caps the whole exchange including
+     * streaming body download, per call. Null keeps the client's own
+     * configuration (OkHttp defaults: 10s connect/read/write, no call
+     * timeout). Cancelling the calling coroutine cancels the OkHttp
+     * call, including during streaming body reads (loop5 L5-5).
+     */
+    private val client: OkHttpClient =
+        if (connectTimeoutMs == null && readTimeoutMs == null) {
+            client
+        } else {
+            client.newBuilder().apply {
+                connectTimeoutMs?.let { connectTimeout(it, TimeUnit.MILLISECONDS) }
+                readTimeoutMs?.let { readTimeout(it, TimeUnit.MILLISECONDS) }
+            }.build()
+        }
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private fun newCall(request: HttpRequestData): okhttp3.Call =
+        client.newCall(buildRequest(request)).also { call ->
+            callTimeoutMs?.let { call.timeout().timeout(it, TimeUnit.MILLISECONDS) }
+        }
 
     override suspend fun post(
         url: String,
@@ -65,9 +100,10 @@ public class OkHttpTransport(
         return reqBuilder.build()
     }
 
-    override suspend fun execute(request: HttpRequestData): HttpResponseData =
-        withContext(Dispatchers.IO) {
-            client.newCall(buildRequest(request)).execute().use { resp ->
+    override suspend fun execute(request: HttpRequestData): HttpResponseData {
+        val call = newCall(request)
+        return runBlockingCancellable(Dispatchers.IO, onCancel = { call.cancel() }) {
+            call.execute().use { resp ->
                 HttpResponseData(
                     status = resp.code,
                     headers = resp.headers.toMultimap(),
@@ -75,16 +111,20 @@ public class OkHttpTransport(
                 )
             }
         }
+    }
 
     /**
      * True streaming (parity item 23): returns as soon as response headers
      * arrive; body bytes are read and emitted in chunks as they download,
      * so incremental `multipart/mixed` parts publish before the whole
-     * body arrives. Cancelling collection closes the response.
+     * body arrives. Cancelling the initial request cancels the call;
+     * cancelling collection cancels the call and closes the response,
+     * unblocking a pending body read (loop5 L5-5).
      */
     override suspend fun executeStreaming(request: HttpRequestData): HttpStreamingResponse {
-        val resp = withContext(Dispatchers.IO) {
-            client.newCall(buildRequest(request)).execute()
+        val call = newCall(request)
+        val resp = runBlockingCancellable(Dispatchers.IO, onCancel = { call.cancel() }) {
+            call.execute()
         }
         val body = flow {
             try {
@@ -92,7 +132,13 @@ public class OkHttpTransport(
                 if (source != null) {
                     val buf = ByteArray(8192)
                     while (true) {
-                        val chunk = withContext(Dispatchers.IO) {
+                        val chunk = runBlockingCancellable(
+                            Dispatchers.IO,
+                            onCancel = {
+                                call.cancel()
+                                resp.close()
+                            },
+                        ) {
                             val n = source.read(buf)
                             if (n < 0) null else buf.copyOf(n)
                         } ?: break
@@ -107,7 +153,10 @@ public class OkHttpTransport(
             status = resp.code,
             headers = resp.headers.toMultimap(),
             body = body,
-            close = { resp.close() },
+            close = {
+                call.cancel()
+                resp.close()
+            },
         )
     }
 }
@@ -125,6 +174,7 @@ public class OkHttpWebSocketConnector(
         for ((k, v) in headers) {
             reqBuilder.header(k, v)
         }
+        val selfClosed = java.util.concurrent.atomic.AtomicBoolean(false)
         val socket = client.newWebSocket(
             reqBuilder.build(),
             object : WebSocketListener() {
@@ -134,11 +184,21 @@ public class OkHttpWebSocketConnector(
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     webSocket.close(1000, null)
-                    incomingChannel.close()
+                    // Propagate the peer close code (loop5 L5-12) so
+                    // fatal graphql-ws codes (4401/4403) stop reconnects.
+                    if (!selfClosed.get()) {
+                        incomingChannel.close(WebSocketClosedException(code, reason))
+                    } else {
+                        incomingChannel.close()
+                    }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    incomingChannel.close(t)
+                    if (!selfClosed.get()) {
+                        incomingChannel.close(t)
+                    } else {
+                        incomingChannel.close()
+                    }
                 }
             },
         )
@@ -148,6 +208,7 @@ public class OkHttpWebSocketConnector(
                 check(socket.send(text)) { "WebSocket send failed (socket closing/closed)" }
             }
             override suspend fun close() {
+                selfClosed.set(true)
                 socket.close(1000, "done")
                 incomingChannel.close()
             }
@@ -182,6 +243,11 @@ public object OkHttpRelayNetwork {
         maxReconnectAttempts: Int = 5,
         initialReconnectDelayMs: Long = 1_000,
         maxReconnectDelayMs: Long = 30_000,
+        keepAlivePingIntervalMs: Long = 30_000,
+        pongTimeoutMs: Long = 10_000,
+        reconnectJitterRatio: Double = 0.2,
+        minConnectionLifetimeMs: Long = 10_000,
+        fatalCloseCodes: Set<Int> = setOf(4401, 4403),
     ): Network {
         val transport = OkHttpTransport(client)
         val httpNet = HttpGraphQLNetwork.create(
@@ -208,6 +274,11 @@ public object OkHttpRelayNetwork {
                 maxReconnectAttempts = maxReconnectAttempts,
                 initialReconnectDelayMs = initialReconnectDelayMs,
                 maxReconnectDelayMs = maxReconnectDelayMs,
+                keepAlivePingIntervalMs = keepAlivePingIntervalMs,
+                pongTimeoutMs = pongTimeoutMs,
+                reconnectJitterRatio = reconnectJitterRatio,
+                minConnectionLifetimeMs = minConnectionLifetimeMs,
+                fatalCloseCodes = fatalCloseCodes,
             ).asSubscribeFunction()
         }
         return Network.create(
@@ -215,5 +286,28 @@ public object OkHttpRelayNetwork {
             subscribeFn = subFn,
             streamFetchFn = { params, variables -> httpNet.executeStream(params, variables) },
         )
+    }
+}
+
+/**
+ * Blocking-call cancellation bridge (loop5 L5-5), mirroring the
+ * internal `runBlockingCancellable` in relay-runtime (internal
+ * visibility does not cross modules): `withContext(IO)` cannot
+ * interrupt a blocked `Call.execute()`, and `Job.invokeOnCompletion`
+ * fires only after the blocked block returns, so cancellation goes
+ * through `invokeOnCancellation` -> `Call.cancel()`.
+ */
+private suspend fun <T> runBlockingCancellable(
+    dispatcher: CoroutineDispatcher,
+    onCancel: () -> Unit,
+    block: () -> T,
+): T = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { onCancel() }
+    CoroutineScope(dispatcher + SupervisorJob()).launch {
+        try {
+            cont.resume(block())
+        } catch (e: Throwable) {
+            cont.resumeWithException(e)
+        }
     }
 }

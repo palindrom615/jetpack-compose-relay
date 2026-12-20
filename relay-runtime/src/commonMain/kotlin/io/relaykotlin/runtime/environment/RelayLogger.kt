@@ -3,6 +3,7 @@ package io.relaykotlin.runtime.environment
 import io.relaykotlin.runtime.network.HttpGraphQLNetwork
 import io.relaykotlin.runtime.network.HttpTransport
 import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.network.PersistedQueryMode
 import io.relaykotlin.runtime.network.QueryResponseCache
 import io.relaykotlin.runtime.network.SubscribeFunction
 import io.relaykotlin.runtime.store.HandlerProvider
@@ -67,16 +68,54 @@ public class RelayEnvironmentBuilder {
         this.network = network
     }
 
-    public fun http(url: String, headers: Map<String, String> = emptyMap(), transport: HttpTransport) {
-        val httpNet = HttpGraphQLNetwork.create(url, headers, transport)
-        this.network = Network.create(fetchFn = httpNet::execute, subscribeFn = subscribeFn)
+    /**
+     * HTTP network with the full [HttpGraphQLNetwork.create] option set
+     * (loop5 L5-4): per-request [headerProvider] (dynamic auth, one 401
+     * retry), [persistedQueryMode] (incl. APQ), [getForQueries],
+     * opt-in batching ([batchWindowMs]/[maxBatchSize]), and
+     * [incrementalMultipart] for `@defer`/`@stream` delivery.
+     *
+     * Unlike [HttpGraphQLNetwork.create] (where it is opt-in),
+     * [incrementalMultipart] defaults to true here — the builder is the
+     * convenience path, and the previous wiring silently dropped the
+     * stream function, so `executeIncremental` degraded to a single
+     * fetch. The stream request still accepts plain JSON, so servers
+     * without multipart support answer normally; pass false to opt out.
+     * A [subscriptions] function configured before or after this call
+     * is preserved either way.
+     */
+    public fun http(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        transport: HttpTransport,
+        headerProvider: (suspend () -> Map<String, String>)? = null,
+        persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+        getForQueries: Boolean = false,
+        batchWindowMs: Long = 0,
+        maxBatchSize: Int = 10,
+        incrementalMultipart: Boolean = true,
+    ) {
+        val httpNet = HttpGraphQLNetwork.create(
+            url = url,
+            headers = headers,
+            transport = transport,
+            headerProvider = headerProvider,
+            persistedQueryMode = persistedQueryMode,
+            getForQueries = getForQueries,
+            batchWindowMs = batchWindowMs,
+            maxBatchSize = maxBatchSize,
+            incrementalMultipart = incrementalMultipart,
+        )
+        this.network = httpNet.withSubscribeFunction(subscribeFn)
     }
 
     public fun subscriptions(subscribeFn: SubscribeFunction) {
         this.subscribeFn = subscribeFn
         val existing = this.network
         if (existing != null) {
-            this.network = Network.create(fetchFn = existing::execute, subscribeFn = subscribeFn)
+            // Preserve fetch + stream functions (loop5 L5-4): rebuilding
+            // from existing::execute dropped streamFetchFn.
+            this.network = existing.withSubscribeFunction(subscribeFn)
         }
     }
 

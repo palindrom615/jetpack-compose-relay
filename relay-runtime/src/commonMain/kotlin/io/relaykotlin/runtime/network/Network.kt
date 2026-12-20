@@ -451,6 +451,20 @@ public class Network(
         requestSubscribeFn?.invoke(request, variables)
             ?: subscribe(request.params, variables)
 
+    /**
+     * Copy with [subscribeFn] replaced, preserving the fetch and stream
+     * functions (and their request-aware hooks). Used by the
+     * `relayEnvironment { }` builder so attaching subscriptions after
+     * `http(...)` does not drop the incremental `streamFetchFn`
+     * (loop5 L5-4); the previous request-aware subscribe hook is
+     * cleared because it would bypass the new [subscribeFn].
+     */
+    internal fun withSubscribeFunction(subscribeFn: SubscribeFunction?): Network =
+        Network(fetchFn, subscribeFn, streamFetchFn).also { copy ->
+            copy.requestFetchFn = requestFetchFn
+            copy.requestStreamFetchFn = requestStreamFetchFn
+        }
+
     public suspend fun execute(
         params: RequestParameters,
         variables: Map<String, Any?>,

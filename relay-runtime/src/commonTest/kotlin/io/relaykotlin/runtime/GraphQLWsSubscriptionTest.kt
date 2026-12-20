@@ -1,6 +1,8 @@
 package io.relaykotlin.runtime
 
+import io.relaykotlin.runtime.network.GraphQLWsConnectionException
 import io.relaykotlin.runtime.network.GraphQLWsSubscriptionClient
+import io.relaykotlin.runtime.network.WebSocketClosedException
 import io.relaykotlin.runtime.network.WebSocketConnector
 import io.relaykotlin.runtime.network.WebSocketSession
 import io.relaykotlin.runtime.query.OperationKind
@@ -73,6 +75,9 @@ private class FakeWsSession : WebSocketSession {
     override suspend fun close() { closed = true; incomingChannel.close() }
     fun push(frame: String) { incomingChannel.trySend(frame) }
     fun drop() { incomingChannel.close() }
+    fun closeWith(code: Int, reason: String = "bye") {
+        incomingChannel.close(WebSocketClosedException(code, reason))
+    }
 }
 
 private fun subParams(name: String) = RequestParameters(
@@ -152,6 +157,7 @@ class GraphQLWsMultiplexReconnectTest {
                 },
                 connectionParamsProvider = { mapOf("authToken" to "tok-${++token}") },
                 initialReconnectDelayMs = 100,
+                reconnectJitterRatio = 0.0,
                 scope = backgroundScope,
             )
             val received = mutableListOf<String?>()
@@ -229,6 +235,7 @@ class GraphQLWsMultiplexReconnectTest {
             initialReconnectDelayMs = 100,
             maxReconnectDelayMs = 250,
             reconnectBackoffMultiplier = 2.0,
+            reconnectJitterRatio = 0.0,
             scope = backgroundScope,
         )
         var failure: Throwable? = null
@@ -275,5 +282,255 @@ class GraphQLWsMultiplexReconnectTest {
         assertTrue(failure!!.message!!.contains("boom"))
         assertEquals(1, connects)
         assertTrue(session.closed)
+    }
+}
+
+/** Loop5 L5-12: fatal close codes, keep-alive ping/pong, jitter, ack-drop cap. */
+class GraphQLWsStabilityTest {
+
+    @Test
+    fun fatalCloseCodesDoNotReconnect() = kotlinx.coroutines.test.runTest {
+        for (code in listOf(4401, 4403)) {
+            val session = FakeWsSession()
+            var connects = 0
+            val client = GraphQLWsSubscriptionClient(
+                url = "wss://api.example.com/graphql",
+                connector = WebSocketConnector { _, _ -> connects++; session },
+                initialReconnectDelayMs = 100,
+                reconnectJitterRatio = 0.0,
+                scope = backgroundScope,
+            )
+            var failure: Throwable? = null
+            val job = launch {
+                try {
+                    client.subscribe(subParams("SubA"), emptyMap()).collect { }
+                } catch (e: Throwable) {
+                    failure = e
+                }
+            }
+            testScheduler.runCurrent()
+            session.push("""{"type":"connection_ack"}""")
+            testScheduler.runCurrent()
+            session.closeWith(code, "unauthorized")
+            testScheduler.advanceTimeBy(10_000)
+            testScheduler.runCurrent()
+            job.join()
+            assertEquals(1, connects, "fatal code $code must not reconnect")
+            assertTrue(failure is GraphQLWsConnectionException, "code $code: $failure")
+            assertEquals(code, (failure as GraphQLWsConnectionException).closeCode)
+        }
+    }
+
+    @Test
+    fun fatalCloseCodeBeforeAckDoesNotReconnect() = kotlinx.coroutines.test.runTest {
+        val session = FakeWsSession()
+        var connects = 0
+        val client = GraphQLWsSubscriptionClient(
+            url = "wss://api.example.com/graphql",
+            connector = WebSocketConnector { _, _ -> connects++; session },
+            initialReconnectDelayMs = 100,
+            reconnectJitterRatio = 0.0,
+            scope = backgroundScope,
+        )
+        var failure: Throwable? = null
+        val job = launch {
+            try {
+                client.subscribe(subParams("SubA"), emptyMap()).collect { }
+            } catch (e: Throwable) {
+                failure = e
+            }
+        }
+        testScheduler.runCurrent()
+        session.closeWith(4401, "unauthorized")
+        testScheduler.advanceTimeBy(10_000)
+        testScheduler.runCurrent()
+        job.join()
+        assertEquals(1, connects)
+        assertEquals(4401, (failure as? GraphQLWsConnectionException)?.closeCode)
+    }
+
+    @Test
+    fun nonFatalCloseCodeReconnects() = kotlinx.coroutines.test.runTest {
+        val sessions = mutableListOf<FakeWsSession>()
+        val client = GraphQLWsSubscriptionClient(
+            url = "wss://api.example.com/graphql",
+            connector = WebSocketConnector { _, _ -> FakeWsSession().also { sessions.add(it) } },
+            initialReconnectDelayMs = 100,
+            reconnectJitterRatio = 0.0,
+            scope = backgroundScope,
+        )
+        val received = mutableListOf<String?>()
+        val job = launch {
+            client.subscribe(subParams("SubA"), emptyMap()).collect {
+                @Suppress("UNCHECKED_CAST")
+                received.add((it.data?.get("tick") as Map<String, Any?>)["v"] as String?)
+            }
+        }
+        testScheduler.runCurrent()
+        sessions[0].push("""{"type":"connection_ack"}""")
+        testScheduler.runCurrent()
+        sessions[0].push("""{"id":"1","type":"next","payload":{"data":{"tick":{"v":"a1"}}}}""")
+        testScheduler.runCurrent()
+        sessions[0].closeWith(1012, "service restart")
+        testScheduler.advanceTimeBy(100)
+        testScheduler.runCurrent()
+        assertEquals(2, sessions.size, "1012 must reconnect")
+        sessions[1].push("""{"type":"connection_ack"}""")
+        testScheduler.runCurrent()
+        sessions[1].push("""{"id":"1","type":"next","payload":{"data":{"tick":{"v":"a2"}}}}""")
+        sessions[1].push("""{"id":"1","type":"complete"}""")
+        testScheduler.runCurrent()
+        job.join()
+        assertEquals(listOf<String?>("a1", "a2"), received)
+    }
+
+    @Test
+    fun ackThenImmediateDropExhaustsAttempts() = kotlinx.coroutines.test.runTest {
+        var connects = 0
+        val client = GraphQLWsSubscriptionClient(
+            url = "wss://api.example.com/graphql",
+            connector = WebSocketConnector { _, _ ->
+                connects++
+                // Acks, then the socket ends immediately with no
+                // operation frame: not a healthy connection.
+                FakeWsSession().also { it.push("""{"type":"connection_ack"}"""); it.drop() }
+            },
+            maxReconnectAttempts = 2,
+            initialReconnectDelayMs = 100,
+            reconnectJitterRatio = 0.0,
+            keepAlivePingIntervalMs = 0,
+            scope = backgroundScope,
+        )
+        var failure: Throwable? = null
+        val job = launch {
+            try {
+                client.subscribe(subParams("SubA"), emptyMap()).collect { }
+            } catch (e: Throwable) {
+                failure = e
+            }
+        }
+        testScheduler.advanceUntilIdle()
+        job.join()
+        assertEquals(3, connects, "initial + 2 reconnects, then exhausted")
+        assertTrue(failure is GraphQLWsConnectionException)
+        assertTrue(failure!!.message!!.contains("exhausted"))
+    }
+
+    @Test
+    fun healthyConnectionResetsAttemptCounter() = kotlinx.coroutines.test.runTest {
+        val connectTimes = mutableListOf<Long>()
+        val client = GraphQLWsSubscriptionClient(
+            url = "wss://api.example.com/graphql",
+            connector = WebSocketConnector { _, _ ->
+                connectTimes.add(testScheduler.currentTime)
+                FakeWsSession().also {
+                    it.push("""{"type":"connection_ack"}""")
+                    it.push("""{"id":"1","type":"next","payload":{"data":{"tick":{"v":"x"}}}}""")
+                    it.drop()
+                }
+            },
+            maxReconnectAttempts = 1,
+            initialReconnectDelayMs = 100,
+            reconnectJitterRatio = 0.0,
+            keepAlivePingIntervalMs = 0,
+            scope = backgroundScope,
+        )
+        val job = launch {
+            client.subscribe(subParams("SubA"), emptyMap()).collect { }
+        }
+        // Each connection delivers a frame before dropping, so the
+        // counter resets and the single reconnect attempt never
+        // exhausts: connects keep coming every initial delay.
+        testScheduler.advanceTimeBy(350)
+        testScheduler.runCurrent()
+        assertEquals(listOf(0L, 100L, 200L, 300L), connectTimes)
+        job.cancel()
+        testScheduler.runCurrent()
+    }
+
+    @Test
+    fun keepAlivePingPongTimeoutReconnects() = kotlinx.coroutines.test.runTest {
+        val sessions = mutableListOf<FakeWsSession>()
+        val client = GraphQLWsSubscriptionClient(
+            url = "wss://api.example.com/graphql",
+            connector = WebSocketConnector { _, _ -> FakeWsSession().also { sessions.add(it) } },
+            initialReconnectDelayMs = 100,
+            reconnectJitterRatio = 0.0,
+            keepAlivePingIntervalMs = 1_000,
+            pongTimeoutMs = 500,
+            scope = backgroundScope,
+        )
+        val job = launch {
+            client.subscribe(subParams("SubA"), emptyMap()).collect { }
+        }
+        testScheduler.runCurrent()
+        sessions[0].push("""{"type":"connection_ack"}""")
+        testScheduler.runCurrent()
+        assertTrue(sessions[0].sent.none { it.contains("\"ping\"") })
+
+        // Ping after the interval; no pong within the timeout drops
+        // the socket and reconnects after backoff.
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertTrue(sessions[0].sent.any { it == """{"type":"ping"}""" })
+        testScheduler.advanceTimeBy(500)
+        testScheduler.runCurrent()
+        assertTrue(sessions[0].closed, "pong timeout must close the socket")
+        testScheduler.advanceTimeBy(100)
+        testScheduler.runCurrent()
+        assertEquals(2, sessions.size)
+
+        // On the new socket a pong in time keeps the connection up.
+        sessions[1].push("""{"type":"connection_ack"}""")
+        testScheduler.runCurrent()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertTrue(sessions[1].sent.any { it == """{"type":"ping"}""" })
+        sessions[1].push("""{"type":"pong"}""")
+        testScheduler.advanceTimeBy(500)
+        testScheduler.runCurrent()
+        assertTrue(!sessions[1].closed, "pong in time must keep the socket")
+        assertEquals(2, sessions.size)
+
+        sessions[1].push("""{"id":"1","type":"complete"}""")
+        testScheduler.runCurrent()
+        job.join()
+    }
+
+    @Test
+    fun reconnectBackoffJitterStaysWithinRatioBounds() = kotlinx.coroutines.test.runTest {
+        val connectTimes = mutableListOf<Long>()
+        val client = GraphQLWsSubscriptionClient(
+            url = "wss://api.example.com/graphql",
+            connector = WebSocketConnector { _, _ ->
+                connectTimes.add(testScheduler.currentTime)
+                FakeWsSession().also { it.drop() }
+            },
+            connectionAckTimeoutMs = 0,
+            maxReconnectAttempts = 5,
+            initialReconnectDelayMs = 1_000,
+            maxReconnectDelayMs = 1_000,
+            reconnectBackoffMultiplier = 1.0,
+            reconnectJitterRatio = 0.5,
+            keepAlivePingIntervalMs = 0,
+            scope = backgroundScope,
+        )
+        var failure: Throwable? = null
+        val job = launch {
+            try {
+                client.subscribe(subParams("SubA"), emptyMap()).collect { }
+            } catch (e: Throwable) {
+                failure = e
+            }
+        }
+        testScheduler.advanceUntilIdle()
+        job.join()
+        assertEquals(6, connectTimes.size)
+        val gaps = connectTimes.zipWithNext { a, b -> b - a }
+        assertTrue(
+            gaps.all { it in 500..1_500 },
+            "jittered gaps must stay within ±50% of 1000ms: $gaps",
+        )
+        assertTrue(failure is GraphQLWsConnectionException)
     }
 }

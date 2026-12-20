@@ -1,5 +1,7 @@
 == relay-runtime
 relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidHttpTransport.kt:public class AndroidHttpTransport(
+relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpRelayNetwork.kt:public object AndroidOkHttpRelayNetwork {
+relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpTransport.kt:public class AndroidOkHttpTransport(
 relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/network/AndroidOkHttpWebSocketConnector.kt:public class AndroidOkHttpWebSocketConnector(
 relay-runtime/src/androidMain/kotlin/io/relaykotlin/runtime/store/FileRecordSourceStorage.kt:public class FileRecordSourceStorage(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/RelayInternalApi.kt:public annotation class RelayInternalApi
@@ -45,7 +47,8 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/handlers/DeclarativeM
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public interface WebSocketSession {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public fun interface WebSocketConnector {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class GraphQLWsException(public val payload: String?) :
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class GraphQLWsConnectionException(message: String, cause: Throwable? = null) :
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class WebSocketClosedException(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class GraphQLWsConnectionException(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient.kt:public class GraphQLWsSubscriptionClient(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public enum class PersistedQueryMode {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public class GraphQLUpload(

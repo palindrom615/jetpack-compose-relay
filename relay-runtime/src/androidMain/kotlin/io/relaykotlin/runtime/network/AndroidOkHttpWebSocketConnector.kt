@@ -33,6 +33,7 @@ public class AndroidOkHttpWebSocketConnector(
         for ((k, v) in headers) {
             reqBuilder.header(k, v)
         }
+        val selfClosed = java.util.concurrent.atomic.AtomicBoolean(false)
         val socket = client.newWebSocket(
             reqBuilder.build(),
             object : WebSocketListener() {
@@ -42,11 +43,21 @@ public class AndroidOkHttpWebSocketConnector(
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     webSocket.close(1000, null)
-                    incomingChannel.close()
+                    // Propagate the peer close code (loop5 L5-12) so
+                    // fatal graphql-ws codes (4401/4403) stop reconnects.
+                    if (!selfClosed.get()) {
+                        incomingChannel.close(WebSocketClosedException(code, reason))
+                    } else {
+                        incomingChannel.close()
+                    }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    incomingChannel.close(t)
+                    if (!selfClosed.get()) {
+                        incomingChannel.close(t)
+                    } else {
+                        incomingChannel.close()
+                    }
                 }
             },
         )
@@ -56,6 +67,7 @@ public class AndroidOkHttpWebSocketConnector(
                 check(socket.send(text)) { "WebSocket send failed (socket closing/closed)" }
             }
             override suspend fun close() {
+                selfClosed.set(true)
                 socket.close(1000, "done")
                 incomingChannel.close()
             }

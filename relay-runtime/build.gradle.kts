@@ -27,8 +27,10 @@ kotlin {
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
         }
         androidMain.dependencies {
-            // AndroidOkHttpWebSocketConnector only; JVM keeps JdkWebSocketConnector.
-            implementation("com.squareup.okhttp3:okhttp:4.12.0")
+            // AndroidOkHttp* transport/connector/factory (loop5 L5-4);
+            // JVM keeps JdkHttpTransport/JdkWebSocketConnector. api:
+            // the public Android API exposes OkHttpClient parameters.
+            api("com.squareup.okhttp3:okhttp:4.12.0")
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

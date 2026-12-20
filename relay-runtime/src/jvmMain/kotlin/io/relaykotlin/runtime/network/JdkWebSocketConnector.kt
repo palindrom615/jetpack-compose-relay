@@ -21,6 +21,7 @@ public class JdkWebSocketConnector(
     override suspend fun connect(url: String, headers: Map<String, String>): WebSocketSession {
         val incomingChannel = Channel<String>(Channel.UNLIMITED)
         val buffer = StringBuilder()
+        val selfClosed = java.util.concurrent.atomic.AtomicBoolean(false)
 
         val listener = object : WebSocket.Listener {
             override fun onText(webSocket: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
@@ -34,12 +35,21 @@ public class JdkWebSocketConnector(
             }
 
             override fun onClose(webSocket: WebSocket, statusCode: Int, reason: String?): CompletionStage<*>? {
-                incomingChannel.close()
+                // Propagate the peer close code (loop5 L5-12).
+                if (!selfClosed.get()) {
+                    incomingChannel.close(WebSocketClosedException(statusCode, reason))
+                } else {
+                    incomingChannel.close()
+                }
                 return null
             }
 
             override fun onError(webSocket: WebSocket, error: Throwable) {
-                incomingChannel.close(error)
+                if (!selfClosed.get()) {
+                    incomingChannel.close(error)
+                } else {
+                    incomingChannel.close()
+                }
             }
         }
 
@@ -74,6 +84,7 @@ public class JdkWebSocketConnector(
             }
 
             override suspend fun close() {
+                selfClosed.set(true)
                 runCatching {
                     ws.sendClose(WebSocket.NORMAL_CLOSURE, "done")
                 }

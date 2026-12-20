@@ -912,8 +912,64 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     verify-compose-tests 15/15 (4 new regression tests).
 - [ ] L5-2 Gradle plugin stale outputs + compilerInputs coverage + clientSchema rerun
 - [ ] L5-3 @live/@client_polling directive support via compiler metadata
-- [ ] L5-4 Network builder wiring + Android OkHttp factory
-- [ ] L5-5 Transport cancellation/timeout propagation
+- [x] L5-4 Network builder wiring + Android OkHttp factory
+  - Claims verified: builder `http(url, headers, transport)` forwarded
+    no options and rebuilt the network from `httpNet::execute`,
+    dropping `streamFetchFn` (incremental degraded to single fetch);
+    `subscriptions(...)` after `http(...)` dropped it again.
+    `relay-network-okhttp` is `kotlin("jvm")` only.
+  - Fixes: `http(...)` takes `headerProvider`/`persistedQueryMode`
+    (APQ)/`getForQueries`/`batchWindowMs`/`maxBatchSize`/
+    `incrementalMultipart` (builder default true, plain-JSON fallback
+    preserved, opt-out available); internal
+    `Network.withSubscribeFunction` preserves fetch+stream+request
+    hooks in either call order. Android: `AndroidOkHttpTransport` +
+    `AndroidOkHttpRelayNetwork.create` (same options as JVM
+    `OkHttpRelayNetwork`) in `relay-runtime` androidMain, following
+    the `AndroidOkHttpWebSocketConnector` precedent instead of
+    converting `:relay-network-okhttp` to KMP (unverifiable here:
+    Gradle blocked, OkHttp commonMain variant resolution unproven);
+    androidMain OkHttp dep `implementation` -> `api` (public API
+    exposes `OkHttpClient`). Docs: docs/network.md entry points.
+  - `.api` dumps hand-edited (runtime jvm builder signature; android
+    + `AndroidOkHttpRelayNetwork`/`AndroidOkHttpTransport`),
+    api-order OK, `docs/api-surface.txt` regenerated (+2 lines).
+  - Verified: verify-runtime 249/249 (5 new `NetworkBuilderWiringTest`
+    fake-transport tests: headerProvider+GET+APQ, batch, stream
+    preserved both orders, opt-out); androidMain + OkHttp module
+    main/test compile-checked with kotlinc against okhttp-4.12.0.
+    Gradle/Android device unrun.
+- [~] L5-5 Transport cancellation/timeout propagation
+  - Claims verified: OkHttp/JDK/Android transports blocked in
+    `withContext(IO)` (`Call.execute`/`client.send`/
+    `HttpURLConnection` read) with no cancellation hook, so cancelling
+    waited for the response/read timeout; streaming reads likewise.
+    Timeouts: Android had connect/read; OkHttp relied on client
+    config, JDK had no request timeout.
+  - Fixes: internal `runBlockingCancellable` bridge
+    (`suspendCancellableCoroutine.invokeOnCancellation`, since
+    `Job.invokeOnCompletion` fires only after the blocked block
+    returns) wiring cancellation to `Call.cancel()` (OkHttp JVM +
+    Android copies; private duplicate in relay-network-okhttp, whose
+    module cannot see relay-runtime internals) and
+    `HttpURLConnection.disconnect()` + stream close; JDK uses
+    `sendAsync` + future cancel (CompletionException unwrapped to the
+    blocking-send exception shape) and stream close on streaming-read
+    cancel. Timeouts: OkHttp transports gain
+    `connectTimeoutMs`/`readTimeoutMs` (derived client) +
+    `callTimeoutMs` (per call, caps streaming too); JDK gains
+    `requestTimeoutMs` (`HttpRequest.timeout`). Docs:
+    docs/network.md cancellation/timeouts section.
+  - `.api` dumps hand-edited (OkHttpTransport, AndroidOkHttpTransport,
+    JdkHttpTransport constructors), api-order OK, api-surface
+    unchanged.
+  - Verified: verify-runtime 253/253 (4 new socket-free
+    `JdkHttpTransportCancellationTest` fake-HttpClient tests);
+    OkHttp cancellation tests 3/3 run manually via kotlinc+JUnit
+    console (interceptor-blocked call/stream, timeout override
+    observed via chain); androidMain compile-checked. Partial:
+    Android `HttpURLConnection` disconnect path compile-checked only
+    (no Android device/emulator run here); Gradle unrun.
 - [ ] L5-6 Incremental @defer/@stream: deferSpec format, deep merge, query/Compose consumption
 - [ ] L5-7 Custom scalar type mapping (scalarTypes)
 - [x] L5-8 Errors surface: Success(data, errors), onCompleted(data, errors)
@@ -969,4 +1025,31 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
   - Verified: verify-runtime 244/244, verify-compiler 50/50,
     verify-compose compile OK, verify-compose-tests 16/16, Android
     `FileRecordSourceStorage` compile-checked with kotlinc.
-- [ ] L5-12 graphql-ws stability: close codes, keep-alive ping, jitter + reconnect cap
+- [x] L5-12 graphql-ws stability: close codes, keep-alive ping, jitter + reconnect cap
+  - Claims verified: connectors closed `incoming` normally, losing
+    peer close codes (4401 reconnected like any drop); no client
+    keep-alive; backoff had no jitter and the attempt counter reset
+    on ack, so ack-then-immediate-drop reconnected forever at the
+    initial delay.
+  - Fixes: new `WebSocketClosedException(code, reason)` completes
+    `incoming` exceptionally from OkHttp/JDK/Android connectors
+    (self-initiated close stays normal); `fatalCloseCodes` (default
+    4401/4403) fail active ops with
+    `GraphQLWsConnectionException(closeCode)` and never reconnect,
+    including pre-ack closes. Keep-alive: post-ack client `ping`
+    every `keepAlivePingIntervalMs` (default 30s, 0 disables), socket
+    dropped/reconnected if no `pong` within `pongTimeoutMs` (default
+    10s). Backoff jitter ±`reconnectJitterRatio` (default 0.2) around
+    the capped delay. Attempt reset only after a healthy connection
+    (acked >= `minConnectionLifetimeMs` default 10s, or an operation
+    frame delivered). Factories forward all options. Docs:
+    docs/network.md GraphQL-WS section.
+  - `.api` dumps hand-edited (client/exception constructors,
+    `WebSocketClosedException`, both factory `create`s), api-order
+    OK, `docs/api-surface.txt` regenerated.
+  - Verified: verify-runtime 260/260 (7 new `GraphQLWsStabilityTest`
+    virtual-time tests: 4401/4403 fatal, pre-ack fatal, 1012
+    reconnect, ack-drop exhaustion, healthy reset timing, ping/pong
+    timeout + pong-in-time, jitter bounds; 2 existing timing tests
+    pinned to jitter 0); androidMain + OkHttp module compile-checked,
+    OkHttp cancellation tests 3/3. Gradle/device unrun.
