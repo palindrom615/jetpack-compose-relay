@@ -1,4 +1,5 @@
 public abstract class io/relaykotlin/gradle/GenerateRelayKotlinTask : org/gradle/api/DefaultTask {
+	public static final field MANIFEST_NAME Ljava/lang/String;
 	public fun <init> ()V
 	public final fun generate ()V
 	public abstract fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;

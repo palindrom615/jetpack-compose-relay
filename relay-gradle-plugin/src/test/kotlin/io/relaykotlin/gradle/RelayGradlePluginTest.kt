@@ -556,4 +556,62 @@ class RelayGradlePluginTest {
             ).exists(),
         )
     }
+
+    /**
+     * Loop5 L5-9: regenerate the real sample-app artifacts through the
+     * plugin (same package + scalarTypes configuration as the committed
+     * sources) and assert the output matches the committed generated
+     * Kotlin under `sample-app/src/commonMain/kotlin/.../generated`
+     * byte-for-byte. This keeps the sample-app plugin end-to-end proof in
+     * TestKit (Gradle 9 forbids a sibling subproject on the buildscript
+     * classpath) while `SampleGeneratedDemo.kt` compiles/tests the result.
+     */
+    @Test
+    fun pluginOutputMatchesCommittedSampleGeneratedSources(@TempDir projectDir: File) {
+        val repoRoot = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+            .firstOrNull { File(it, "sample-app/relay/__generated__").isDirectory }
+            ?: error("Could not locate sample-app/relay/__generated__ from ${System.getProperty("user.dir")}")
+        val sampleArtifacts = File(repoRoot, "sample-app/relay/__generated__")
+        val committedGenerated = File(
+            repoRoot,
+            "sample-app/src/commonMain/kotlin/io/relaykotlin/sample/generated",
+        )
+        File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "sample-relay-e2e"""")
+        val artifactDir = File(projectDir, "__generated__").apply { mkdirs() }
+        sampleArtifacts.listFiles { file -> file.isFile && file.name.endsWith(".graphql.js") }!!
+            .forEach { it.copyTo(File(artifactDir, it.name)) }
+        File(projectDir, "schema.graphql").writeText(File(repoRoot, "sample-app/relay/schema.graphql").readText())
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins { id("io.relaykotlin") }
+            relay {
+                packageName.set("io.relaykotlin.sample.generated")
+                schemaFile.set(layout.projectDirectory.file("schema.graphql"))
+                runRelayCompiler.set(false)
+                scalarTypes.put("DateTime", "kotlin.String")
+            }
+            """.trimIndent(),
+        )
+
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin", "--stacktrace")
+            .build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":generateRelayKotlin")?.outcome)
+
+        val actualGenerated = File(
+            projectDir,
+            "build/generated/source/relay/kotlin/io/relaykotlin/sample/generated",
+        )
+        val expected = committedGenerated.listFiles { file -> file.isFile && file.name.endsWith(".kt") }!!
+            .sortedBy { it.name }
+        val actual = actualGenerated.listFiles { file -> file.isFile && file.name.endsWith(".kt") }!!
+            .sortedBy { it.name }
+        assertTrue(expected.isNotEmpty(), "Expected committed generated Kotlin sources")
+        assertEquals(expected.map { it.name }, actual.map { it.name })
+        expected.zip(actual).forEach { (expectedFile, actualFile) ->
+            assertEquals(expectedFile.readText(), actualFile.readText(), expectedFile.name)
+        }
+    }
 }

@@ -113,7 +113,9 @@ class RelayComposeSpecTest {
             }
         }
 
-        waitForIdle()
+        waitUntil(timeoutMillis = 5_000) {
+            latestResult is QueryResult.Success<*>
+        }
         val success = assertIs<QueryResult.Success<UserQueryData>>(latestResult)
         assertEquals("u1", success.data.id)
         assertEquals("Alice", latestFragmentName)
@@ -122,7 +124,9 @@ class RelayComposeSpecTest {
         env.commitUpdate { proxy ->
             proxy.get("u1")?.setValue("Alice Updated", "name")
         }
-        waitForIdle()
+        waitUntil(timeoutMillis = 5_000) {
+            latestFragmentName == "Alice Updated"
+        }
         assertEquals("Alice Updated", latestFragmentName)
     }
 

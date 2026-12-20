@@ -59,17 +59,19 @@ Entry points:
   compiler working directory is a layout convention), the compiler
   task's `onlyIf` is a serializable `Spec`, and the `compilerInputs`
   convention is built from lazy file trees/providers rather than a
-  provider lambda capturing `Project`. `:sample-app` dogfoods the
-  plugin end-to-end: `relay/SampleViewer.js` documents +
+  provider lambda capturing `Project`. `:sample-app` keeps the real
+  end-to-end sample pipeline: `relay/SampleViewer.js` documents +
   `relay/schema.graphql` -> committed official-compiler artifacts in
-  `relay/__generated__/` -> `generateRelayKotlin` (compiler execution
-  disabled in the sample build so CI needs no Node; regenerate with
-  `npx --yes relay-compiler@21.0.1 relay.config.json`) -> generated
+  `relay/__generated__/` -> committed
   `io.relaykotlin.sample.generated` sources used by
   `SampleGeneratedDemo.kt` in commonMain and covered by
-  `SampleGeneratedDemoTest`. In-repo it is applied via buildscript
-  classpath + `apply(plugin = "io.relaykotlin")` because the plugin is
-  a subproject of the same build; external users use the plugins
+  `SampleGeneratedDemoTest`; a TestKit test regenerates the sample
+  artifacts through the plugin (`generateRelayKotlin`) with the same
+  package/scalar config and asserts the committed generated sources
+  match byte-for-byte. The plugin is not applied inside `:sample-app`
+  itself because Gradle 9 forbids a sibling subproject on the
+  buildscript classpath and the plugin is a subproject of the same
+  build; external users apply `id("io.relaykotlin")` from the plugins
   block.
 - Programmatic: `RelayCompilerRunner.compileAndGenerate(...)` (primary path)
   or `generateKotlinFromArtifacts(...)` for existing artifacts.

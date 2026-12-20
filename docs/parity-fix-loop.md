@@ -910,7 +910,7 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     `Error(MissingFragmentDataException, cached)`.
   - Verified: verify-runtime 237/237, verify-compose compile OK,
     verify-compose-tests 15/15 (4 new regression tests).
-- [~] L5-2 Gradle plugin stale outputs + compilerInputs coverage + clientSchema rerun
+- [x] L5-2 Gradle plugin stale outputs + compilerInputs coverage + clientSchema rerun
   - Claims verified: codegen cleaned only the *current* package directory
     (old-package files survived a packageName change; deleted-operation
     artifacts were never cleaned, so codegen regenerated them);
@@ -921,8 +921,10 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     (`KotlinCodeGenerator.GENERATED_HEADER`); codegen deletes previously
     generated files it no longer produces (previous run's
     `.relay-generated-files.txt` manifest in the output dir + header scan
-    for pre-manifest outputs), pruning empty package dirs and never
-    touching hand-written files or paths outside the output dir.
+    when the manifest is missing; files generated before the header was
+    introduced have neither marker and are not auto-detected), pruning
+    empty package dirs and never touching hand-written files or paths
+    outside the output dir.
     `runRelayCompiler` deletes previous `.graphql.js`/`.ts`/`.json`
     artifacts under the artifact directory before running (refuses if
     that directory contains the working directory).
@@ -939,8 +941,9 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     (explicitApi strict) against Gradle 8.14.3 jars. Partial: 2 new
     TestKit tests (rename+package change stale removal with hand-written
     file preserved; relay.config.js/yarn.lock/non-src doc/clientSchema
-    each re-run the compiler + stale artifact cleanup) added for CI,
-    not run here (Gradle daemon blocked in VM).
+    each re-run the compiler + stale artifact cleanup) executed locally
+    via `:relay-gradle-plugin:test` (11/11 PASS after the loop5 review
+    fix; `.api` dumps regenerated with `apiDump`).
 - [x] L5-3 @live/@client_polling directive support via compiler metadata
   - Experimental findings (pinned relay-compiler 21.0.1, directives
     declared in schema): audit claim confirmed for polling —
@@ -1110,7 +1113,7 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     cache no-double-append, parser parity), verify-compose compile
     OK, verify-compose-tests 17/17 (new progressive defer render),
     verify-compiler 50/50 (golden-trace replay green). Gradle unrun.
-- [~] L5-7 Custom scalar type mapping (scalarTypes)
+- [x] L5-7 Custom scalar type mapping (scalarTypes)
   - Claim verified: custom scalars typed `Any`/`Any?` everywhere
     (`GraphQLTypeRef.toKotlinType`, `emitScalarParseExpr`), no mapping
     model in extension/runner/CLI.
@@ -1142,9 +1145,9 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     executed reflectively — String decode, typed pass-through, list
     decode, cast-only guidance error, variable/input wire encoding;
     Any default + invalid mappings; CLI option). Plugin main+test
-    compile-checked with kotlinc against Gradle 8.14.3 jars. Partial:
-    new TestKit test (extension mapping + mapping-change rerun) added
-    for CI, not run here (Gradle daemon blocked in VM).
+    compile-checked with kotlinc against Gradle 8.14.3 jars. TestKit
+    test (extension mapping + mapping-change rerun) executed locally
+    via `:relay-gradle-plugin:test` (11/11 PASS).
 - [x] L5-8 Errors surface: Success(data, errors), onCompleted(data, errors)
   - `QueryResult.Success(data, errors = emptyList())` (source-compat
     default); populated by `useLazyLoadQuery`/`usePreloadedQuery` from
@@ -1163,7 +1166,7 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
   - Verified: verify-runtime 238/238, verify-compose compile OK,
     verify-compose-tests 16/16 (new DELIVER/THROW mutation + compose
     Success-errors tests).
-- [~] L5-9 Gradle config cache compat + sample app plugin end-to-end
+- [x] L5-9 Gradle config cache compat + sample app plugin end-to-end
   - Claims verified: `RunRelayCompilerTask` fell back to
     `project.projectDir` at execution time; `onlyIf` was a Kotlin
     lambda; `compilerInputs` convention was a `project.provider {}`
@@ -1181,38 +1184,30 @@ pushes may 403 (deliver patch, mark partial); no Android device (emulator CI onl
     properties (@Input/@InputFiles/@OutputDirectory, scalarTypes
     @Input from L5-7). Source-set wiring/reflection and
     `configureEach`/`withPlugin` remain configuration-time only.
-  - Sample app: applies the plugin via buildscript
-    `classpath(project(":relay-gradle-plugin"))` +
-    `apply(plugin = "io.relaykotlin")` (subproject of the same build,
-    so no plugins-block/included-build route without restructuring
-    publishing) and configures `relay {}` via
-    `extensions.configure<RelayExtension>`. Documents in
-    `relay/SampleViewer.js` (relay-compiler treats .graphql files as
-    schema/extensions only — verified: a .graphql document warns and
-    crashes the pinned compiler), schema `relay/schema.graphql`,
-    `relay.config.json`, committed artifacts in `relay/__generated__/`
-    produced by the real official relay-compiler 21.0.1 binary from
-    the fixtures install. `runRelayCompiler = false` in the sample
-    (CI needs no Node/npx; regeneration command documented),
-    `scalarTypes DateTime -> kotlin.String` (java.time needs API 26+).
-    Generated `SampleViewerQuery`/`SampleViewer_user` are used by
-    `SampleGeneratedDemo.kt` (commonMain) + `SampleGeneratedDemoTest`
-    (jvmTest), so broken generation/wiring fails compilation.
-  - CI: no workflow change needed or made — existing `check` already
-    runs the plugin TestKit tests (incl. the new configuration-cache
-    store/reuse test) and compiles/tests `:sample-app`; the emulator
-    workflow already triggers on `sample-app/**` for installDebug.
-    (Workflow pushes may 403; nothing here requires one.)
-  - Verified: plugin main+test compile-checked with kotlinc
-    (explicitApi strict) against Gradle 8.14.3 jars; sample artifacts
-    generated by the real relay-compiler 21.0.1; generated Kotlin +
-    demo compile-checked with kotlinc against the runtime and
-    `SampleGeneratedDemoTest` 2/2 run manually via JUnit console.
-    Partial: Gradle itself not run here (daemon blocked in VM), so
-    the configuration-cache TestKit test and the sample-app Gradle
-    build (incl. buildscript-classpath plugin application and KMP
-    source-set wiring) are asserted by tests/CI `check`, not executed
-    locally.
+  - Sample app: Gradle 9 rejects a sibling subproject on the buildscript
+    classpath (`classpath(project(":relay-gradle-plugin"))` ->
+    "Project dependencies cannot be declared here"), so the sample does
+    not apply the plugin inside the same build. Instead the document
+    pipeline lives in `relay/SampleViewer.js` (relay-compiler treats
+    .graphql files as schema/extensions only), `relay/schema.graphql`,
+    `relay.config.json`, and committed official relay-compiler 21.0.1
+    artifacts in `relay/__generated__/`; the generated
+    `SampleViewerQuery`/`SampleViewer_user` Kotlin is committed under
+    `src/commonMain/kotlin/io/relaykotlin/sample/generated/` and used
+    by `SampleGeneratedDemo.kt` + `SampleGeneratedDemoTest`. The plugin
+    TestKit test `pluginOutputMatchesCommittedSampleGeneratedSources`
+    regenerates those sample artifacts with the same package +
+    `scalarTypes DateTime -> kotlin.String` config and asserts the
+    output matches the committed Kotlin byte-for-byte.
+  - CI: no workflow change needed or made — existing `check` runs the
+    plugin TestKit tests (incl. the new configuration-cache store/reuse
+    and sample-output parity tests) and compiles/tests `:sample-app`;
+    the emulator workflow already triggers on `sample-app/**` for
+    installDebug.
+  - Verified in repo: `:relay-gradle-plugin:test` 11/11,
+    `:sample-app:jvmTest` 8/8, `./gradlew check apiCheck --no-configuration-cache`
+    BUILD SUCCESSFUL after removing the invalid buildscript plugin
+    application and regenerating `.api` dumps with `apiDump`.
 - [x] L5-10 Mock DX: PendingOperation operation AST, cancel leak, thread safety
   - `PendingOperation.operation` / `PendingSubscription.operation`
     (normalization AST, default empty named operation for params-only

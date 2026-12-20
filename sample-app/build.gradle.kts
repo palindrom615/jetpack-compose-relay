@@ -1,40 +1,25 @@
-// Dogfooding the relay Gradle plugin from this same build (loop5 L5-9):
-// it is a subproject, not an included build, so it cannot be applied via
-// the plugins block; the buildscript classpath + apply() form is the
-// in-repo equivalent. External users apply `id("io.relaykotlin")` from
-// the plugin portal / Maven Central instead.
-buildscript {
-    dependencies {
-        classpath(project(":relay-gradle-plugin"))
-    }
-}
-
+// Loop5 L5-9 note: a Gradle subproject of the same build cannot be applied
+// via `plugins { id("io.relaykotlin") }`, and Gradle 9 rejects
+// `buildscript { dependencies { classpath(project(":relay-gradle-plugin")) } }`
+// ("Project dependencies cannot be declared here"). The plugin is therefore
+// verified end-to-end by its TestKit test (`RelayGradlePluginTest`), which
+// regenerates the committed official relay-compiler artifacts in
+// `relay/__generated__/` with `scalarTypes DateTime -> kotlin.String` and
+// compares the output to the committed generated sources under
+// `src/commonMain/kotlin/io/relaykotlin/sample/generated/` used by
+// `SampleGeneratedDemo.kt`. Regenerate them from the repo root with:
+//   (cd sample-app && npx --yes relay-compiler@21.0.1 relay.config.json)
+//   ./gradlew :relay-compiler-adapter:run --args="\
+//     --artifacts <repo>/sample-app/relay/__generated__ \
+//     --output <repo>/sample-app/src/commonMain/kotlin \
+//     --package io.relaykotlin.sample.generated \
+//     --schema <repo>/sample-app/relay/schema.graphql \
+//     --scalar-type DateTime=kotlin.String"
 plugins {
     kotlin("multiplatform")
     kotlin("plugin.compose")
     id("org.jetbrains.compose")
     id("com.android.application")
-}
-
-apply(plugin = "io.relaykotlin")
-
-// Generated Kotlin (SampleViewerQuery / SampleViewer_user, used by
-// SampleGeneratedDemo.kt) is produced by the generateRelayKotlin task
-// from the committed official relay-compiler artifacts in
-// relay/__generated__/ (documents: relay/SampleViewer.js, schema:
-// relay/schema.graphql, config: relay.config.json). The compiler itself
-// is not run during the sample build (no Node/npx dependency in CI);
-// regenerate artifacts manually with:
-//   npx --yes relay-compiler@21.0.1 relay.config.json
-// and set runRelayCompiler = true to have Gradle run it instead.
-extensions.configure<io.relaykotlin.gradle.RelayExtension>("relay") {
-    packageName.set("io.relaykotlin.sample.generated")
-    schemaFile.set(layout.projectDirectory.file("relay/schema.graphql"))
-    artifactDirectory.set(layout.projectDirectory.dir("relay/__generated__"))
-    runRelayCompiler.set(false)
-    // DateTime wire values stay ISO strings in the sample (java.time
-    // would need API 26+ / core library desugaring on Android).
-    scalarTypes.put("DateTime", "kotlin.String")
 }
 
 kotlin {

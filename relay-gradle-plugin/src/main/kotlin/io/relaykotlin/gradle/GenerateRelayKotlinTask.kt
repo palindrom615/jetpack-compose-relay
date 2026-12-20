@@ -81,8 +81,10 @@ public abstract class GenerateRelayKotlinTask : DefaultTask() {
         // package directory was cleaned, so old-package files survived
         // and kept compiling). Candidates come from the previous run's
         // manifest plus any `.kt` file carrying the generated header
-        // (covers outputs from before the manifest existed). Hand-written
-        // files sharing the output directory are never touched.
+        // (recovers outputs when the manifest is missing; files generated
+        // before the header was introduced in loop5 have neither marker
+        // and are not auto-detected). Hand-written files sharing the
+        // output directory are never touched.
         val staleCandidates = staleCandidates(outDir)
 
         val files = RelayCompilerRunner().generateKotlinFromArtifacts(
