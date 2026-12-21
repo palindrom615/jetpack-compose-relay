@@ -50,6 +50,15 @@ properties, since Kotlin rejects implementing multiple
 `RelayRefetchableFragment`/`RelayPaginationFragment` for
 `@refetchable`/`@connection`) carrying `hash`, `nodeJson`, a lazy
 `request`/`fragment` parsed by `RelayArtifactJson`, and `parseData`.
+Artifacts selecting Relay Resolver fields also carry typed
+`register<Field>Resolver(registry) { dep, args -> ... }` helpers
+(dep = the root fragment's typed `Data`, or the client type's
+`ResolverData`; strong client types get `register<Type>ModelResolver`)
+and selection-limited `<Artifact>_<Type>_ResolverData` model classes
+for object-returning resolvers, since
+`@palindrom615/relay-compiler@21.0.1-kotlin.3`. The raw
+`RelayResolverRegistry.register(parentType, fieldName)` form remains
+as an escape hatch; see docs/client-extensions-and-resolvers.md.
 Enums and input objects are emitted once in `RelaySchemaTypes.kt`,
 together with `RelayPossibleTypes` (+ `register()`) when the schema
 has abstract types. This replaces the pre-loop9 nested shape
@@ -204,13 +213,6 @@ committed artifact directory, or declarations duplicate.
 
 ### Known generated-code gaps
 
-- **No typed `ResolverData` / `register<Field>Resolver` helpers.**
-  The removed Kotlin codegen emitted selection-limited
-  `<Artifact>_<Type>_ResolverData` model classes and typed register
-  helpers; the fork does not yet. Register Relay Resolvers through
-  `RelayResolverRegistry` directly (raw snapshot map dep), and carry
-  model instances as maps or your own types decoded via
-  `ScalarCodec`. `RelayPossibleTypes.register()` *is* generated.
 - `@alias(as: ...)` conditional spreads
   (`AliasedInlineFragmentSpread`) still have no runtime reader AST
   kind and fail fast in `RelayArtifactJson`.

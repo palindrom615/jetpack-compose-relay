@@ -1883,10 +1883,12 @@ artifact objects carrying enriched `nodeJson` parsed lazily by
   `kotlin-language`, tag `kotlin-v21.0.1-kotlin.1`, `NPM_TOKEN`
   secret or manual publish, provenance). Binary override is the
   verified route until then.
-- [~] L9-8 Fork does not yet emit typed `ResolverData` model classes
-  or `register<Field>Resolver` helpers (adapter did);
-  `RelayPossibleTypes.register()` is generated. Register resolvers
-  via `RelayResolverRegistry` directly meanwhile.
+- [x] L9-8 Fork emits typed `ResolverData` model classes and
+  `register<Field>Resolver` helpers since
+  `@palindrom615/relay-compiler@21.0.1-kotlin.3` (pin bumped, fixture
+  corpus regenerated additive-only); docs/README examples use the
+  generated helpers, raw `RelayResolverRegistry.register` kept as
+  escape hatch. `RelayPossibleTypes.register()` is generated too.
 - [~] L9-9 `ForkArtifactsHttpExecutionTest` socket test runs in CI,
   excluded from preflight by classname (same policy as
   `HttpGraphQLNetworkTest`).
