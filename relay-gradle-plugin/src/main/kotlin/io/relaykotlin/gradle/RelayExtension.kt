@@ -12,7 +12,7 @@ import javax.inject.Inject
 // companion object is hoisted to a public static final field and leaks
 // into the published API dump.
 private val DEFAULT_COMPILER_COMMAND = listOf(
-    "npx", "--yes", "@palindrom615/relay-compiler@21.0.1-kotlin.1",
+    "npx", "--yes", "@palindrom615/relay-compiler@21.0.1-kotlin.3",
 )
 private const val DEFAULT_COMPILER_TIMEOUT_SECONDS = 300L
 
@@ -89,7 +89,7 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
 
     /**
      * Compiler invocation. Defaults to the version-pinned fork
-     * package `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`
+     * package `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`
      * (the Relay v21.0.1 fork with the Kotlin language target; the
      * official `relay-compiler` cannot emit Kotlin). Point it at a
      * project-local binary (e.g.

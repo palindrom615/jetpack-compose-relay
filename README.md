@@ -53,7 +53,7 @@ relay {
     // paths once. Set them here to override the config, or
     // readRelayConfig.set(false) to disable auto-read.
     // Primary path (default): invoke the Kotlin Relay compiler fork,
-    // version-pinned as `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`,
+    // version-pinned as `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`,
     // which emits .graphql.kt directly. Requires Node.js and a
     // relay.config.json (see below). compilerBinary / the
     // RELAY_COMPILER_BINARY env var point at a locally built fork

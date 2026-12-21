@@ -42,7 +42,7 @@ plugins {
 
 Requirements: Gradle 9.x running on JDK 17 or newer (the plugin
 targets JVM 17, like the runtime modules), and Node.js for the
-default `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`
+default `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`
 fork invocation (or a locally built fork binary via
 `compilerBinary` / `RELAY_COMPILER_BINARY`).
 
@@ -58,7 +58,7 @@ relay {
     // them with node (like relay-compiler itself does) so dynamic
     // values resolve.
     // Default primary path: invoke the Kotlin Relay compiler fork
-    // (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`),
+    // (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`),
     // which emits .graphql.kt directly. Requires Node.js +
     // relay.config.json (JSON configs are merged with
     // language/kotlinPackage/artifactDirectory overrides; JS configs

@@ -25,7 +25,7 @@
 # committed fixture corpus + sample artifacts against the runtime.
 # Kotlin fixture/sample regeneration byte-identity always runs: via
 # $RELAY_COMPILER_BINARY when set (locally built fork binary), else
-# via npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1 (the
+# via npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3 (the
 # published fork package). No silent skip: missing node/npx or a
 # non-executable $RELAY_COMPILER_BINARY fails the step. Explicit
 # opt-out only: PREFLIGHT_SKIP_KOTLIN_REGEN=1.
@@ -278,10 +278,10 @@ regen_identity() {
     kotlin_compiler=("$RELAY_COMPILER_BINARY")
   else
     if ! command -v node >/dev/null 2>&1 || ! command -v npx >/dev/null 2>&1; then
-      echo "FAIL Kotlin regen: node/npx not found on PATH (needed for npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1); install Node.js, set RELAY_COMPILER_BINARY to a fork binary, or opt out explicitly with PREFLIGHT_SKIP_KOTLIN_REGEN=1"
+      echo "FAIL Kotlin regen: node/npx not found on PATH (needed for npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3); install Node.js, set RELAY_COMPILER_BINARY to a fork binary, or opt out explicitly with PREFLIGHT_SKIP_KOTLIN_REGEN=1"
       return 1
     fi
-    kotlin_compiler=(npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1)
+    kotlin_compiler=(npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3)
   fi
   if [ "${#kotlin_compiler[@]}" -gt 0 ]; then
     echo "  Kotlin regen via: ${kotlin_compiler[*]}"

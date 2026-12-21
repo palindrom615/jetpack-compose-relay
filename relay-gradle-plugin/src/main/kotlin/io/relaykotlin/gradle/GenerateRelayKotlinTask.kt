@@ -537,7 +537,7 @@ internal object RelayCompilerProcess {
             "(relay-fork: `cd compiler && cargo build -p relay`, then " +
             "compiler/target/debug/relay), or relay.compilerCommand to a " +
             "working invocation. The default command runs " +
-            "npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1, which " +
+            "npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3, which " +
             "requires that npm package to be published and Node.js/npm " +
             "installed; the official relay-compiler cannot emit Kotlin."
 

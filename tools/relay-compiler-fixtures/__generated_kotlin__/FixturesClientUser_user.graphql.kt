@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0eddcff825b8f2479eff9fb5ae8deca3>>
+ * @generated SignedSource<<700253e53a03ab907793bce73daa6147>>
  * @lightSyntaxTransform
  */
 
@@ -9,6 +9,7 @@ import io.relaykotlin.runtime.query.FragmentRef
 import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.RelayArtifactJson
 import io.relaykotlin.runtime.query.RelayFragment
+import io.relaykotlin.runtime.store.RelayResolverRegistry
 
 
 public typealias FixturesClientUser_user_FragmentType = FixturesClientUser_user_Key
@@ -93,4 +94,14 @@ public object FixturesClientUser_user : RelayFragment<FixturesClientUser_user_Ke
 }"""
     public override val fragment: ReaderFragment by lazy { RelayArtifactJson.parseFragment(nodeJson) }
     public override fun parseData(raw: Map<String, Any?>): FixturesClientUser_user_Data = FixturesClientUser_user_Data_parse(raw)
+
+    /** Registers the `User.greeting` Relay Resolver implementation. */
+    public fun registerGreetingResolver(
+        registry: RelayResolverRegistry,
+        resolver: (dep: FixturesUserGreeting_user_Data?, args: Map<String, Any?>) -> String?,
+    ) {
+        registry.register("User", "greeting") { dep, args ->
+            resolver(dep?.let { raw -> FixturesUserGreeting_user.parseData(raw) }, args)
+        }
+    }
 }

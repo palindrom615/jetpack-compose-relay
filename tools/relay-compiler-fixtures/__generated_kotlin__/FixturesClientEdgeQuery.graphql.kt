@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0920e828f8911345d3007d86681f2c0e>>
+ * @generated SignedSource<<c0b0486b02409a0899e65c3552781e0e>>
  * @lightSyntaxTransform
  */
 
@@ -10,6 +10,7 @@ import io.relaykotlin.runtime.store.DataID
 import io.relaykotlin.runtime.query.RelayArtifactJson
 import io.relaykotlin.runtime.query.RelayQuery
 import io.relaykotlin.runtime.query.RelayVariables
+import io.relaykotlin.runtime.store.RelayResolverRegistry
 
 
 public class FixturesClientEdgeQuery_Variables : RelayVariables<FixturesClientEdgeQuery> {
@@ -72,6 +73,61 @@ public fun FixturesClientEdgeQuery_Data_Viewer_parse(raw: Map<String, Any?>): Fi
     __id = (raw["__id"] as? String) ?: error("Relay fragment spread(s) FixturesClientEdgeUser_user selected but __id is missing in parseData input; pass a reader snapshot (useFragment/useLazyLoadQuery data), not a raw GraphQL response"),
     __fragments = (raw["__fragments"] as? Map<String, Map<String, Any?>>) ?: error("Relay fragment spread(s) FixturesClientEdgeUser_user selected but __fragments is missing in parseData input; pass a reader snapshot, not a raw GraphQL response"),
 )
+
+
+/** Typed Relay Resolver data for GraphQL type `SavedFilter`. Limited to fields selected in this artifact. */
+public data class FixturesClientEdgeQuery_SavedFilter_ResolverData(
+    public val id: String,
+    public val label: String? = null,
+    public val owner: FixturesClientEdgeQuery_User_ResolverData? = null,
+) {
+    public fun toMap(): Map<String, Any?> = buildMap {
+        put("id", id)
+        label?.let { v -> put("label", v) }
+        owner?.let { v -> put("owner", (v).toMap()) }
+    }
+    public companion object {
+        @Suppress("UNCHECKED_CAST")
+        public fun fromMap(raw: Map<String, Any?>): FixturesClientEdgeQuery_SavedFilter_ResolverData = FixturesClientEdgeQuery_SavedFilter_ResolverData(
+            id = (raw["id"] as? String) ?: error("Relay resolver field 'id' was null"),
+            label = raw["label"] as? String,
+            owner = (raw["owner"] as? FixturesClientEdgeQuery_User_ResolverData) ?: (raw["owner"] as? Map<String, Any?>)?.let { FixturesClientEdgeQuery_User_ResolverData.fromMap(it) },
+        )
+    }
+}
+
+/** Typed Relay Resolver data for GraphQL type `User`. Limited to fields selected in this artifact. */
+public data class FixturesClientEdgeQuery_User_ResolverData(
+    public val id: String,
+) {
+    public fun toMap(): Map<String, Any?> = buildMap {
+        put("id", id)
+    }
+    public companion object {
+        @Suppress("UNCHECKED_CAST")
+        public fun fromMap(raw: Map<String, Any?>): FixturesClientEdgeQuery_User_ResolverData = FixturesClientEdgeQuery_User_ResolverData(
+            id = (raw["id"] as? String) ?: error("Relay resolver field 'id' was null"),
+        )
+    }
+}
+
+/** Typed Relay Resolver data for GraphQL type `LocalProfile`. Limited to fields selected in this artifact. */
+public data class FixturesClientEdgeQuery_LocalProfile_ResolverData(
+    public val displayName: String? = null,
+    public val score: Int? = null,
+) {
+    public fun toMap(): Map<String, Any?> = buildMap {
+        displayName?.let { v -> put("displayName", v) }
+        score?.let { v -> put("score", v) }
+    }
+    public companion object {
+        @Suppress("UNCHECKED_CAST")
+        public fun fromMap(raw: Map<String, Any?>): FixturesClientEdgeQuery_LocalProfile_ResolverData = FixturesClientEdgeQuery_LocalProfile_ResolverData(
+            displayName = raw["displayName"] as? String,
+            score = (raw["score"] as? Number)?.toInt(),
+        )
+    }
+}
 
 
 public object FixturesClientEdgeQuery : RelayQuery<FixturesClientEdgeQuery_Data> {
@@ -588,4 +644,78 @@ public object FixturesClientEdgeQuery : RelayQuery<FixturesClientEdgeQuery_Data>
 }"""
     public override val request: ConcreteRequest by lazy { RelayArtifactJson.parseRequest(nodeJson) }
     public override fun parseData(raw: Map<String, Any?>): FixturesClientEdgeQuery_Data = FixturesClientEdgeQuery_Data_parse(raw)
+
+    /** Registers the `Query.savedFilter` Relay Resolver implementation. */
+    public fun registerSavedFilterResolver(
+        registry: RelayResolverRegistry,
+        resolver: (dep: Map<String, Any?>?, args: Map<String, Any?>) -> FixturesClientEdgeQuery_SavedFilter_ResolverData?,
+    ) {
+        registry.register("Query", "savedFilter") { dep, args ->
+            (resolver(dep, args))?.let { mapOf("id" to it.id) }
+        }
+    }
+
+    /** Registers the `SavedFilter` model resolver (strong client type). */
+    public fun registerSavedFilterModelResolver(
+        registry: RelayResolverRegistry,
+        resolver: (id: String) -> FixturesClientEdgeQuery_SavedFilter_ResolverData,
+    ) {
+        registry.register("SavedFilter", "__relay_model_instance") { dep, _ ->
+            resolver(dep?.get("id") as? String ?: error("Model resolver for 'SavedFilter' requires an id"))
+        }
+    }
+
+    /** Registers the `SavedFilter.label` Relay Resolver implementation. */
+    @Suppress("UNCHECKED_CAST")
+    public fun registerLabelResolver(
+        registry: RelayResolverRegistry,
+        resolver: (dep: FixturesClientEdgeQuery_SavedFilter_ResolverData?, args: Map<String, Any?>) -> String?,
+    ) {
+        registry.register("SavedFilter", "label") { dep, args ->
+            resolver((dep?.get("__relay_model_instance") as? FixturesClientEdgeQuery_SavedFilter_ResolverData) ?: (dep?.get("__relay_model_instance") as? Map<String, Any?>)?.let { FixturesClientEdgeQuery_SavedFilter_ResolverData.fromMap(it) }, args)
+        }
+    }
+
+    /** Registers the `SavedFilter.owner` Relay Resolver implementation. */
+    @Suppress("UNCHECKED_CAST")
+    public fun registerOwnerResolver(
+        registry: RelayResolverRegistry,
+        resolver: (dep: FixturesClientEdgeQuery_SavedFilter_ResolverData?, args: Map<String, Any?>) -> FixturesClientEdgeQuery_User_ResolverData?,
+    ) {
+        registry.register("SavedFilter", "owner") { dep, args ->
+            (resolver((dep?.get("__relay_model_instance") as? FixturesClientEdgeQuery_SavedFilter_ResolverData) ?: (dep?.get("__relay_model_instance") as? Map<String, Any?>)?.let { FixturesClientEdgeQuery_SavedFilter_ResolverData.fromMap(it) }, args))?.let { mapOf("id" to it.id) }
+        }
+    }
+
+    /** Registers the `Query.profiles` Relay Resolver implementation. */
+    public fun registerProfilesResolver(
+        registry: RelayResolverRegistry,
+        resolver: (dep: Map<String, Any?>?, args: Map<String, Any?>) -> List<FixturesClientEdgeQuery_LocalProfile_ResolverData?>?,
+    ) {
+        registry.register("Query", "profiles") { dep, args ->
+            resolver(dep, args)
+        }
+    }
+
+    /** Registers the `LocalProfile.displayName` Relay Resolver implementation. */
+    @Suppress("UNCHECKED_CAST")
+    public fun registerDisplayNameResolver(
+        registry: RelayResolverRegistry,
+        resolver: (dep: FixturesClientEdgeQuery_LocalProfile_ResolverData?, args: Map<String, Any?>) -> String?,
+    ) {
+        registry.register("LocalProfile", "displayName") { dep, args ->
+            resolver((dep?.get("__relay_model_instance") as? FixturesClientEdgeQuery_LocalProfile_ResolverData) ?: (dep?.get("__relay_model_instance") as? Map<String, Any?>)?.let { FixturesClientEdgeQuery_LocalProfile_ResolverData.fromMap(it) }, args)
+        }
+    }
+
+    /** Registers the `LocalProfile.score` Relay Resolver implementation. */
+    @Suppress("UNCHECKED_CAST")
+    public fun registerScoreResolver(
+        registry: RelayResolverRegistry,
+        resolver: (dep: FixturesClientEdgeQuery_LocalProfile_ResolverData?, args: Map<String, Any?>) -> Int?,
+    ) {
+        registry.register("LocalProfile", "score") { dep, args ->
+            resolver((dep?.get("__relay_model_instance") as? FixturesClientEdgeQuery_LocalProfile_ResolverData) ?: (dep?.get("__relay_model_instance") as? Map<String, Any?>)?.let { FixturesClientEdgeQuery_LocalProfile_ResolverData.fromMap(it) }, args)
+        }
+    }
 }

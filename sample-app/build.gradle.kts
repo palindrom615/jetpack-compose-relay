@@ -8,7 +8,7 @@
 // output byte-for-byte. Here the committed artifacts are wired into
 // commonMain directly, mirroring the plugin's output-directory wiring.
 // Regenerate them from sample-app/ with the Kotlin compiler fork:
-//   npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1 relay.config.json
+//   npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3 relay.config.json
 // or a locally built fork binary:
 //   "$RELAY_COMPILER_BINARY" relay.config.json
 // (relay.config.json: language kotlin, kotlinPackage

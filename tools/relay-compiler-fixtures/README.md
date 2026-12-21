@@ -80,7 +80,7 @@ against relay-runtime in preflight and executed by runtime tests.
   `regenerate.sh` and preflight.
 - `regenerate.sh` — provenance: `npm ci` + official compiler for the JS
   artifacts, then the fork (`$RELAY_COMPILER_BINARY` or
-  `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`) with
+  `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`) with
   `relay.config.kotlin.json` for the Kotlin artifacts.
 
 ## Regenerating
