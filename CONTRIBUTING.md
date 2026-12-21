@@ -27,9 +27,11 @@ This repository is developed using **Spec-Driven Development (SDD)**.
    gradle-plugin unit / sample demo suites, diffs BCV api dumps for
    all modules against the committed `.api` files, checks api-dump
    ordering and `docs/api-surface.txt`, and verifies fixture/trace
-   regeneration is byte-identical (Kotlin fixture/sample regen only
-   when `RELAY_COMPILER_BINARY` points at a fork binary; skipped with
-   a notice otherwise). It does NOT cover Gradle
+   regeneration is byte-identical (Kotlin fixture/sample regen via
+   `RELAY_COMPILER_BINARY` when set, else the published fork package
+   `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`; no
+   silent skip — missing node/npx fails, explicit opt-out is
+   `PREFLIGHT_SKIP_KOTLIN_REGEN=1`). It does NOT cover Gradle
    build/configuration, TestKit, configuration-cache reuse, compose
    ui-test suites, socket network tests, iOS compile/simulator,
    Android emulator/device, or publish dry-runs — those remain CI-only

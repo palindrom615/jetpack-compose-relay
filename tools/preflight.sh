@@ -23,9 +23,12 @@
 # relay-runtime jvmTest (ForkArtifactsExecutionTest, nodeJson
 # fixtures); generated-code compilation is covered by compiling the
 # committed fixture corpus + sample artifacts against the runtime.
-# Kotlin fixture/sample regeneration byte-identity runs only when
-# RELAY_COMPILER_BINARY points at a fork binary (skipped with a
-# notice otherwise; the npm fork package may be unpublished).
+# Kotlin fixture/sample regeneration byte-identity always runs: via
+# $RELAY_COMPILER_BINARY when set (locally built fork binary), else
+# via npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1 (the
+# published fork package). No silent skip: missing node/npx or a
+# non-executable $RELAY_COMPILER_BINARY fails the step. Explicit
+# opt-out only: PREFLIGHT_SKIP_KOTLIN_REGEN=1.
 #
 # Toolchain: uses $RELAY_TOOLS (default ~/workspace/.tools) for
 # jdk21/kotlinc/jars when present; missing jars are downloaded from
@@ -261,11 +264,29 @@ regen_identity() {
   before="$(git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures sample-app/relay | wc -l)"
   (cd tools/golden-traces && [ -d node_modules ] && node generate-traces.js >/dev/null) &&
   (cd tools/relay-compiler-fixtures && [ -x node_modules/.bin/relay-compiler ] && ./node_modules/.bin/relay-compiler >/dev/null) || return 1
-  if [ -n "${RELAY_COMPILER_BINARY:-}" ] && [ -x "${RELAY_COMPILER_BINARY:-}" ]; then
-    (cd tools/relay-compiler-fixtures && "$RELAY_COMPILER_BINARY" relay.config.kotlin.json >/dev/null) &&
-    (cd sample-app && "$RELAY_COMPILER_BINARY" relay.config.json >/dev/null) || return 1
+  # Kotlin regen: $RELAY_COMPILER_BINARY wins; default is the
+  # published fork package via npx. Never silently skip.
+  local -a kotlin_compiler
+  if [ "${PREFLIGHT_SKIP_KOTLIN_REGEN:-}" = 1 ]; then
+    echo "  skip Kotlin fixture/sample regen identity: PREFLIGHT_SKIP_KOTLIN_REGEN=1 (explicit opt-out)"
+    kotlin_compiler=()
+  elif [ -n "${RELAY_COMPILER_BINARY:-}" ]; then
+    if [ ! -x "$RELAY_COMPILER_BINARY" ]; then
+      echo "FAIL Kotlin regen: RELAY_COMPILER_BINARY=$RELAY_COMPILER_BINARY is not executable"
+      return 1
+    fi
+    kotlin_compiler=("$RELAY_COMPILER_BINARY")
   else
-    echo "  skip Kotlin fixture/sample regen identity: RELAY_COMPILER_BINARY unset or not executable (fork binary unavailable; npm package may be unpublished)"
+    if ! command -v node >/dev/null 2>&1 || ! command -v npx >/dev/null 2>&1; then
+      echo "FAIL Kotlin regen: node/npx not found on PATH (needed for npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1); install Node.js, set RELAY_COMPILER_BINARY to a fork binary, or opt out explicitly with PREFLIGHT_SKIP_KOTLIN_REGEN=1"
+      return 1
+    fi
+    kotlin_compiler=(npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1)
+  fi
+  if [ "${#kotlin_compiler[@]}" -gt 0 ]; then
+    echo "  Kotlin regen via: ${kotlin_compiler[*]}"
+    (cd tools/relay-compiler-fixtures && "${kotlin_compiler[@]}" relay.config.kotlin.json >/dev/null) &&
+    (cd sample-app && "${kotlin_compiler[@]}" relay.config.json >/dev/null) || return 1
   fi
   after="$(git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures sample-app/relay | wc -l)"
   [ "$before" = "$after" ] || { git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures sample-app/relay; return 1; }

@@ -349,9 +349,12 @@ tools/relay-compiler-fixtures/regenerate.sh
 #         (or npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1 ...)
 ```
 
-Preflight compile-checks the Kotlin corpus against the runtime and,
-when `RELAY_COMPILER_BINARY` is set, verifies Kotlin fixture/sample
-regeneration is byte-identical (skipped with a notice otherwise).
+Preflight compile-checks the Kotlin corpus against the runtime and
+verifies Kotlin fixture/sample regeneration is byte-identical, via
+`RELAY_COMPILER_BINARY` when set and otherwise via the published
+fork package (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`).
+There is no silent skip: missing node/npx fails the step; the only
+opt-out is explicit `PREFLIGHT_SKIP_KOTLIN_REGEN=1`.
 Runtime execution tests (`ForkArtifactsExecutionTest`) run the
 fixture operations through the store from committed `nodeJson`
 fixtures (`relay-runtime/src/jvmTest/resources/node-json`).
