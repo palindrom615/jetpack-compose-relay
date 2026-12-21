@@ -11,6 +11,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import platform.Foundation.HTTPBody
+import platform.Foundation.HTTPMethod
 import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSHTTPURLResponse
@@ -20,8 +22,12 @@ import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLSession
 import platform.Foundation.NSURLSessionDataDelegateProtocol
 import platform.Foundation.NSURLSessionDataTask
+import platform.Foundation.NSURLSessionResponseAllow
 import platform.Foundation.NSURLSessionResponseDisposition
 import platform.Foundation.NSURLSessionTask
+import platform.Foundation.create
+import platform.Foundation.dataTaskWithRequest
+import platform.Foundation.setValue
 import platform.darwin.NSObject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -150,7 +156,7 @@ public class IosHttpTransport(
         if (bodyBytes != null) {
             mutable.HTTPBody = bodyBytes.toNSData()
         }
-        requestTimeoutMs?.let { mutable.timeoutInterval = it / 1_000.0 }
+        requestTimeoutMs?.let { mutable.setTimeoutInterval(it / 1_000.0) }
         return mutable
     }
 
@@ -176,9 +182,7 @@ public class IosHttpTransport(
             completionHandler: (NSURLSessionResponseDisposition) -> Unit,
         ) {
             deliverHead(didReceiveResponse, null)
-            completionHandler(
-                NSURLSessionResponseDisposition.NSURLSessionResponseAllow,
-            )
+            completionHandler(NSURLSessionResponseAllow)
         }
 
         override fun URLSession(

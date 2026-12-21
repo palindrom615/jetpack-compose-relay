@@ -7,8 +7,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLSession
-import platform.Foundation.NSURLSessionWebSocketCloseCode
+import platform.Foundation.NSURLSessionWebSocketCloseCodeInvalid
+import platform.Foundation.NSURLSessionWebSocketCloseCodeNormalClosure
 import platform.Foundation.NSURLSessionWebSocketMessage
+import platform.Foundation.setValue
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -54,10 +56,8 @@ public class IosWebSocketConnector(
                         if (selfClosed) {
                             incomingChannel.close()
                         } else {
-                            val code = task.closeCode.value.toInt()
-                            if (code != NSURLSessionWebSocketCloseCode
-                                    .NSURLSessionWebSocketCloseCodeInvalid.value.toInt()
-                            ) {
+                            val code = task.closeCode.toInt()
+                            if (code != NSURLSessionWebSocketCloseCodeInvalid.toInt()) {
                                 incomingChannel.close(
                                     WebSocketClosedException(
                                         code,
@@ -104,8 +104,7 @@ public class IosWebSocketConnector(
             override suspend fun close() {
                 selfClosed = true
                 task.cancelWithCloseCode(
-                    NSURLSessionWebSocketCloseCode
-                        .NSURLSessionWebSocketCloseCodeNormalClosure,
+                    NSURLSessionWebSocketCloseCodeNormalClosure,
                     reason = null,
                 )
                 incomingChannel.close()

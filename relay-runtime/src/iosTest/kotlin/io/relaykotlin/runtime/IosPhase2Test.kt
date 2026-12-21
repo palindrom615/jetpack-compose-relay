@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package io.relaykotlin.runtime
 
 import io.relaykotlin.runtime.network.IosHttpTransport
