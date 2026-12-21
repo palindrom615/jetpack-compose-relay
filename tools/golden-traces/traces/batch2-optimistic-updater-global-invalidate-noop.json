@@ -1,0 +1,1838 @@
+{
+  "scenario": "batch2-optimistic-updater-global-invalidate-noop",
+  "description": "invalidateStore inside optimisticUpdater is a no-op: retained query stays available during and after",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteMutationWithGlobalInvalidation-test.js",
+    "test": "global invalidation is a no-op if called during optimistic update"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "retain",
+        "id": "r1",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": true,
+          "searchText": "x"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": true,
+          "searchText": "x"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u0",
+              "name": "Viewer",
+              "bio": "hello",
+              "avatarUrl": "https://example.com/a128.png"
+            },
+            "node": {
+              "__typename": "User",
+              "id": "u1",
+              "name": "Node User",
+              "bio": "node bio",
+              "__isActor": "User"
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Search User"
+              }
+            ],
+            "featuredPosts": [
+              {
+                "id": "p10",
+                "title": "Featured"
+              }
+            ],
+            "post": {
+              "id": "p11",
+              "title": "Card Post",
+              "status": "DRAFT",
+              "createdAt": null,
+              "tags": [],
+              "author": {
+                "id": "u0",
+                "name": "Viewer"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": [
+              {
+                "__fragments": [
+                  "FixturesFeatured_posts"
+                ],
+                "__id": "p10"
+              }
+            ],
+            "node": {
+              "id": "u1",
+              "name": "Node User"
+            },
+            "post": {
+              "__fragments": [
+                "FixturesPostCard_post"
+              ],
+              "__id": "p11"
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Search User"
+              }
+            ],
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u0",
+              "id": "u0"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesFeedQuery",
+        "variables": {
+          "count": 2,
+          "cursor": null
+        },
+        "payload": {
+          "data": {
+            "feed": {
+              "edges": [
+                {
+                  "node": {
+                    "__typename": "Post",
+                    "id": "p1",
+                    "title": "First",
+                    "status": "PUBLISHED",
+                    "createdAt": null,
+                    "tags": [],
+                    "author": null
+                  },
+                  "cursor": "c1"
+                },
+                {
+                  "node": {
+                    "__typename": "Post",
+                    "id": "p2",
+                    "title": "Second",
+                    "status": "PUBLISHED",
+                    "createdAt": null,
+                    "tags": [],
+                    "author": null
+                  },
+                  "cursor": "c2"
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": true,
+                "endCursor": "c2"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 2,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "__fragments": [
+              "FixturesFeed_query"
+            ],
+            "__id": "client:root"
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "feed",
+        "artifact": "FixturesFeed_query",
+        "recordId": "client:root",
+        "variables": {
+          "count": 2
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 2,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginMutation",
+        "id": "m1",
+        "artifact": "FixturesCreatePostMutation",
+        "variables": {
+          "input": {
+            "title": "Alpha",
+            "clientMutationId": "m1"
+          },
+          "connections": [
+            "client:root:__FixturesFeed_feed_connection"
+          ]
+        },
+        "optimisticResponse": {
+          "createPost": {
+            "postEdge": {
+              "node": {
+                "id": "client:temp-a",
+                "title": "Alpha (optimistic)",
+                "status": "DRAFT"
+              },
+              "cursor": null
+            },
+            "post": {
+              "id": "client:temp-a",
+              "title": "Alpha (optimistic)"
+            },
+            "clientMutationId": "m1"
+          }
+        },
+        "optimisticUpdaterOps": [
+          {
+            "op": "invalidateStore"
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m1",
+            "post": {
+              "__ref": "client:temp-a"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 3,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "client:temp-a": {
+            "__id": "client:temp-a",
+            "__typename": "Post",
+            "id": "client:temp-a",
+            "status": "DRAFT",
+            "title": "Alpha (optimistic)"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": null,
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "client:temp-a",
+                      "__typename": "Post",
+                      "id": "client:temp-a",
+                      "title": "Alpha (optimistic)"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "feed"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": true,
+          "searchText": "x"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m1",
+            "post": {
+              "__ref": "client:temp-a"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 3,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "client:temp-a": {
+            "__id": "client:temp-a",
+            "__typename": "Post",
+            "id": "client:temp-a",
+            "status": "DRAFT",
+            "title": "Alpha (optimistic)"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": null,
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "client:temp-a",
+                      "__typename": "Post",
+                      "id": "client:temp-a",
+                      "title": "Alpha (optimistic)"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "resolveMutation",
+        "id": "m1",
+        "payload": {
+          "data": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "p5",
+                  "title": "Alpha",
+                  "status": "PUBLISHED"
+                },
+                "cursor": "c5"
+              },
+              "post": {
+                "id": "p5",
+                "title": "Alpha"
+              },
+              "clientMutationId": "m1"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m1",
+            "post": {
+              "__ref": "p5"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 3,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "p5": {
+            "__id": "p5",
+            "__typename": "Post",
+            "id": "p5",
+            "status": "PUBLISHED",
+            "title": "Alpha"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": "c5",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p5",
+                      "__typename": "Post",
+                      "id": "p5",
+                      "title": "Alpha"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "feed"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "createPost": {
+              "clientMutationId": "m1",
+              "post": {
+                "id": "p5",
+                "title": "Alpha"
+              },
+              "postEdge": {
+                "cursor": "c5",
+                "node": {
+                  "id": "p5",
+                  "status": "PUBLISHED",
+                  "title": "Alpha"
+                }
+              }
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": true,
+          "searchText": "x"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m1",
+            "post": {
+              "__ref": "p5"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 3,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "p5": {
+            "__id": "p5",
+            "__typename": "Post",
+            "id": "p5",
+            "status": "PUBLISHED",
+            "title": "Alpha"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "bio": "hello",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Node User"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": "c5",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p5",
+                      "__typename": "Post",
+                      "id": "p5",
+                      "title": "Alpha"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

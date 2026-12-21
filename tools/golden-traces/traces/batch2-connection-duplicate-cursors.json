@@ -1,0 +1,596 @@
+{
+  "scenario": "batch2-connection-duplicate-cursors",
+  "description": "Forward page whose new edge reuses an existing cursor for a different node: edge still added",
+  "upstream": {
+    "file": "packages/relay-runtime/handlers/connection/__tests__/ConnectionHandler-test.js",
+    "test": "adds edges with duplicate cursors"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesFeedQuery",
+        "variables": {
+          "count": 2,
+          "cursor": null
+        },
+        "payload": {
+          "data": {
+            "feed": {
+              "edges": [
+                {
+                  "node": {
+                    "__typename": "Post",
+                    "id": "p1",
+                    "title": "First",
+                    "status": "PUBLISHED",
+                    "createdAt": null,
+                    "tags": [],
+                    "author": null
+                  },
+                  "cursor": "c1"
+                },
+                {
+                  "node": {
+                    "__typename": "Post",
+                    "id": "p2",
+                    "title": "Second",
+                    "status": "PUBLISHED",
+                    "createdAt": null,
+                    "tags": [],
+                    "author": null
+                  },
+                  "cursor": "c2"
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": true,
+                "endCursor": "c2"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 2,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "__fragments": [
+              "FixturesFeed_query"
+            ],
+            "__id": "client:root"
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "feed",
+        "artifact": "FixturesFeed_query",
+        "recordId": "client:root",
+        "variables": {
+          "count": 2
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 2,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesFeedPaginationQuery",
+        "variables": {
+          "count": 1,
+          "cursor": "c2"
+        },
+        "payload": {
+          "data": {
+            "feed": {
+              "edges": [
+                {
+                  "node": {
+                    "__typename": "Post",
+                    "id": "p3",
+                    "title": "Third",
+                    "status": "PUBLISHED",
+                    "createdAt": null,
+                    "tags": [],
+                    "author": null
+                  },
+                  "cursor": "c2"
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "c2"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(after:\"c2\",first:1)": {
+              "__ref": "client:root:feed(after:\"c2\",first:1)"
+            },
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 3,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p3"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": false,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(after:\"c2\",first:1)": {
+            "__id": "client:root:feed(after:\"c2\",first:1)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(after:\"c2\",first:1):edges:0"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(after:\"c2\",first:1):pageInfo"
+            }
+          },
+          "client:root:feed(after:\"c2\",first:1):edges:0": {
+            "__id": "client:root:feed(after:\"c2\",first:1):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p3"
+            }
+          },
+          "client:root:feed(after:\"c2\",first:1):pageInfo": {
+            "__id": "client:root:feed(after:\"c2\",first:1):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": false
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "p3": {
+            "__id": "p3",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p3",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Third"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p3",
+                      "__typename": "Post",
+                      "id": "p3",
+                      "title": "Third"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": false
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "feed"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "__fragments": [
+              "FixturesFeed_query"
+            ],
+            "__id": "client:root"
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

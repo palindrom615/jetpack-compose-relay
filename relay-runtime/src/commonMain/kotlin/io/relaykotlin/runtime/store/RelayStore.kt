@@ -317,11 +317,34 @@ public class RelayStore(
         for (layer in optimisticUpdates) {
             val overlay = OverlayRecordSource(source)
             layer.update.apply(RecordSourceProxy(overlay))
+            dropOptimisticInvalidationMarks(source, overlay)
             layer.deltaKeys = overlay.deltaEntries().keys
             source = overlay
         }
         optimisticCache = source
         return source
+    }
+
+    /**
+     * Invalidating during an optimistic update is a no-op (relay-runtime
+     * RelayPublishQueue._applyUpdates never reads the invalidation IDs
+     * marked by optimistic updaters; the proxy's invalidateStore is
+     * likewise unwired for optimistic layers). Drop marks the layer
+     * added, preserving a mark the underlying record already carried.
+     * Golden-trace batch2.
+     */
+    private fun dropOptimisticInvalidationMarks(
+        underlying: RecordSource,
+        overlay: OverlayRecordSource,
+    ) {
+        for ((id, record) in overlay.deltaEntries()) {
+            if (record != null &&
+                record.fields.containsKey(INVALIDATED_AT_KEY) &&
+                underlying.get(id)?.getScalar(INVALIDATED_AT_KEY) != true
+            ) {
+                record.fields.remove(INVALIDATED_AT_KEY)
+            }
+        }
     }
 
     /** Drops the cached optimistic overlay; next read rebuilds it once. */
@@ -370,8 +393,8 @@ public class RelayStore(
 
     /**
      * Marks every record published so far as stale: [check] returns
-     * [Availability.STALE] (not [Availability.MISSING]) for operations whose
-     * data is present until each seen record is republished. Records
+     * [Availability.STALE] (ahead of [Availability.MISSING], matching
+     * relay-runtime) until each seen record is republished. Records
      * published after this call are fresh. Does not delete any data and does
      * not notify subscribers, matching relay-runtime: mounted queries do not
      * refetch solely because of invalidation; the next fetch-policy
@@ -794,9 +817,12 @@ public class RelayStore(
                 seenRecords = seenRecords,
             ) || missing
         }
-        if (missing) {
-            return Availability.MISSING
-        }
+        // Stale takes precedence over missing (relay-runtime
+        // RelayModernStore.check returns stale for a global invalidation
+        // newer than the operation write before running DataChecker, and
+        // getAvailabilityStatus checks record invalidation before the
+        // missing status): an invalidated operation refetches either way,
+        // and reporting missing would misstate why. Golden-trace batch2.
         for (id in seenRecords) {
             val rec = source.get(id)
             if (rec?.getScalar(INVALIDATED_AT_KEY) == true) {
@@ -808,6 +834,9 @@ public class RelayStore(
                     return Availability.STALE
                 }
             }
+        }
+        if (missing) {
+            return Availability.MISSING
         }
         return Availability.AVAILABLE
     }
@@ -1512,6 +1541,7 @@ public class RelayStore(
             val previousSource = currentSource()
             val candidate = OverlayRecordSource(previousSource)
             update.apply(RecordSourceProxy(candidate))
+            dropOptimisticInvalidationMarks(previousSource, candidate)
             val delta = candidate.deltaEntries()
             val layer = OptimisticLayer(update, delta.keys)
             optimisticUpdates.add(layer)

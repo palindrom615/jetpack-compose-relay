@@ -11,6 +11,7 @@ import io.relaykotlin.runtime.query.ReaderFragment
 import io.relaykotlin.runtime.query.RelayResult
 import io.relaykotlin.runtime.query.RelayArtifactJson
 import io.relaykotlin.runtime.store.Disposable
+import io.relaykotlin.runtime.store.RecordSourceProxy
 import io.relaykotlin.runtime.store.OperationDescriptor
 import io.relaykotlin.runtime.store.ROOT_ID
 import io.relaykotlin.runtime.store.RecordValue
@@ -126,7 +127,10 @@ class GoldenTraceReplayTest {
             network = network,
             // Mirror generate-traces.js: gcReleaseBufferSize 0 for
             // deterministic GC traces (library default is now 10).
-            store = io.relaykotlin.runtime.store.RelayStore(gcReleaseBufferSize = 0),
+            store = io.relaykotlin.runtime.store.RelayStore(
+                gcReleaseBufferSize = trace["storeOptions"]?.jsonObject
+                    ?.get("gcReleaseBufferSize")?.jsonPrimitive?.content?.toInt() ?: 0,
+            ),
             relayResolvers = io.relaykotlin.runtime.store.RelayResolverRegistry()
                 .register("User", "greeting", io.relaykotlin.runtime.store.RelayResolverFunction { dep, _ ->
                     // Mirrors the JS fixture resolver in FixturesClient.js.
@@ -179,6 +183,7 @@ class GoldenTraceReplayTest {
         val notifications = mutableSetOf<String>()
         val retained = mutableMapOf<String, Disposable>()
         val pending = mutableMapOf<String, PendingMutation>()
+        val gcHolds = mutableMapOf<String, Disposable>()
 
         val steps = trace.getValue("steps").jsonArray
         for ((index, stepElement) in steps.withIndex()) {
@@ -204,7 +209,19 @@ class GoldenTraceReplayTest {
                     fetchHandler = { _, _ -> payload }
                     try {
                         val response = if (request.params.operationKind.name == "MUTATION") {
-                            env.executeMutation(request, variables)
+                            env.executeMutation(
+                                request, variables,
+                                optimisticResponse = action["optimisticResponse"]
+                                    ?.toKotlinValue() as Map<String, Any?>?,
+                                optimisticUpdater = action["optimisticUpdaterOps"]?.let { ops ->
+                                    { proxy: RecordSourceProxy -> applyLocalOps(proxy, ops.jsonArray) }
+                                },
+                                updater = action["updaterOps"]?.let { ops ->
+                                    { proxy: RecordSourceProxy, _: Map<String, Any?>? ->
+                                        applyLocalOps(proxy, ops.jsonArray)
+                                    }
+                                },
+                            )
                         } else {
                             env.execute(request, variables)
                         }
@@ -239,8 +256,16 @@ class GoldenTraceReplayTest {
                             response = env.executeMutation(
                                 request = request,
                                 variables = variables,
-                                optimisticResponse = action.getValue("optimisticResponse")
-                                    .toKotlinValue() as Map<String, Any?>,
+                                optimisticResponse = action["optimisticResponse"]
+                                    ?.toKotlinValue() as Map<String, Any?>?,
+                                optimisticUpdater = action["optimisticUpdaterOps"]?.let { ops ->
+                                    { proxy: RecordSourceProxy -> applyLocalOps(proxy, ops.jsonArray) }
+                                },
+                                updater = action["updaterOps"]?.let { ops ->
+                                    { proxy: RecordSourceProxy, _: Map<String, Any?>? ->
+                                        applyLocalOps(proxy, ops.jsonArray)
+                                    }
+                                },
                             )
                         } catch (t: Throwable) {
                             failure = t
@@ -303,29 +328,7 @@ class GoldenTraceReplayTest {
                 }
                 "unsubscribe" -> subscriptions.remove(action.str("id"))?.dispose()
                 "localUpdate" -> env.commitUpdate { proxy ->
-                    for (opElement in action.getValue("ops").jsonArray) {
-                        val op = opElement.jsonObject
-                        when (op.str("op")) {
-                            "setValue" -> proxy.get(op.str("recordId"))
-                                ?.setValue(op["value"]?.toKotlinValue(), op.str("field"))
-                            "createRecord" -> {
-                                val record = proxy.create(op.str("recordId"), op.str("recordType"))
-                                op["fields"]?.jsonObject?.forEach { (field, value) ->
-                                    record.setValue(value.toKotlinValue(), field)
-                                }
-                            }
-                            "setLinkedRecord" -> {
-                                val target = op["targetId"]?.takeUnless { it is JsonNull }
-                                    ?.jsonPrimitive?.content?.let { proxy.get(it) }
-                                proxy.get(op.str("recordId"))
-                                    ?.setLinkedRecord(target, op.str("field"))
-                            }
-                            "deleteRecord" -> proxy.delete(op.str("recordId"))
-                            "invalidateRecord" -> proxy.get(op.str("recordId"))?.invalidateRecord()
-                            "invalidateStore" -> proxy.invalidateStore()
-                            else -> error("unknown local op ${op.str("op")}")
-                        }
-                    }
+                    applyLocalOps(proxy, action.getValue("ops").jsonArray)
                 }
                 "connectionOps" -> env.commitUpdate { proxy ->
                     for (opElement in action.getValue("ops").jsonArray) {
@@ -375,7 +378,20 @@ class GoldenTraceReplayTest {
                     )
                 }
                 "release" -> retained.remove(action.str("id"))?.dispose()
-                "gc" -> env.store.gc()
+                // Generator gc step is scheduleGC(): an outstanding
+                // holdGC defers it. Manual Kotlin gc() runs immediately
+                // by design, so the replay models the scheduler deferral.
+                "gc" -> if (gcHolds.isEmpty()) env.store.gc()
+                // Batch2 vocabulary: disposing a pending mutation cancels
+                // it (optimistic layer rolls back, no result delivered);
+                // explicit GC holds pause collection across gc steps.
+                "disposeMutation" -> {
+                    val mutation = pending.remove(action.str("id"))
+                    mutation?.job?.cancel()
+                    mutation?.job?.join()
+                }
+                "holdGC" -> gcHolds[action.str("id")] = env.store.holdGC()
+                "releaseGCHold" -> gcHolds.remove(action.str("id"))?.dispose()
                 else -> fail("unknown action type $type")
             }
 
@@ -424,6 +440,32 @@ class GoldenTraceReplayTest {
             }
         }
         return failures
+    }
+
+    private fun applyLocalOps(proxy: RecordSourceProxy, ops: JsonArray) {
+        for (opElement in ops) {
+            val op = opElement.jsonObject
+            when (op.str("op")) {
+                "setValue" -> proxy.get(op.str("recordId"))
+                    ?.setValue(op["value"]?.toKotlinValue(), op.str("field"))
+                "createRecord" -> {
+                    val record = proxy.create(op.str("recordId"), op.str("recordType"))
+                    op["fields"]?.jsonObject?.forEach { (field, value) ->
+                        record.setValue(value.toKotlinValue(), field)
+                    }
+                }
+                "setLinkedRecord" -> {
+                    val target = op["targetId"]?.takeUnless { it is JsonNull }
+                        ?.jsonPrimitive?.content?.let { proxy.get(it) }
+                    proxy.get(op.str("recordId"))
+                        ?.setLinkedRecord(target, op.str("field"))
+                }
+                "deleteRecord" -> proxy.delete(op.str("recordId"))
+                "invalidateRecord" -> proxy.get(op.str("recordId"))?.invalidateRecord()
+                "invalidateStore" -> proxy.invalidateStore()
+                else -> error("unknown local op ${op.str("op")}")
+            }
+        }
     }
 
     private class PendingMutation(

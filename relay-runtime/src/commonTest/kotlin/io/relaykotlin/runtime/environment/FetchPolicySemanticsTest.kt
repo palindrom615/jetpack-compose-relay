@@ -143,14 +143,17 @@ class FetchPolicySemanticsTest {
     }
 
     @Test
-    fun invalidateRecordOnMissingRecordIsNoOpAndMissingBeatsStale() = runTest {
+    fun invalidateRecordOnMissingRecordIsNoOpAndStaleBeatsMissing() = runTest {
         val f = Fixture()
         f.env.store.invalidateRecord("nope")
         assertEquals(Availability.MISSING, f.env.store.check(f.operation))
         fetchQuery(f.env, userQuery, fetchPolicy = FetchPolicy.NETWORK_ONLY)
         f.env.store.invalidateStore()
-        // An operation selecting a field that was never fetched is MISSING,
-        // even though the records it does see are also stale.
+        // Stale beats missing (golden-trace batch2): relay-runtime
+        // RelayModernStore.check returns stale for a global invalidation
+        // newer than the operation write before running DataChecker, so
+        // an operation selecting a never-fetched field is STALE, not
+        // MISSING, once the store has been globally invalidated.
         val widerOp = OperationDescriptor(
             userQuery.request.copy(
                 fragment = userQuery.request.fragment.copy(
@@ -166,7 +169,7 @@ class FetchPolicySemanticsTest {
                 ),
             ),
         )
-        assertEquals(Availability.MISSING, f.env.store.check(widerOp))
+        assertEquals(Availability.STALE, f.env.store.check(widerOp))
     }
 
     @Test

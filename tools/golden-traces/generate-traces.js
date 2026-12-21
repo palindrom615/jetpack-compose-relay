@@ -161,7 +161,9 @@ async function runScenario(scenario) {
     (params, variables) => fetchHandler(params, variables),
     (params, variables) => subscribeHandler(params, variables),
   );
-  const store = new Store(new RecordSource(), {gcReleaseBufferSize: 0});
+  const store = new Store(new RecordSource(), {
+    gcReleaseBufferSize: scenario.storeOptions?.gcReleaseBufferSize ?? 0,
+  });
   const env = new Environment({network, store});
   let gcHold = store.holdGC();
 
@@ -170,6 +172,7 @@ async function runScenario(scenario) {
   const notifications = new Set();
   const retained = new Map();
   const pendingMutations = new Map();
+  const gcHolds = new Map(); // batch2: explicit holdGC steps
   // Dummy owner for fragment selectors (variables come from __fragments).
   const owner = createOperationDescriptor(
     getRequest(artifact('FixturesFeedQuery')),
@@ -232,6 +235,23 @@ async function runScenario(scenario) {
             commitMutation(env, {
               mutation: node,
               variables: action.variables,
+              ...(action.optimisticResponse
+                ? {optimisticResponse: structuredClone(action.optimisticResponse)}
+                : {}),
+              ...(action.optimisticUpdaterOps
+                ? {
+                    optimisticUpdater: storeProxy => {
+                      for (const op of action.optimisticUpdaterOps) applyLocalOp(storeProxy, op);
+                    },
+                  }
+                : {}),
+              ...(action.updaterOps
+                ? {
+                    updater: storeProxy => {
+                      for (const op of action.updaterOps) applyLocalOp(storeProxy, op);
+                    },
+                  }
+                : {}),
               onCompleted: (response, errors) => {
                 if (errors?.length) error = {messages: errors.map(e => e.message)};
                 result = {
@@ -276,11 +296,28 @@ async function runScenario(scenario) {
             resolveNetwork = resolve;
             rejectNetwork = reject;
           });
+        let disposable;
         const done = new Promise(resolve => {
-          commitMutation(env, {
+          disposable = commitMutation(env, {
             mutation: artifact(action.artifact),
             variables: action.variables,
-            optimisticResponse: structuredClone(action.optimisticResponse),
+            ...(action.optimisticResponse
+              ? {optimisticResponse: structuredClone(action.optimisticResponse)}
+              : {}),
+            ...(action.optimisticUpdaterOps
+              ? {
+                  optimisticUpdater: storeProxy => {
+                    for (const op of action.optimisticUpdaterOps) applyLocalOp(storeProxy, op);
+                  },
+                }
+              : {}),
+            ...(action.updaterOps
+              ? {
+                  updater: storeProxy => {
+                    for (const op of action.updaterOps) applyLocalOp(storeProxy, op);
+                  },
+                }
+              : {}),
             onCompleted: (response, errors) => {
               resolve({
                 error: errors?.length ? {messages: errors.map(e => e.message)} : null,
@@ -293,7 +330,7 @@ async function runScenario(scenario) {
             onError: e => resolve({error: {messages: [e.message]}, result: null}),
           });
         });
-        pendingMutations.set(action.id, {resolveNetwork, rejectNetwork, done});
+        pendingMutations.set(action.id, {resolveNetwork, rejectNetwork, done, disposable});
         break;
       }
       case 'resolveMutation': {
@@ -401,6 +438,24 @@ async function runScenario(scenario) {
         gcHold = store.holdGC();
         break;
       }
+      case 'disposeMutation': {
+        // Batch2: unsubscribing a pending mutation reverts its
+        // optimistic layer; onCompleted/onError never fire.
+        const pending = pendingMutations.get(action.id);
+        pending?.disposable?.dispose();
+        pendingMutations.delete(action.id);
+        await sleep(10);
+        break;
+      }
+      case 'holdGC': {
+        gcHolds.set(action.id, store.holdGC());
+        break;
+      }
+      case 'releaseGCHold': {
+        gcHolds.get(action.id)?.dispose();
+        gcHolds.delete(action.id);
+        break;
+      }
       default:
         throw new Error(`unknown action type ${action.type}`);
     }
@@ -426,6 +481,7 @@ async function runScenario(scenario) {
     ...(scenario.knownDivergence
       ? {knownDivergence: scenario.knownDivergence}
       : {}),
+    ...(scenario.storeOptions ? {storeOptions: scenario.storeOptions} : {}),
     relayRuntimeVersion: require('relay-runtime/package.json').version,
     artifacts: 'tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)',
     steps,

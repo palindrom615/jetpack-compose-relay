@@ -128,3 +128,30 @@ deliberately diverges carry a `knownDivergence` marker with reason and
 allow-patterns: replay tolerates only those diffs and fails if the
 divergence stops reproducing. See the pilot entry in
 `docs/parity-fix-loop.md` for cost and the recorded divergences.
+
+## Batch 2 (2026-12-21): next 30 upstream-extracted scenarios
+
+30 `batch2-*` scenarios (60 total) in the pilot's recommended order:
+connection (9: duplicate-node page, duplicate cursors, null cursors,
+endCursor from pageInfo, pageInfo defaults, null server record, nested
+User.posts pagination, insertEdgeAfter variants, deleteNode missing),
+optimistic/publish-queue (8: updater-only revert, global/local
+invalidation inside optimisticUpdater as no-op, dispose reverts, rebase
+same value, rollback after updater commit, @deleteRecord success,
+partial-data GraphQL errors), GC/retain (7: retain/release, partial
+cleanup, re-retain after dispose, holdGC pause, release-buffer
+eviction, deleted-record notify, retained connection pagination), and
+check/invalidation (6: missing-then-available, global invalidation
+before write, updater invalidation after payload, refetch missing,
+other operation unaffected, global invalidation with missing data).
+Vocabulary extensions (both generator and replay): `disposeMutation`,
+`holdGC`/`releaseGCHold`, `optimisticUpdaterOps`/`updaterOps` on
+`beginMutation` and mutation `execute` (optimisticResponse now
+optional), and scenario-level `storeOptions.gcReleaseBufferSize`
+(carried into the trace). The nested-connection scenario needed
+`FixturesUserPostsQuery`/`FixturesUserPostsPaginationQuery` nodeJson
+fixtures, extracted from the committed fork Kotlin artifacts like the
+existing ones. Two real parity bugs were found and fixed TDD (see the
+batch-2 entry in `docs/parity-fix-loop.md`); one scenario carries a
+`knownDivergence` marker for the deliberate GC subscriber-rooting
+deviation.

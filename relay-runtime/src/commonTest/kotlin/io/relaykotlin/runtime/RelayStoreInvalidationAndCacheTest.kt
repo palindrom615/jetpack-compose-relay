@@ -10,6 +10,7 @@ import io.relaykotlin.runtime.query.ReaderSelection
 import io.relaykotlin.runtime.query.RequestParameters
 import io.relaykotlin.runtime.store.Availability
 import io.relaykotlin.runtime.store.OperationDescriptor
+import io.relaykotlin.runtime.store.OptimisticUpdate
 import io.relaykotlin.runtime.store.ROOT_ID
 import io.relaykotlin.runtime.store.ROOT_TYPE
 import io.relaykotlin.runtime.store.Record
@@ -80,6 +81,61 @@ class RelayStoreInvalidationAndCacheTest {
                 ),
             ),
         )
+        assertEquals(Availability.AVAILABLE, store.check(op))
+    }
+
+    // Golden-trace batch2 (2026-12-21): relay-runtime check() returns
+    // STALE ahead of MISSING when the store was globally invalidated
+    // after (or before) the operation was written, and when a reachable
+    // record was invalidated, even if some data is also missing
+    // (RelayModernStore.check / getAvailabilityStatus precedence).
+    @Test
+    fun globalInvalidationBeforeWriteChecksStaleNotMissing() {
+        val store = RelayStore()
+        val op = userOp()
+        store.invalidateStore()
+        assertEquals(Availability.STALE, store.check(op))
+    }
+
+    @Test
+    fun invalidationWithMissingDataChecksStaleNotMissing() {
+        val store = RelayStore()
+        // user linked record present but its `name` field absent: missing.
+        store.publish(
+            RecordSource(
+                mapOf(
+                    ROOT_ID to Record(ROOT_ID, ROOT_TYPE, mutableMapOf("user" to RecordValue.LinkedRecordRef("u1"))),
+                    "u1" to Record("u1", "User", mutableMapOf("id" to RecordValue.ScalarValue("u1"))),
+                ),
+            ),
+        )
+        val op = userOp()
+        assertEquals(Availability.MISSING, store.check(op))
+        store.invalidateStore()
+        assertEquals(Availability.STALE, store.check(op))
+    }
+
+    // Golden-trace batch2: invalidateRecord inside an optimistic updater
+    // is a no-op (RelayPublishQueue._applyUpdates drops invalidation IDs
+    // marked during optimistic updates), matching invalidateStore.
+    @Test
+    fun invalidateRecordInOptimisticUpdaterIsNoOp() {
+        val store = RelayStore()
+        store.publish(
+            RecordSource(
+                mapOf(
+                    ROOT_ID to Record(ROOT_ID, ROOT_TYPE, mutableMapOf("user" to RecordValue.LinkedRecordRef("u1"))),
+                    "u1" to Record("u1", "User", mutableMapOf("name" to RecordValue.ScalarValue("Alice"))),
+                ),
+            ),
+        )
+        val op = userOp()
+        assertEquals(Availability.AVAILABLE, store.check(op))
+        val optimistic = store.applyOptimisticUpdate(
+            OptimisticUpdate { proxy -> proxy.get("u1")?.invalidateRecord() },
+        )
+        assertEquals(Availability.AVAILABLE, store.check(op))
+        optimistic.dispose()
         assertEquals(Availability.AVAILABLE, store.check(op))
     }
 

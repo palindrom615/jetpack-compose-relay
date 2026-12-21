@@ -1977,3 +1977,81 @@ current artifacts), `__invalidated_at` dropped from store dump
 - Recommendation: scale selectively by area (connection, optimistic/
   publish-queue, GC/retain, check/invalidation next), 30-50 scenarios
   per batch, rather than attempting full-corpus extraction.
+
+## Golden-trace batch 2 — next 30 upstream scenarios (2026-12-21)
+
+30 `batch2-*` scenarios extracted in the pilot's recommended order
+(60 total), each with `upstream` file+test metadata: connection 9
+(duplicate-node page dedupe, duplicate cursors, null cursors, endCursor
+from pageInfo, pageInfo defaults, null server record deletes handle,
+nested User.posts pagination, insertEdgeAfter cursor variants +
+insertEdgeBefore no-cursor, deleteNode missing/existing/again),
+optimistic/publish-queue 8 (updater-only revert, global/local
+invalidation inside optimisticUpdater, dispose reverts, rebase same
+value across two optimistic updaters, rollback after updater commit,
+@deleteRecord success, partial-data GraphQL errors), GC/retain 7
+(retain/release, partial cleanup with two operations, re-retain after
+dispose, holdGC pause, release-buffer eviction at
+`gcReleaseBufferSize: 1`, deleted-record notify, retained connection
+pagination), check/invalidation 6 (missing-then-available, global
+invalidation before write, updater invalidation after payload, refetch
+missing, other operation unaffected, global invalidation with missing
+data). Vocabulary extensions in both generator and Kotlin replay:
+`disposeMutation` (JS disposable dispose / Kotlin job cancel),
+`holdGC`/`releaseGCHold` (replay models scheduleGC deferral; manual
+Kotlin `gc()` still runs immediately by design),
+`optimisticUpdaterOps`/`updaterOps` on `beginMutation` and mutation
+`execute` with `optimisticResponse` now optional, and scenario-level
+`storeOptions.gcReleaseBufferSize` carried into the trace. Nested
+connection needed `FixturesUserPostsQuery` +
+`FixturesUserPostsPaginationQuery` nodeJson fixtures, extracted from
+the committed fork Kotlin artifacts by the documented procedure; no
+new GraphQL shapes. Non-vacuity was checked against the JS traces
+before replay: 4 scenarios initially did not exercise their assertion
+(nested pagination payload shape, pageInfo-defaults pagination skipped
+on null endCursor, optimistic-invalidation check reading the appended
+edge's missing fields, refetch-missing defeated by absent-field
+preservation) and were redesigned; one planned scenario
+(stale-record-unreachable checks missing) does not reproduce with the
+fixture artifacts (JS reports stale) and was replaced.
+
+- [x] 29/30 replay green after fixes; 23/30 green outright on first
+  replay. Two real parity bugs found and fixed TDD (regression tests
+  in `RelayStoreInvalidationAndCacheTest` first, red: 3 new tests +
+  golden replay failing; green: runtime suite 415/415):
+  (1) `check()` returned MISSING ahead of STALE — relay-runtime
+  returns stale for a global invalidation newer than the operation
+  write before running DataChecker, and record invalidation likewise
+  precedes missing (`getAvailabilityStatus`). `checkAvailabilityLocked`
+  now evaluates staleness first; the one existing test encoding the
+  opposite policy (`missingBeatsStale`) was updated to upstream
+  semantics. (2) `invalidateRecord` inside an optimistic updater
+  marked the record stale during the optimistic layer — relay-runtime
+  drops invalidation IDs marked during optimistic updates
+  (`RelayPublishQueue._applyUpdates`), as it does `invalidateStore`.
+  Optimistic overlays now drop invalidation marks the layer added
+  (both the apply-time candidate and rebuild paths), preserving marks
+  the base record already carried.
+- [~] 1 knownDivergence: `batch2-gc-deleted-record-notify` — Kotlin GC
+  roots the active subscriber's seen records (item 18 deliberate),
+  keeping the deleted record's tombstone so the snapshot stays
+  `isMissingData: false` after GC; JS sweeps it and reports missing.
+  Same cause as the pilot GC-subscriber-rooting divergence; store
+  contents match. Marker tolerates only
+  `snapshots.card.isMissingData` and fails if it stops reproducing.
+- Cost: ~21min wall total including two TDD fix cycles and three
+  `preflight --changed` runs (~100s each, kotlinc recompile of the
+  runtime dominates); scenario authoring+generation itself was
+  scripted helpers reusing fixture artifacts, JS generation of all 60
+  traces ~1s. Marginal rate stays ~0.7min/scenario at this batch size
+  when no new GraphQL shapes are needed; divergence triage was 3
+  causes per 30 (2 fixable bugs, 1 known deviation).
+- Next batch recommendation: reader/normalizer area next
+  (RelayReader/RelayResponseNormalizer/DataChecker upstream tests:
+  aliased fields, plural linked fields, inline-fragment type
+  refinement edges, @catch/@required variants, absent/null field
+  handling), then subscription/execute area; connection and
+  optimistic/publish-queue are now comparatively saturated at the
+  store level. Remaining known divergences unchanged from pilot
+  (unretained-check epoch model, @required THROW, unknown-cursor
+  orphan edges, GC subscriber rooting).
