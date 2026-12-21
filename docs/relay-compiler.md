@@ -85,15 +85,18 @@ Entry points:
   (`clientSchemaFiles.from(...)` replaces `schemaExtensions` wholesale);
   `relay.readRelayConfig.set(false)` disables auto-read. JSON configs
   are parsed fully (invalid JSON fails fast with guidance). JS configs
-  (loop7) are evaluated with node — the same thing relay-compiler does
-  with them, and node is already a prerequisite of the default `npx`
-  compiler command — in a child process with a 10s timeout, reading
-  back only the auto-read fields, so dynamic values (variables,
-  spreads, `path.join(__dirname, ...)`, function calls, `process.env`)
-  resolve exactly as the compiler sees them. By default evaluation
-  happens only while `relay.runRelayCompiler` is true (the compiler
-  executes the config itself then); `relay.evaluateJsRelayConfig`
-  set to `true`/`false` forces/forbids it. If node is missing, the
+  (loop7) are never executed by default: only plain string/array
+  literals are extracted and dynamic values are skipped with a
+  warning. With the explicit opt-in
+  `relay.evaluateJsRelayConfig.set(true)`, the config is evaluated
+  with node — the same thing relay-compiler does with it — in a child
+  process with a 10s timeout, reading back only the auto-read fields,
+  so dynamic values (variables, spreads, `path.join(__dirname, ...)`,
+  function calls, `process.env`) resolve exactly as the compiler sees
+  them. Evaluation happens when the auto-read conventions resolve for
+  a relay task; the plugin never resolves them during configuration,
+  so `help`/`clean`/IDE sync do not execute the config either way.
+  If node is missing, the
   config throws, or evaluation times out, auto-read falls back to
   plain string/array literal extraction with a warning naming the
   failure; with evaluation off, dynamic values are skipped with a

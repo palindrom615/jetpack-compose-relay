@@ -4,10 +4,12 @@ import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.logging.Logging
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
 import java.io.File
 import java.io.Serializable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -38,6 +40,30 @@ internal data class RelayConfigValues(
 ) : Serializable
 
 /**
+ * Surfaces [RelayConfigValues.warnings] when the auto-read conventions
+ * are first resolved (task-graph / input snapshotting for a relay
+ * task), instead of resolving the value source in `afterEvaluate`.
+ * Resolving during configuration made `help`/`clean`/IDE sync read —
+ * and, with JS evaluation enabled, execute — `relay.config.js` for
+ * builds that never run a relay task (loop7 review). The plugin only
+ * ever queries the conventions through lazy provider transforms, so
+ * warning emission rides those transforms; [logOnce] deduplicates
+ * across the several convention providers (and repeated resolutions
+ * in one daemon) by config path + warning text.
+ */
+internal object RelayConfigWarnings {
+    private val logged: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun logOnce(values: RelayConfigValues) {
+        if (values.warnings.isEmpty()) return
+        val key = values.configFilePath + "\n" + values.warnings.joinToString("\n")
+        if (!logged.add(key)) return
+        val logger = Logging.getLogger(RelayConfigWarnings::class.java)
+        values.warnings.forEach { warning -> logger.warn(warning) }
+    }
+}
+
+/**
  * Reads the relay config as a Gradle [ValueSource] so the configuration
  * cache tracks it: editing/creating/removing the config file changes
  * [obtain]'s result and invalidates a stored configuration instead of
@@ -58,21 +84,23 @@ internal abstract class RelayConfigValueSource :
         val enabled: Property<Boolean>
 
         /**
-         * `relay.evaluateJsRelayConfig`: true = always evaluate a JS
-         * config with node, false = literal extraction only, unset =
-         * evaluate only when [runRelayCompiler] is on (the compiler
-         * executes the config itself then, so evaluation adds no new
-         * code-execution surface).
+         * `relay.evaluateJsRelayConfig`: explicit opt-in only. True =
+         * evaluate a JS config with node when the auto-read conventions
+         * are resolved (i.e. for a relay task, never during
+         * configuration of unrelated tasks such as `help`/`clean` or
+         * IDE sync); false/unset = never execute the config, literal
+         * extraction only. There is deliberately no
+         * "evaluate when the compiler runs" default: the value source
+         * is resolved while snapshotting task inputs, before the
+         * compiler task's `onlyIf`/up-to-date state is known, so such
+         * a default would execute the config for builds that never run
+         * relay-compiler (loop7 review).
          */
         val evaluateJsConfig: Property<Boolean>
-
-        /** `relay.runRelayCompiler`; gates the unset-[evaluateJsConfig] default. */
-        val runRelayCompiler: Property<Boolean>
     }
 
     private fun shouldEvaluateJs(): Boolean =
-        parameters.evaluateJsConfig.orNull
-            ?: parameters.runRelayCompiler.getOrElse(true)
+        parameters.evaluateJsConfig.getOrElse(false)
 
     override fun obtain(): RelayConfigValues? {
         if (!parameters.enabled.getOrElse(true)) return null
@@ -99,11 +127,10 @@ internal abstract class RelayConfigValueSource :
  * - `relay.config.json` and the `relay` key of `package.json`: parsed
  *   fully as JSON. Invalid JSON fails fast (relay-compiler would reject
  *   it too), with the `readRelayConfig` opt-out named in the message.
- * - `relay.config.js` / `.cjs` / `.mjs` (loop7): when evaluation is
- *   enabled (see `relay.evaluateJsRelayConfig`; by default only while
- *   `runRelayCompiler` is on, since relay-compiler executes the config
- *   itself and node is already a prerequisite of the default `npx`
- *   compiler command), the config is loaded once with node — the same
+ * - `relay.config.js` / `.cjs` / `.mjs` (loop7): only when evaluation
+ *   is explicitly opted into (`relay.evaluateJsRelayConfig.set(true)`;
+ *   unset/false never executes the config), the config is loaded once
+ *   with node — the same
  *   thing relay-compiler does — in a child process with a timeout, and
  *   only the five auto-read fields are read back as JSON. Dynamic
  *   values (variables, spreads, `path.join(__dirname, ...)`, function

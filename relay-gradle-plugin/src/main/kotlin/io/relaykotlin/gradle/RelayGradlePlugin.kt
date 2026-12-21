@@ -111,8 +111,15 @@ public class RelayGradlePlugin : Plugin<Project> {
      * configuration cache tracks it — editing the config invalidates a
      * stored configuration instead of reusing stale conventions. The
      * transform lambdas below capture nothing (configuration-cache
-     * serializable). Returns the discovered `relay.config.*` file (not
-     * a `package.json` `relay` key) for explicit compiler invocation.
+     * serializable). Nothing here resolves the value source during
+     * configuration: `help`/`clean`/IDE sync must not read — let alone
+     * execute, with JS evaluation opted in — `relay.config.js` for a
+     * build that runs no relay task (loop7 review). Non-fatal auto-read
+     * warnings therefore surface from the convention transforms
+     * themselves, when a relay task first resolves them
+     * ([RelayConfigWarnings.logOnce] deduplicates). Returns the
+     * discovered `relay.config.*` file (not a `package.json` `relay`
+     * key) for explicit compiler invocation.
      */
     private fun wireRelayConfigConventions(
         project: Project,
@@ -123,37 +130,32 @@ public class RelayGradlePlugin : Plugin<Project> {
             spec.parameters.workingDirectory.set(extension.compilerWorkingDirectory)
             spec.parameters.enabled.set(extension.readRelayConfig)
             spec.parameters.evaluateJsConfig.set(extension.evaluateJsRelayConfig)
-            spec.parameters.runRelayCompiler.set(extension.runRelayCompiler)
         }
         extension.schemaFile.convention(
             project.layout.file(
-                configValues.map { values -> values.schemaPath?.let(::File) },
+                configValues.map { values ->
+                    RelayConfigWarnings.logOnce(values)
+                    values.schemaPath?.let(::File)
+                },
             ),
         )
         extension.artifactDirectory.convention(
             project.layout.dir(
-                configValues.map { values -> values.artifactDirectoryPath?.let(::File) },
+                configValues.map { values ->
+                    RelayConfigWarnings.logOnce(values)
+                    values.artifactDirectoryPath?.let(::File)
+                },
             ).orElse(project.layout.projectDirectory.dir("__generated__")),
         )
         extension.clientSchemaFiles.convention(
-            configValues.map { values -> values.schemaExtensionPaths.map(::File) }
-                .orElse(emptyList()),
+            configValues.map { values ->
+                RelayConfigWarnings.logOnce(values)
+                values.schemaExtensionPaths.map(::File)
+            }.orElse(emptyList()),
         )
-        // Surface non-fatal auto-read warnings (dynamic JS values,
-        // multi-project config) once per configuration. Querying the
-        // value source here does not break configuration-cache tracking:
-        // the value source result is what Gradle records and re-checks.
-        project.afterEvaluate {
-            // Do not fail here: an invalid config must only fail builds
-            // that actually resolve the relay conventions/tasks, not
-            // `help`/`clean`. The parse error re-surfaces when the
-            // convention providers above are queried for a relay task.
-            runCatching { configValues.orNull }.getOrNull()?.warnings?.forEach { warning ->
-                project.logger.warn(warning)
-            }
-        }
         return project.layout.file(
             configValues.map { values ->
+                RelayConfigWarnings.logOnce(values)
                 if (values.fromPackageJson) null else File(values.configFilePath)
             },
         )

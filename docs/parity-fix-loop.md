@@ -1682,17 +1682,21 @@ in sibling worktrees; this section records only L6-3/L6-6.
   object is the selection). Real-fixture assertions added.
 - [x] L7-3 relay.config JS dynamic values: evaluated via node child process
   (dynamic import; CJS/ESM/function export), gated by
-  `relay.evaluateJsRelayConfig` (default: only when runRelayCompiler),
+  `relay.evaluateJsRelayConfig` (explicit opt-in only since the loop7
+  review fix below; originally defaulted to runRelayCompiler),
   10s timeout, literal-extraction fallback with warning on any failure.
 - [x] L7-4 Typed entrypoint disposables: `EntryPointPreloadScope` +
   `typedRelayEntryPoint` factory auto-own handles started in preload;
   explicit disposables still merged with identity dedup.
-- [~] L7-5 iOS transport/persistence phase 2: `IosHttpTransport`
+- [x] L7-5 iOS transport/persistence phase 2: `IosHttpTransport`
   (NSURLSession, streaming delegate), `IosWebSocketConnector`
   (NSURLSessionWebSocketTask; connect returns after resume, handshake
   failure surfaces on first incoming), `IosRelayNetwork.create`,
-  iOS `FileRecordSourceStorage`. Implemented; NOT compiled/run in this
-  Linux VM — macOS CI is the proof, interop signatures may need fixes.
+  iOS `FileRecordSourceStorage`. Initially not compiled in the Linux
+  VM; Foundation interop fixed in `4d5f53f`, after which macOS CI
+  passed iOS compile + `iosSimulatorArm64Test` + iOS-inclusive
+  `publishToMavenLocal` dry-run (user-verified CI at `4d5f53f`:
+  build-and-test, ios, and Android Emulator Verification all success).
 - [~] L7-6 Android cancellation: `AndroidHttpTransport` closes response
   stream on cancel (not only disconnect), unit tests with fake
   HttpURLConnection 4/4, OkHttp cancellation tests shared jvm+android
@@ -1703,3 +1707,30 @@ in sibling worktrees; this section records only L6-3/L6-6.
   RelayConfigParserTest 16/16, Android cancellation 4/4, OkHttp
   cancellation 3/3, check-api-order OK (8 dumps), api-surface regenerated.
   Gradle/apiCheck/TestKit/iOS compile = CI proof, unrun here.
+
+## Loop 7 review fixes (2026-12-21, review of `44f1597..4d5f53f`)
+
+- [x] L7R-1 [Medium] JS relay.config no longer evaluated at
+  configuration time: `wireRelayConfigConventions` no longer resolves
+  the value source in `afterEvaluate` (warnings surface from the
+  convention transforms when a relay task resolves them, deduplicated
+  by `RelayConfigWarnings`), and JS evaluation is explicit opt-in
+  only (`relay.evaluateJsRelayConfig.set(true)`; unset/false = literal
+  extraction, the `runRelayCompiler`-gated default is removed).
+  `help`/`clean`/IDE sync therefore never execute `relay.config.js`.
+  TestKit regression test `jsRelayConfigEvaluatedOnlyOnExplicitOptIn`
+  (marker-file side effect; help + default task run do not execute,
+  opt-in does) — CI proof, Gradle blocked in VM.
+- [x] L7R-2 [Low] `:relay-network-okhttp` hierarchy-template warning:
+  explicit `jvmAndroidMain`/`jvmAndroidTest` dependsOn edges declared
+  intentional via module-local
+  `kotlin.mpp.applyDefaultHierarchyTemplate=false`
+  (`relay-network-okhttp/gradle.properties`); other modules keep the
+  default template. Configure-warning absence is CI proof.
+- [x] L7R-3 [Low] L7-5 marked `[x]` with `4d5f53f` macOS CI evidence
+  (above); README/CHANGELOG iOS phase 2 wording aligned.
+- [x] L7R-4 [Info] CHANGELOG 0.2.0 gains a top "Breaking changes"
+  section (OkHttp removal + migration, DELIVER default, mutation
+  unmount policy) pointing at the detailed entries.
+- Not done: squashing the seven `loop7: remove moved file` commits —
+  rewriting pushed `main` history was not authorized.

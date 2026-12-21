@@ -31,9 +31,10 @@ relay {
     // relay.config.json/.js (or the package.json `relay` key), searched
     // upward from the project directory. Explicit values here override
     // the config; readRelayConfig.set(false) disables auto-read. JS
-    // configs are evaluated with node (like relay-compiler itself does)
-    // so dynamic values resolve; evaluateJsRelayConfig.set(false)
-    // restricts auto-read to string/array literals.
+    // configs are not executed by default (string/array literals
+    // only); evaluateJsRelayConfig.set(true) opts into evaluating
+    // them with node (like relay-compiler itself does) so dynamic
+    // values resolve.
     // Default primary path: invoke the official Meta relay-compiler
     // (`npx --yes relay-compiler@21.0.1`) before Kotlin codegen.
     // Requires Node.js + relay.config.json. Set runRelayCompiler.set(false)

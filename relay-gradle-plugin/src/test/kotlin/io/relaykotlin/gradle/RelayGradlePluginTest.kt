@@ -759,4 +759,105 @@ class RelayGradlePluginTest {
         writeBuild("readRelayConfig.set(false)")
         assertFalse(build().contains("val status: Status"))
     }
+
+    /**
+     * Loop7 review: a JS relay config must not be executed during
+     * configuration (`help`/`clean`/IDE sync) or by default at all —
+     * node evaluation is explicit opt-in via
+     * `relay.evaluateJsRelayConfig.set(true)`, and even then only when
+     * the auto-read conventions resolve for a relay task. The config
+     * below leaves a marker file as a side effect of being executed
+     * and computes `schema` dynamically, so execution is observable
+     * and literal extraction cannot resolve the schema path.
+     */
+    @Test
+    fun jsRelayConfigEvaluatedOnlyOnExplicitOptIn(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"js-config-app\"")
+        File(projectDir, "schema.graphql").writeText(
+            "enum Status { ACTIVE INACTIVE }\ntype User { id: ID! status: Status! }\n",
+        )
+        File(projectDir, "relay.config.js").writeText(
+            """
+            require("fs").writeFileSync(
+              require("path").join(__dirname, "evaluated.txt"), "evaluated");
+            module.exports = {
+              schema: require("path").join(__dirname, "schema.graphql"),
+              artifactDirectory: "./__generated__",
+            };
+            """.trimIndent(),
+        )
+        val generatedDir = File(projectDir, "__generated__").apply { mkdirs() }
+        File(generatedDir, "UserBadge_user.graphql.js").writeText(
+            """
+            "use strict";
+            var node = {
+              "kind": "Fragment", "name": "UserBadge_user", "type": "User",
+              "argumentDefinitions": [],
+              "selections": [
+                { "kind": "ScalarField", "name": "status", "alias": null, "args": null, "storageKey": null }
+              ]
+            };
+            module.exports = node;
+            """.trimIndent(),
+        )
+        fun writeBuild(extraRelayDsl: String) {
+            File(projectDir, "build.gradle.kts").writeText(
+                """
+                plugins {
+                    id("io.relaykotlin")
+                }
+                relay {
+                    packageName.set("com.jsconfig.relay")
+                    $extraRelayDsl
+                }
+                """.trimIndent(),
+            )
+        }
+        fun run(vararg args: String) = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments(*args, "--stacktrace")
+            .build()
+        val marker = File(projectDir, "evaluated.txt")
+        val generated = File(
+            projectDir,
+            "build/generated/source/relay/kotlin/com/jsconfig/relay/UserBadge_user.kt",
+        )
+
+        // Configuration only, all defaults (runRelayCompiler=true):
+        // the config must not execute.
+        writeBuild("")
+        run("help")
+        assertFalse(marker.exists(), "relay.config.js executed during `help`")
+
+        // Relay task without opt-in: literal extraction only, dynamic
+        // schema skipped with a warning, config still not executed.
+        writeBuild("runRelayCompiler.set(false)")
+        val literalResult = run("generateRelayKotlin")
+        assertEquals(TaskOutcome.SUCCESS, literalResult.task(":generateRelayKotlin")?.outcome)
+        assertFalse(marker.exists(), "relay.config.js executed without opt-in")
+        assertFalse(generated.readText().contains("val status: Status"))
+        assertTrue(literalResult.output.contains("evaluateJsRelayConfig"))
+
+        // Explicit opt-in: evaluated when the relay task resolves the
+        // conventions, dynamic schema resolves. Skips where node is
+        // absent (evaluation would fall back to literal extraction).
+        val nodeAvailable = try {
+            ProcessBuilder("node", "--version").redirectErrorStream(true).start()
+                .waitFor() == 0
+        } catch (e: Exception) {
+            false
+        }
+        if (!nodeAvailable) return
+        writeBuild(
+            """
+            runRelayCompiler.set(false)
+            evaluateJsRelayConfig.set(true)
+            """.trimIndent(),
+        )
+        val evaluatedResult = run("generateRelayKotlin")
+        assertEquals(TaskOutcome.SUCCESS, evaluatedResult.task(":generateRelayKotlin")?.outcome)
+        assertTrue(marker.exists(), "relay.config.js not executed after opt-in")
+        assertTrue(generated.readText().contains("val status: Status"))
+    }
 }

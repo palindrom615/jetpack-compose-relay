@@ -95,14 +95,18 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
      * `process.env` — resolve exactly as relay-compiler sees them,
      * instead of only plain literals being extracted.
      *
-     * Unset (default): evaluate only while [runRelayCompiler] is true.
-     * relay-compiler executes the config itself in that case and node
-     * is already a prerequisite of the default `npx` compiler command,
-     * so evaluation adds no new code-execution surface; with
-     * pre-generated artifacts (`runRelayCompiler.set(false)`) the
-     * config is not executed unless this is set to true explicitly.
-     * Set to false to never execute the config (literal extraction
-     * only). Evaluation runs in a child process with a 10s timeout;
+     * Explicit opt-in only: unset (default) or false never executes
+     * the config — only plain string/array literals are extracted and
+     * dynamic values are skipped with a warning naming this property.
+     * Set to true to evaluate with node when the auto-read conventions
+     * are resolved for a relay task; the plugin never resolves them
+     * during configuration, so `help`/`clean`/IDE sync do not execute
+     * the config either way. (There is no "evaluate while
+     * [runRelayCompiler] is true" default: conventions resolve while
+     * snapshotting task inputs, before the compiler task's
+     * `onlyIf`/up-to-date state is known, so that default would run
+     * the config for builds that never invoke relay-compiler.)
+     * Evaluation runs in a child process with a 10s timeout;
      * if node is missing, the config throws, or it times out, auto-read
      * falls back to literal extraction with a warning — the build does
      * not fail. Files/environment the config reads are not tracked by

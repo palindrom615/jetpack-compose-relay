@@ -29,7 +29,10 @@ kotlin {
     sourceSets {
         // Shared JVM+Android sources: OkHttp and the java.* APIs used
         // here exist on both targets, so one implementation serves
-        // both variants (no expect/actual needed).
+        // both variants (no expect/actual needed). The explicit
+        // dependsOn edges below are the intended structure; the
+        // default hierarchy template is disabled for this module in
+        // gradle.properties so configure does not warn about it.
         val jvmAndroidMain by creating {
             dependsOn(commonMain.get())
             dependencies {
