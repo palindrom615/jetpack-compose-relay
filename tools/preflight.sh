@@ -286,6 +286,7 @@ regen_identity() {
   if [ "${#kotlin_compiler[@]}" -gt 0 ]; then
     echo "  Kotlin regen via: ${kotlin_compiler[*]}"
     (cd tools/relay-compiler-fixtures && "${kotlin_compiler[@]}" relay.config.kotlin.json >/dev/null) &&
+    (cd tools/relay-compiler-fixtures/persisted && "${kotlin_compiler[@]}" relay.config.json >/dev/null) &&
     (cd sample-app && "${kotlin_compiler[@]}" relay.config.json >/dev/null) || return 1
   fi
   after="$(git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures sample-app/relay | wc -l)"

@@ -150,6 +150,17 @@ public abstract class GenerateRelayKotlinTask : DefaultTask() {
     @get:Internal
     public abstract val mergedConfigFile: RegularFileProperty
 
+    /**
+     * Local `persistConfig.file` manifest (convention: auto-read from
+     * the relay config; explicit DSL wins). Tracked as a compiler
+     * input through `compilerInputs`, hence @Internal here like the
+     * other path properties. Created as `{}` before the compiler runs
+     * when missing — relay-compiler rejects a local persistConfig
+     * whose file does not exist yet.
+     */
+    @get:Internal
+    public abstract val persistedQueryManifestFile: RegularFileProperty
+
     @get:Input
     public abstract val compilerTimeoutSeconds: Property<Long>
 
@@ -242,6 +253,14 @@ public abstract class GenerateRelayKotlinTask : DefaultTask() {
         // to outDir), validated JS config (compiler writes to its
         // artifactDirectory, then sync), or synthesized JSON.
         var syncFrom: File? = null
+        // Local persistConfig manifest the compiler will read/rewrite,
+        // derived from the config itself (so it works even with
+        // readRelayConfig=false); an explicit
+        // relay.persistedQueryManifestFile DSL value overrides the
+        // config path for JSON configs. Null for remote persistConfig
+        // (documents are POSTed, no file) or none.
+        var persistManifest: File? = null
+        val explicitManifest = persistedQueryManifestFile.orNull?.asFile
         val effectiveConfig: File = when {
             configFile == null -> {
                 if (schema == null) {
@@ -275,12 +294,21 @@ public abstract class GenerateRelayKotlinTask : DefaultTask() {
                 if (userConfig["projects"] is Map<*, *>) {
                     throw RelayMergedConfig.multiProjectError(configFile.path)
                 }
+                val configDir = configFile.absoluteFile.parentFile
+                val persist = userConfig["persistConfig"] as? Map<*, *>
+                persistManifest = when {
+                    persist == null -> null
+                    persist["file"] is String -> explicitManifest
+                        ?: File(configDir, persist["file"] as String).canonicalFile
+                    else -> null // remote persistConfig: no manifest file
+                }
                 writeMergedConfig(
                     RelayMergedConfig.mergeJsonConfig(
                         userConfig,
-                        configFile.absoluteFile.parentFile,
+                        configDir,
                         pkg,
                         outDir,
+                        persistManifestOverride = persistManifest,
                     ),
                 )
             }
@@ -293,9 +321,42 @@ public abstract class GenerateRelayKotlinTask : DefaultTask() {
                     throw RelayMergedConfig.multiProjectError(configFile.path)
                 }
                 syncFrom = RelayMergedConfig.validateJsConfig(values, pkg)
+                // JS configs cannot be merged, so an explicit DSL
+                // manifest path cannot redirect the compiler; it must
+                // match the config's persistConfig.file.
+                persistManifest = values.persistManifestPath?.let(::File)
+                if (explicitManifest != null && persistManifest != null &&
+                    explicitManifest.canonicalFile != persistManifest.canonicalFile
+                ) {
+                    throw GradleException(
+                        "Relay-Kotlin: relay.persistedQueryManifestFile " +
+                            "(${explicitManifest.path}) does not match " +
+                            "persistConfig.file in ${configFile.path} " +
+                            "(${persistManifest.path}); JS relay configs " +
+                            "cannot be merged, so the compiler would write " +
+                            "the manifest to the config path. Align the two, " +
+                            "or convert the config to relay.config.json.",
+                    )
+                }
                 configFile
             }
         }
+
+        if (explicitManifest != null && persistManifest == null) {
+            logger.warn(
+                "Relay-Kotlin: relay.persistedQueryManifestFile is set " +
+                    "(${explicitManifest.path}) but the relay config declares " +
+                    "no local persistConfig.file, so the compiler will not " +
+                    "write a persisted query manifest. Add " +
+                    "persistConfig: { file: \"./persisted-queries.json\" } to " +
+                    "the relay config, or unset the DSL property.",
+            )
+        }
+        // relay-compiler rejects a local persistConfig whose manifest
+        // file does not exist yet; create the empty manifest it then
+        // fills (and fail fast on a corrupt one it would silently
+        // discard).
+        persistManifest?.let { RelayPersistManifestFile.ensure(it) }
 
         val command = RelayCompilerProcess.resolveCommand(
             compilerBinary.orNull?.asFile,
@@ -578,6 +639,63 @@ internal object RelayCompilerProcess {
             )
         }
         return Result(fullCommand, text)
+    }
+}
+
+/**
+ * Local `persistConfig.file` manifest preparation, extracted for unit
+ * tests. relay-compiler rejects a local persistConfig whose manifest
+ * file does not exist yet (config validation), so a missing manifest
+ * is created as the empty id -> text object `{}` for the compiler to
+ * fill. An existing manifest must already be that JSON object shape:
+ * the compiler's local persister silently discards an unparseable
+ * manifest (`unwrap_or_default`), losing every persisted id, so a
+ * corrupt file fails fast here instead. An empty file is normalized
+ * to `{}` (the compiler treats it as an empty map).
+ */
+internal object RelayPersistManifestFile {
+
+    fun ensure(manifest: File) {
+        if (!manifest.exists()) {
+            manifest.parentFile?.mkdirs()
+            manifest.writeText("{}\n")
+            return
+        }
+        val text = manifest.readText()
+        if (text.isBlank()) {
+            manifest.writeText("{}\n")
+            return
+        }
+        val parsed = try {
+            JsonParser(text).parse()
+        } catch (e: IllegalArgumentException) {
+            throw GradleException(
+                "Relay-Kotlin: persisted query manifest ${manifest.path} is " +
+                    "not valid JSON (${e.message}). relay-compiler would " +
+                    "silently discard it and re-persist every operation " +
+                    "under fresh ids; fix the file (a JSON object mapping " +
+                    "persisted id -> operation text), restore it from " +
+                    "version control, or delete it to start over.",
+                e,
+            )
+        }
+        val entries = parsed as? Map<*, *> ?: throw GradleException(
+            "Relay-Kotlin: persisted query manifest ${manifest.path} must " +
+                "be a JSON object mapping persisted id -> operation text " +
+                "(the relay-compiler persistConfig file format). Fix the " +
+                "file, restore it from version control, or delete it to " +
+                "start over.",
+        )
+        for ((id, value) in entries) {
+            if (value !is String) {
+                throw GradleException(
+                    "Relay-Kotlin: persisted query manifest ${manifest.path} " +
+                        "entry \"$id\" does not map to an operation text " +
+                        "string. Fix the file, restore it from version " +
+                        "control, or delete it to start over.",
+                )
+            }
+        }
     }
 }
 

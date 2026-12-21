@@ -2056,6 +2056,39 @@ fixture artifacts (JS reports stale) and was replaced.
   (unretained-check epoch model, @required THROW, unknown-cursor
   orphan edges, GC subscriber rooting).
 
+## Persisted query manifest consumption (2026-12-21)
+
+- [x] `persistConfig` consumed as-is (format verified against the
+  fork compiler source read-only + real
+  `@palindrom615/relay-compiler@21.0.1-kotlin.1` runs): local
+  `{ file, algorithm: MD5|SHA1|SHA256, include_query_text }` writes
+  the manifest as a JSON object mapping persisted id -> operation
+  text (sorted keys, pretty, trailing newline); artifacts carry
+  `params.id` with `params.text = null` unless `include_query_text`.
+  Remote `{ url, params, headers, concurrency, includeQueryText }`
+  POSTs `text` + params and writes no file. Missing local manifest
+  file makes the compiler reject the config; a corrupt one is
+  silently discarded by its local persister.
+- [x] Plugin: `persistConfig` auto-read (JSON, JS literals, node
+  evaluation), relative manifest path rebased against the config
+  directory in the merged config (previously resolved against the
+  compiler working directory), manifest created as `{}` when missing
+  and validated fail-fast when corrupt, tracked as a compiler-task
+  input, `relay.persistedQueryManifestFile` override (JS configs must
+  match). Runtime: `PersistedQueryManifest.parse/of/resolve` +
+  `persistedQueryManifest` on codec/HTTP/WS/builder/OkHttp/iOS
+  factories; text-only -> `doc_id`, id-only -> recovered text for
+  `ID_AND_QUERY`/APQ retry, unknown falls back unchanged. APQ
+  SHA-256 (loop6) unchanged.
+- [x] TDD: red first (runtime + plugin suites failed to compile on
+  the new API), green after: runtime 424/424 (9 new manifest tests
+  against the real compiler-generated fixture at
+  `tools/relay-compiler-fixtures/persisted/`, manifest byte-identical,
+  regeneration checked in preflight), gradle-plugin unit 46/46
+  (7 new), okhttp 8/8. BCV dumps + api-surface regenerated.
+- [~] CI-only: TestKit end-to-end plugin run with persistConfig,
+  configuration-cache reuse with the manifest input, iOS compile of
+  the new factory parameter, Gradle apiCheck.
 ## Golden-trace batch 3 — reader/normalizer & subscription/execute (2026-12-21)
 
 30 `batch3-*` scenarios extracted from upstream relay-runtime v21.0.1

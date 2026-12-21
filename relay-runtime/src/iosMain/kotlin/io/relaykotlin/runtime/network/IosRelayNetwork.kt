@@ -45,6 +45,8 @@ public object IosRelayNetwork {
         authRefresh: (suspend () -> Unit)? = null,
         /** Opt-in 429/5xx retry; null (default) disables it. */
         retryPolicy: HttpRetryPolicy? = null,
+        /** relay-compiler persisted query manifest; see [PersistedQueryManifest]. */
+        persistedQueryManifest: PersistedQueryManifest? = null,
     ): Network {
         val httpNet = HttpGraphQLNetwork.create(
             url = url,
@@ -58,6 +60,7 @@ public object IosRelayNetwork {
             incrementalMultipart = true,
             authRefresh = authRefresh,
             retryPolicy = retryPolicy,
+            persistedQueryManifest = persistedQueryManifest,
         )
         val subFn = wsUrl?.let {
             GraphQLWsSubscriptionClient(
@@ -66,6 +69,7 @@ public object IosRelayNetwork {
                 headers = headers,
                 headerProvider = headerProvider,
                 persistedQueryMode = persistedQueryMode,
+                persistedQueryManifest = persistedQueryManifest,
                 connectionParams = connectionParams,
                 connectionParamsProvider = connectionParamsProvider,
                 connectionAckTimeoutMs = connectionAckTimeoutMs,

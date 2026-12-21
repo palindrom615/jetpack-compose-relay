@@ -44,6 +44,22 @@ internal data class RelayConfigValues(
     val srcPath: String?,
     val language: String?,
     val kotlinPackage: String?,
+    /**
+     * Local `persistConfig.file` (persisted query manifest, id -> text
+     * JSON object the compiler reads and rewrites), absolute; null for
+     * remote `persistConfig` or none. The compiler rejects a local
+     * persistConfig whose file does not exist yet, so the task creates
+     * the empty manifest before invoking it.
+     */
+    val persistManifestPath: String? = null,
+    /** Remote `persistConfig.url`; null for local persistConfig or none. */
+    val persistRemoteUrl: String? = null,
+    /**
+     * `persistConfig.include_query_text` (local) / `includeQueryText`
+     * (remote): whether artifacts keep `params.text` next to the
+     * persisted `params.id`. Null when no persistConfig is declared.
+     */
+    val persistIncludeQueryText: Boolean? = null,
     val multiProject: Boolean = false,
     val autoReadEnabled: Boolean = true,
     /** Non-fatal problems (dynamic JS values, multi-project config, ...). */
@@ -300,6 +316,7 @@ internal object RelayConfigParser {
                 emptyList()
             }
         }
+        val persist = persistConfigValues(obj["persistConfig"], configFile, baseDir, warnings)
         return RelayConfigValues(
             configFilePath = configFile.absolutePath,
             fromPackageJson = fromPackageJson,
@@ -309,8 +326,68 @@ internal object RelayConfigParser {
             srcPath = stringField("src")?.let { resolve(baseDir, it) },
             language = stringField("language"),
             kotlinPackage = stringField("kotlinPackage"),
+            persistManifestPath = persist.manifestPath,
+            persistRemoteUrl = persist.remoteUrl,
+            persistIncludeQueryText = persist.includeQueryText,
             warnings = warnings,
         )
+    }
+
+    private class PersistConfigValues(
+        val manifestPath: String?,
+        val remoteUrl: String?,
+        val includeQueryText: Boolean?,
+    )
+
+    /**
+     * `persistConfig` as relay-compiler defines it (untagged union):
+     * local `{ file, algorithm?, include_query_text? }` — note the
+     * snake_case key — writes the id -> text manifest file; remote
+     * `{ url, params?, headers?, concurrency?, includeQueryText? }`
+     * POSTs each document (`text` form parameter plus `params`) and
+     * writes no file. Anything else is warned about, not guessed: the
+     * compiler itself rejects it, and auto-read must not invent a
+     * manifest path.
+     */
+    private fun persistConfigValues(
+        raw: Any?,
+        configFile: File,
+        baseDir: File,
+        warnings: MutableList<String>,
+    ): PersistConfigValues {
+        if (raw == null) return PersistConfigValues(null, null, null)
+        val persist = raw as? Map<*, *> ?: run {
+            warnings += "Relay-Kotlin: \"persistConfig\" in ${configFile.path} is not " +
+                "an object; ignoring it for Gradle auto-read (relay-compiler " +
+                "will reject the config)."
+            return PersistConfigValues(null, null, null)
+        }
+        val file = persist["file"] as? String
+        val url = persist["url"] as? String
+        // Local spells it include_query_text, remote includeQueryText.
+        val includeQueryText =
+            (persist["include_query_text"] as? Boolean)
+                ?: (persist["includeQueryText"] as? Boolean)
+                ?: false
+        return when {
+            file != null && url == null -> PersistConfigValues(
+                manifestPath = resolve(baseDir, file),
+                remoteUrl = null,
+                includeQueryText = includeQueryText,
+            )
+            url != null && file == null -> PersistConfigValues(
+                manifestPath = null,
+                remoteUrl = url,
+                includeQueryText = includeQueryText,
+            )
+            else -> {
+                warnings += "Relay-Kotlin: \"persistConfig\" in ${configFile.path} " +
+                    "declares neither a local \"file\" nor a remote \"url\" " +
+                    "(or both); ignoring it for Gradle auto-read " +
+                    "(relay-compiler will reject the config)."
+                PersistConfigValues(null, null, null)
+            }
+        }
     }
 
 
@@ -444,6 +521,21 @@ internal object RelayConfigParser {
                 ? null : { __nonString: typeof extensions }),
           projects: (cfg.projects && typeof cfg.projects === 'object' &&
             !Array.isArray(cfg.projects)) ? {} : null,
+          persistConfig: (cfg.persistConfig &&
+            typeof cfg.persistConfig === 'object' &&
+            !Array.isArray(cfg.persistConfig)) ? {
+            file: typeof cfg.persistConfig.file === 'string'
+              ? cfg.persistConfig.file : null,
+            url: typeof cfg.persistConfig.url === 'string'
+              ? cfg.persistConfig.url : null,
+            include_query_text:
+              typeof cfg.persistConfig.include_query_text === 'boolean'
+                ? cfg.persistConfig.include_query_text : null,
+            includeQueryText:
+              typeof cfg.persistConfig.includeQueryText === 'boolean'
+                ? cfg.persistConfig.includeQueryText : null,
+          } : (cfg.persistConfig === undefined || cfg.persistConfig === null
+            ? null : { __nonString: typeof cfg.persistConfig }),
         };
         process.stdout.write('\n__RELAY_KOTLIN_CONFIG__' + JSON.stringify(out) + '\n');
     """.trimIndent()
@@ -515,6 +607,7 @@ internal object RelayConfigParser {
             }
         }
         val schemaExtensions = jsStringArrayField(clean, masked, "schemaExtensions", configFile, warnings)
+        val persist = jsPersistConfig(clean, masked, configFile, baseDir, warnings)
         return RelayConfigValues(
             configFilePath = configFile.absolutePath,
             fromPackageJson = false,
@@ -524,8 +617,75 @@ internal object RelayConfigParser {
             srcPath = stringField("src")?.let { resolve(baseDir, it) },
             language = stringField("language"),
             kotlinPackage = stringField("kotlinPackage"),
+            persistManifestPath = persist.manifestPath,
+            persistRemoteUrl = persist.remoteUrl,
+            persistIncludeQueryText = persist.includeQueryText,
             warnings = warnings,
         )
+    }
+
+    /**
+     * Literal `persistConfig: { file: '...', ... }` / `{ url: '...' }`
+     * extraction: the object span is located on the structural mask
+     * (string contents blanked, so braces inside strings cannot break
+     * the balance scan) and `file`/`url` string literals are read from
+     * inside that span only — a `file:` key elsewhere in the config is
+     * not a manifest path. Dynamic forms warn instead of guessing.
+     */
+    private fun jsPersistConfig(
+        clean: String,
+        masked: MaskedJsSource,
+        configFile: File,
+        baseDir: File,
+        warnings: MutableList<String>,
+    ): PersistConfigValues {
+        val keyMatch = Regex("""(?<![\w$'"])['"]?persistConfig['"]?\s*:""")
+            .findAll(clean)
+            .filter { !isInsideString(it.range.first, "persistConfig", masked.stringSpans) }
+            .lastOrNull()
+            ?: return PersistConfigValues(null, null, null)
+        var i = keyMatch.range.last + 1
+        while (i < masked.structural.length && masked.structural[i].isWhitespace()) i++
+        if (i >= masked.structural.length || masked.structural[i] != '{') {
+            warnings += dynamicWarning("persistConfig", configFile)
+            return PersistConfigValues(null, null, null)
+        }
+        var depth = 0
+        var end = i
+        while (end < masked.structural.length) {
+            when (masked.structural[end]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) break
+                }
+            }
+            end++
+        }
+        val span = clean.substring(i, minOf(end + 1, clean.length))
+        fun literal(name: String): String? =
+            jsKeyRegex(name).find(span)?.let { match ->
+                val value = match.groupValues[2]
+                if (match.groupValues[1] == "`" && value.contains("\${")) null
+                else unescapeJsString(value)
+            }
+        val file = literal("file")
+        val url = literal("url")
+        val includeQueryText = Regex(
+            """(?<![\w$'"])['"]?(?:include_query_text|includeQueryText)['"]?\s*:\s*(true|false)""",
+        ).find(span)?.groupValues?.get(1)?.toBoolean() ?: false
+        return when {
+            file != null && url == null -> PersistConfigValues(
+                resolve(baseDir, file), null, includeQueryText,
+            )
+            url != null && file == null -> PersistConfigValues(
+                null, url, includeQueryText,
+            )
+            else -> {
+                warnings += dynamicWarning("persistConfig", configFile)
+                PersistConfigValues(null, null, null)
+            }
+        }
     }
 
     /** Matches `name: 'value'` / `"name": "value"` / `` name: `value` ``. */

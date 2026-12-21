@@ -86,6 +86,7 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:pu
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public fun interface FetchFunction {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public fun interface SubscribeFunction {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public class Network(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/PersistedQueryManifest.kt:public class PersistedQueryManifest private constructor(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/QueryResponseCache.kt:public class QueryResponseCache(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Sha256.kt:public object Sha256 {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public data class LiveQueryMetadata(

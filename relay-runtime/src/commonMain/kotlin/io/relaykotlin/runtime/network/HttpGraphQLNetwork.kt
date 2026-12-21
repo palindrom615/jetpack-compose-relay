@@ -120,10 +120,16 @@ public object GraphQLJsonCodec {
         variables: Map<String, Any?>,
         persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
         includeQueryText: Boolean? = null,
+        persistedQueryManifest: PersistedQueryManifest? = null,
     ): String =
         json.encodeToString(
             JsonObject.serializer(),
-            requestObject(params, variables, persistedQueryMode, includeQueryText),
+            requestObject(
+                persistedQueryManifest?.resolve(params) ?: params,
+                variables,
+                persistedQueryMode,
+                includeQueryText,
+            ),
         )
 
     /**
@@ -135,10 +141,16 @@ public object GraphQLJsonCodec {
         operations: List<Pair<RequestParameters, Map<String, Any?>>>,
         persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
         includeQueryText: Boolean? = null,
+        persistedQueryManifest: PersistedQueryManifest? = null,
     ): String = json.encodeToString(
         JsonArray.serializer(),
         JsonArray(operations.map { (params, variables) ->
-            requestObject(params, variables, persistedQueryMode, includeQueryText)
+            requestObject(
+                persistedQueryManifest?.resolve(params) ?: params,
+                variables,
+                persistedQueryMode,
+                includeQueryText,
+            )
         }),
     )
 
@@ -176,8 +188,14 @@ public object GraphQLJsonCodec {
         variables: Map<String, Any?>,
         persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
         includeQueryText: Boolean? = null,
+        persistedQueryManifest: PersistedQueryManifest? = null,
     ): String {
-        val obj = requestObject(params, variables, persistedQueryMode, includeQueryText)
+        val obj = requestObject(
+            persistedQueryManifest?.resolve(params) ?: params,
+            variables,
+            persistedQueryMode,
+            includeQueryText,
+        )
         return obj.entries.joinToString("&") { (key, value) ->
             val raw = if (value is JsonPrimitive && value.isString) {
                 value.content
@@ -838,6 +856,11 @@ private fun parseHttpDateMs(value: String): Long? {
  *   GraphQL multipart (`operations`/`map`/files). Requires transport
  *   multipart support.
  * - Persisted queries: [persistedQueryMode], default doc_id-only.
+ *   [persistedQueryManifest] (the relay-compiler `persistConfig` file,
+ *   parsed by [PersistedQueryManifest.parse]) additionally resolves
+ *   text-only operations to their persisted id and id-only operations
+ *   back to their text (APQ registration retry included); unknown
+ *   id/text falls back to the artifact's own params.
  * - Status/headers: exposed on [GraphQLResponse.httpStatus] /
  *   [GraphQLResponse.httpHeaders] when the transport reports them.
  */
@@ -861,6 +884,8 @@ public object HttpGraphQLNetwork {
         authRefresh: (suspend () -> Unit)? = null,
         /** Opt-in 429/5xx retry; null (default) disables it. */
         retryPolicy: HttpRetryPolicy? = null,
+        /** relay-compiler persisted query manifest; see [PersistedQueryManifest]. */
+        persistedQueryManifest: PersistedQueryManifest? = null,
     ): Network {
         val executor = HttpExecutor(
             url = url,
@@ -870,6 +895,7 @@ public object HttpGraphQLNetwork {
             persistedQueryMode = persistedQueryMode,
             authRefresh = authRefresh,
             retryPolicy = retryPolicy,
+            persistedQueryManifest = persistedQueryManifest,
         )
         val batcher = if (batchWindowMs > 0) {
             QueryBatcher(executor, batchWindowMs, maxBatchSize)
@@ -913,7 +939,14 @@ private class HttpExecutor(
     private val persistedQueryMode: PersistedQueryMode,
     private val authRefresh: (suspend () -> Unit)? = null,
     private val retryPolicy: HttpRetryPolicy? = null,
+    private val persistedQueryManifest: PersistedQueryManifest? = null,
 ) {
+    // Manifest resolution happens once per operation, before the APQ
+    // retry checks look at params.text: an id-only persisted artifact
+    // recovers its text here, so the registration retry can send it.
+    private fun resolved(params: RequestParameters): RequestParameters =
+        persistedQueryManifest?.resolve(params) ?: params
+
     /**
      * Single-flight auth refresh (loop6 L6-8). Concurrent 401s whose
      * requests were built under the same [generation] share one
@@ -1012,10 +1045,11 @@ private class HttpExecutor(
     ): Map<String, String> = headers.filterKeys { !it.equals(name, ignoreCase = true) }
 
     suspend fun execute(
-        params: RequestParameters,
+        rawParams: RequestParameters,
         variables: Map<String, Any?>,
         useGet: Boolean,
     ): GraphQLResponse {
+        val params = resolved(rawParams)
         var response = executeOnce(params, variables, useGet, includeQueryText = null)
         // APQ: hash-only first, retry once with query text when the server
         // does not know the persisted query yet. The hash is computed
@@ -1142,8 +1176,11 @@ private class HttpExecutor(
     }
 
     suspend fun executeBatch(
-        operations: List<Pair<RequestParameters, Map<String, Any?>>>,
+        rawOperations: List<Pair<RequestParameters, Map<String, Any?>>>,
     ): List<GraphQLResponse> {
+        val operations = rawOperations.map { (params, variables) ->
+            resolved(params) to variables
+        }
         val responses = executeBatchOnce(operations, includeQueryText = null)
         if (persistedQueryMode != PersistedQueryMode.APQ) return responses
         // APQ batch retry (loop6 L6-7): only the entries the server
@@ -1215,9 +1252,10 @@ private class HttpExecutor(
      * after the first are never replayed.
      */
     fun executeStream(
-        params: RequestParameters,
+        rawParams: RequestParameters,
         variables: Map<String, Any?>,
     ): Flow<GraphQLResponse> = flow {
+        val params = resolved(rawParams)
         var includeQueryText: Boolean? = null
         while (true) {
             var firstChunk = true

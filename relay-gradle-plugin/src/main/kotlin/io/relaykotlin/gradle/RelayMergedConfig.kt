@@ -15,7 +15,8 @@ import java.io.File
  *   `schemaExtensions`, `customScalarTypes`, `kotlinComposeImmutable`,
  *   feature flags, ...) except `language` / `kotlinPackage` /
  *   `artifactDirectory`, which are overridden, and known path fields
- *   (`src`, `schema`, `schemaExtensions`, `customScalarTypes.*.path`),
+ *   (`src`, `schema`, `schemaExtensions`, `customScalarTypes.*.path`,
+ *   local `persistConfig.file`),
  *   which are rebased to absolute paths. Rebasing is required: the
  *   merged config is written under the build directory, and the
  *   compiler resolves config-relative paths against its working
@@ -51,6 +52,7 @@ internal object RelayMergedConfig {
         configDir: File,
         packageName: String,
         outputDirectory: File,
+        persistManifestOverride: File? = null,
     ): String {
         val merged = LinkedHashMap<String, Any?>()
         for ((key, value) in userConfig) {
@@ -77,6 +79,23 @@ internal object RelayMergedConfig {
                     type
                 }
                 name.toString() to rebased
+            }
+        }
+        // Local persistConfig: the manifest path is config-relative in
+        // the user config, so rebase it like the other path fields
+        // (remote persistConfig has no path and passes through
+        // verbatim). An explicit relay.persistedQueryManifestFile DSL
+        // value wins over the config path.
+        (merged["persistConfig"] as? Map<*, *>)?.let { persist ->
+            if (persist["file"] is String || persistManifestOverride != null) {
+                merged["persistConfig"] = LinkedHashMap<String, Any?>().apply {
+                    for ((k, v) in persist) put(k.toString(), v)
+                    put(
+                        "file",
+                        persistManifestOverride?.absolutePath
+                            ?: rebase(configDir, persist["file"] as String),
+                    )
+                }
             }
         }
         merged["language"] = "kotlin"

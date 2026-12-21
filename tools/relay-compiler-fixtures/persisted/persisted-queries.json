@@ -1,0 +1,4 @@
+{
+  "13bfad9891c61c57980e5c6a8c7e758e7a29920fb2a3d7fe75d40089b80b019f": "mutation PersistedRenameMutation(\n  $name: String!\n) {\n  renameViewer(name: $name) {\n    id\n    name\n  }\n}\n",
+  "8116ef629fa9a8956cc6410a32b436c8bbe2d2b59a892748df84d190f1fa8366": "query PersistedViewerQuery {\n  viewer {\n    id\n    name\n  }\n}\n"
+}

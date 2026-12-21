@@ -1,0 +1,3 @@
+type Query { viewer: User }
+type Mutation { renameViewer(name: String!): User }
+type User { id: ID! name: String }

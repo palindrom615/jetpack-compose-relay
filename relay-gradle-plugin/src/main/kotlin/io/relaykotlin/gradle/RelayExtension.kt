@@ -202,4 +202,30 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
      * captured by a lockfile.
      */
     public val compilerInputs: ConfigurableFileCollection = objects.fileCollection()
+
+    /**
+     * Persisted query manifest file for a local relay-compiler
+     * `persistConfig: { file: "...", algorithm: "MD5"|"SHA1"|"SHA256" }`.
+     * Convention: `persistConfig.file` from the auto-read relay config
+     * ([readRelayConfig]), resolved against the config directory; set
+     * explicitly to override the config path (JSON configs: the merged
+     * config handed to the compiler is rewritten to this file; JS
+     * configs cannot be merged, so the value must match the config's
+     * `persistConfig.file`). The compiler reads the manifest (a JSON
+     * object mapping persisted id -> operation text), adds new
+     * operations, and rewrites it sorted; artifacts then carry
+     * `params.id` with `params.text = null` unless
+     * `include_query_text: true`. The plugin creates the file as `{}`
+     * when missing (the compiler rejects a local persistConfig whose
+     * file does not exist yet) and tracks it as a compiler-task input,
+     * so deleting or editing it re-runs the compiler; after a run that
+     * added operations the next build re-runs once (the manifest
+     * changed under the task) and is then up-to-date. Commit the
+     * manifest and deploy it to the server (or ship it to the client
+     * for `PersistedQueryManifest.parse`). Remote `persistConfig`
+     * (`{ url, params, headers, includeQueryText }`) writes no file
+     * and needs no DSL value.
+     */
+    public val persistedQueryManifestFile: RegularFileProperty =
+        objects.fileProperty()
 }

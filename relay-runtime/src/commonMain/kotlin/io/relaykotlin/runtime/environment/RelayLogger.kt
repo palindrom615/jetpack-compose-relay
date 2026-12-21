@@ -5,6 +5,7 @@ import io.relaykotlin.runtime.network.HttpGraphQLNetwork
 import io.relaykotlin.runtime.network.HttpRetryPolicy
 import io.relaykotlin.runtime.network.HttpTransport
 import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.network.PersistedQueryManifest
 import io.relaykotlin.runtime.network.PersistedQueryMode
 import io.relaykotlin.runtime.network.QueryResponseCache
 import io.relaykotlin.runtime.network.SubscribeFunction
@@ -129,6 +130,7 @@ public class RelayEnvironmentBuilder {
         incrementalMultipart: Boolean = true,
         authRefresh: (suspend () -> Unit)? = null,
         retryPolicy: HttpRetryPolicy? = null,
+        persistedQueryManifest: PersistedQueryManifest? = null,
     ) {
         val httpNet = HttpGraphQLNetwork.create(
             url = url,
@@ -142,6 +144,7 @@ public class RelayEnvironmentBuilder {
             incrementalMultipart = incrementalMultipart,
             authRefresh = authRefresh,
             retryPolicy = retryPolicy,
+            persistedQueryManifest = persistedQueryManifest,
         )
         this.network = httpNet.withSubscribeFunction(subscribeFn)
     }

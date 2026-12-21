@@ -9,6 +9,7 @@ import io.relaykotlin.runtime.network.HttpResponseData
 import io.relaykotlin.runtime.network.HttpStreamingResponse
 import io.relaykotlin.runtime.network.HttpTransport
 import io.relaykotlin.runtime.network.Network
+import io.relaykotlin.runtime.network.PersistedQueryManifest
 import io.relaykotlin.runtime.network.PersistedQueryMode
 import io.relaykotlin.runtime.network.WebSocketClosedException
 import io.relaykotlin.runtime.network.WebSocketConnector
@@ -349,6 +350,8 @@ public object OkHttpRelayNetwork {
         authRefresh: (suspend () -> Unit)? = null,
         /** Opt-in 429/5xx retry; null (default) disables it. */
         retryPolicy: HttpRetryPolicy? = null,
+        /** relay-compiler persisted query manifest; see [PersistedQueryManifest]. */
+        persistedQueryManifest: PersistedQueryManifest? = null,
     ): Network {
         val transport = OkHttpTransport(client)
         val httpNet = HttpGraphQLNetwork.create(
@@ -363,6 +366,7 @@ public object OkHttpRelayNetwork {
             incrementalMultipart = true,
             authRefresh = authRefresh,
             retryPolicy = retryPolicy,
+            persistedQueryManifest = persistedQueryManifest,
         )
         val subFn = wsUrl?.let {
             GraphQLWsSubscriptionClient(
@@ -371,6 +375,7 @@ public object OkHttpRelayNetwork {
                 headers = headers,
                 headerProvider = headerProvider,
                 persistedQueryMode = persistedQueryMode,
+                persistedQueryManifest = persistedQueryManifest,
                 connectionParams = connectionParams,
                 connectionParamsProvider = connectionParamsProvider,
                 connectionAckTimeoutMs = connectionAckTimeoutMs,

@@ -219,4 +219,46 @@ class RelayMergedConfigTest {
             error.message,
         )
     }
+
+    @Test
+    fun mergeRebasesPersistConfigFileAndPreservesRemote(@TempDir dir: File) {
+        val configDir = File(dir, "app").apply { mkdirs() }
+        val output = File(dir, "build/out")
+        val local = JsonParser(
+            """
+            { "src": "./src", "schema": "./schema.graphql",
+              "persistConfig": { "file": "./persisted-queries.json",
+                                 "algorithm": "SHA256",
+                                 "include_query_text": true } }
+            """.trimIndent(),
+        ).parse() as Map<*, *>
+        val mergedLocal = JsonParser(
+            RelayMergedConfig.mergeJsonConfig(local, configDir, "com.example", output),
+        ).parse() as Map<*, *>
+        val persist = mergedLocal["persistConfig"] as Map<*, *>
+        // The merged config lives under build/; a relative manifest path
+        // would resolve against the compiler working directory instead
+        // of the config directory.
+        assertEquals(
+            File(configDir, "persisted-queries.json").canonicalPath,
+            persist["file"],
+        )
+        assertEquals("SHA256", persist["algorithm"])
+        assertEquals(true, persist["include_query_text"])
+
+        val remote = JsonParser(
+            """
+            { "src": "./src", "schema": "./schema.graphql",
+              "persistConfig": { "url": "https://example.invalid/persist",
+                                 "params": { "apiKey": "x" },
+                                 "includeQueryText": true } }
+            """.trimIndent(),
+        ).parse() as Map<*, *>
+        val mergedRemote = JsonParser(
+            RelayMergedConfig.mergeJsonConfig(remote, configDir, "com.example", output),
+        ).parse() as Map<*, *>
+        val remotePersist = mergedRemote["persistConfig"] as Map<*, *>
+        assertEquals("https://example.invalid/persist", remotePersist["url"])
+        assertEquals(true, remotePersist["includeQueryText"])
+    }
 }

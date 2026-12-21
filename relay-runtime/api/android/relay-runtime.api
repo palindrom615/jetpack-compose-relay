@@ -275,8 +275,8 @@ public final class io/relaykotlin/runtime/environment/RelayEnvironmentBuilder {
 	public final fun getMissingFieldHandlers ()Ljava/util/List;
 	public final fun getQueryResponseCache ()Lio/relaykotlin/runtime/network/QueryResponseCache;
 	public final fun getUseStreamingJsonNormalization ()Z
-	public final fun http (Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;)V
-	public static synthetic fun http$default (Lio/relaykotlin/runtime/environment/RelayEnvironmentBuilder;Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;ILjava/lang/Object;)V
+	public final fun http (Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;Lio/relaykotlin/runtime/network/PersistedQueryManifest;)V
+	public static synthetic fun http$default (Lio/relaykotlin/runtime/environment/RelayEnvironmentBuilder;Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;Lio/relaykotlin/runtime/network/PersistedQueryManifest;ILjava/lang/Object;)V
 	public final fun network (Lio/relaykotlin/runtime/network/Network;)V
 	public final fun queryResponseCache (IJ)V
 	public static synthetic fun queryResponseCache$default (Lio/relaykotlin/runtime/environment/RelayEnvironmentBuilder;IJILjava/lang/Object;)V
@@ -535,12 +535,12 @@ public final class io/relaykotlin/runtime/network/GraphQLJsonCodec {
 	public final fun decodeBatchResponse (Ljava/lang/String;)Ljava/util/List;
 	public final fun decodeResponse (Ljava/lang/String;)Lio/relaykotlin/runtime/network/GraphQLResponse;
 	public final fun decodeResponse (Lkotlinx/serialization/json/JsonObject;)Lio/relaykotlin/runtime/network/GraphQLResponse;
-	public final fun encodeBatchRequest (Ljava/util/List;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;)Ljava/lang/String;
-	public static synthetic fun encodeBatchRequest$default (Lio/relaykotlin/runtime/network/GraphQLJsonCodec;Ljava/util/List;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;ILjava/lang/Object;)Ljava/lang/String;
-	public final fun encodeGetQueryString (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;)Ljava/lang/String;
-	public static synthetic fun encodeGetQueryString$default (Lio/relaykotlin/runtime/network/GraphQLJsonCodec;Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;ILjava/lang/Object;)Ljava/lang/String;
-	public final fun encodeRequest (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;)Ljava/lang/String;
-	public static synthetic fun encodeRequest$default (Lio/relaykotlin/runtime/network/GraphQLJsonCodec;Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun encodeBatchRequest (Ljava/util/List;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;Lio/relaykotlin/runtime/network/PersistedQueryManifest;)Ljava/lang/String;
+	public static synthetic fun encodeBatchRequest$default (Lio/relaykotlin/runtime/network/GraphQLJsonCodec;Ljava/util/List;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;Lio/relaykotlin/runtime/network/PersistedQueryManifest;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun encodeGetQueryString (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;Lio/relaykotlin/runtime/network/PersistedQueryManifest;)Ljava/lang/String;
+	public static synthetic fun encodeGetQueryString$default (Lio/relaykotlin/runtime/network/GraphQLJsonCodec;Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;Lio/relaykotlin/runtime/network/PersistedQueryManifest;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun encodeRequest (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;Lio/relaykotlin/runtime/network/PersistedQueryManifest;)Ljava/lang/String;
+	public static synthetic fun encodeRequest$default (Lio/relaykotlin/runtime/network/GraphQLJsonCodec;Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/lang/Boolean;Lio/relaykotlin/runtime/network/PersistedQueryManifest;ILjava/lang/Object;)Ljava/lang/String;
 }
 
 public final class io/relaykotlin/runtime/network/GraphQLResponse {
@@ -606,8 +606,8 @@ public final class io/relaykotlin/runtime/network/GraphQLWsException : java/lang
 }
 
 public final class io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient {
-	public fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/network/WebSocketConnector;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/util/Map;Lkotlin/jvm/functions/Function1;JIJJDJJDJLjava/util/Set;Lkotlinx/coroutines/CoroutineScope;)V
-	public synthetic fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/network/WebSocketConnector;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;Ljava/util/Map;Lkotlin/jvm/functions/Function1;JIJJDJJDJLjava/util/Set;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/network/WebSocketConnector;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;Lio/relaykotlin/runtime/network/PersistedQueryManifest;Ljava/util/Map;Lkotlin/jvm/functions/Function1;JIJJDJJDJLjava/util/Set;Lkotlinx/coroutines/CoroutineScope;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/relaykotlin/runtime/network/WebSocketConnector;Ljava/util/Map;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;Lio/relaykotlin/runtime/network/PersistedQueryManifest;Ljava/util/Map;Lkotlin/jvm/functions/Function1;JIJJDJJDJLjava/util/Set;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun asSubscribeFunction ()Lio/relaykotlin/runtime/network/SubscribeFunction;
 	public final fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun subscribe (Lio/relaykotlin/runtime/query/RequestParameters;Ljava/util/Map;)Lkotlinx/coroutines/flow/Flow;
@@ -615,8 +615,8 @@ public final class io/relaykotlin/runtime/network/GraphQLWsSubscriptionClient {
 
 public final class io/relaykotlin/runtime/network/HttpGraphQLNetwork {
 	public static final field INSTANCE Lio/relaykotlin/runtime/network/HttpGraphQLNetwork;
-	public final fun create (Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;)Lio/relaykotlin/runtime/network/Network;
-	public static synthetic fun create$default (Lio/relaykotlin/runtime/network/HttpGraphQLNetwork;Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/Network;
+	public final fun create (Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;Lio/relaykotlin/runtime/network/PersistedQueryManifest;)Lio/relaykotlin/runtime/network/Network;
+	public static synthetic fun create$default (Lio/relaykotlin/runtime/network/HttpGraphQLNetwork;Ljava/lang/String;Ljava/util/Map;Lio/relaykotlin/runtime/network/HttpTransport;Lkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/PersistedQueryMode;ZJIZLkotlin/jvm/functions/Function1;Lio/relaykotlin/runtime/network/HttpRetryPolicy;Lio/relaykotlin/runtime/network/PersistedQueryManifest;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/Network;
 }
 
 public final class io/relaykotlin/runtime/network/HttpRequestData {
@@ -792,6 +792,24 @@ public final class io/relaykotlin/runtime/network/Network {
 public final class io/relaykotlin/runtime/network/Network$Companion {
 	public final fun create (Lio/relaykotlin/runtime/network/FetchFunction;Lio/relaykotlin/runtime/network/SubscribeFunction;Lio/relaykotlin/runtime/network/StreamFetchFunction;)Lio/relaykotlin/runtime/network/Network;
 	public static synthetic fun create$default (Lio/relaykotlin/runtime/network/Network$Companion;Lio/relaykotlin/runtime/network/FetchFunction;Lio/relaykotlin/runtime/network/SubscribeFunction;Lio/relaykotlin/runtime/network/StreamFetchFunction;ILjava/lang/Object;)Lio/relaykotlin/runtime/network/Network;
+}
+
+public final class io/relaykotlin/runtime/network/PersistedQueryManifest {
+	public static final field Companion Lio/relaykotlin/runtime/network/PersistedQueryManifest$Companion;
+	public synthetic fun <init> (Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntries ()Ljava/util/Map;
+	public final fun getSize ()I
+	public fun hashCode ()I
+	public final fun idForText (Ljava/lang/String;)Ljava/lang/String;
+	public final fun resolve (Lio/relaykotlin/runtime/query/RequestParameters;)Lio/relaykotlin/runtime/query/RequestParameters;
+	public final fun textForId (Ljava/lang/String;)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/relaykotlin/runtime/network/PersistedQueryManifest$Companion {
+	public final fun of (Ljava/util/Map;)Lio/relaykotlin/runtime/network/PersistedQueryManifest;
+	public final fun parse (Ljava/lang/String;)Lio/relaykotlin/runtime/network/PersistedQueryManifest;
 }
 
 public final class io/relaykotlin/runtime/network/PersistedQueryMode : java/lang/Enum {

@@ -219,4 +219,41 @@ class RelayTaskLogicTest {
             },
         )
     }
+
+    // ---- persisted query manifest file --------------------------------
+
+    @Test
+    fun ensurePersistManifestCreatesEmptyManifest(@TempDir dir: File) {
+        // relay-compiler rejects a local persistConfig whose file does
+        // not exist yet, so the plugin creates the empty manifest the
+        // compiler then fills (id -> text JSON object).
+        val manifest = File(dir, "nested/persisted-queries.json")
+        RelayPersistManifestFile.ensure(manifest)
+        assertEquals("{}\n", manifest.readText())
+        // Existing valid manifest is left untouched.
+        manifest.writeText("""{"abc": "query Q { viewer { id } }"}""")
+        RelayPersistManifestFile.ensure(manifest)
+        assertEquals("""{"abc": "query Q { viewer { id } }"}""", manifest.readText())
+    }
+
+    @Test
+    fun ensurePersistManifestRejectsCorruptManifest(@TempDir dir: File) {
+        // The compiler's local persister silently discards an
+        // unparseable manifest (unwrap_or_default); fail fast instead
+        // of losing every persisted id.
+        val manifest = File(dir, "persisted-queries.json")
+        manifest.writeText("{ not json")
+        val error = assertFailsWith<GradleException> {
+            RelayPersistManifestFile.ensure(manifest)
+        }
+        assertTrue(error.message!!.contains("persisted-queries.json"), error.message)
+        manifest.writeText("""["not", "a", "map"]""")
+        assertFailsWith<GradleException> { RelayPersistManifestFile.ensure(manifest) }
+        manifest.writeText("""{"abc": 42}""")
+        assertFailsWith<GradleException> { RelayPersistManifestFile.ensure(manifest) }
+        // Empty file: compiler treats it as an empty map; normalize it.
+        manifest.writeText("")
+        RelayPersistManifestFile.ensure(manifest)
+        assertEquals("{}\n", manifest.readText())
+    }
 }

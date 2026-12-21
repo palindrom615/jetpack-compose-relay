@@ -142,6 +142,8 @@ public class GraphQLWsSubscriptionClient(
     /** Evaluated at connect time (dynamic auth), merged over [headers]. */
     private val headerProvider: (suspend () -> Map<String, String>)? = null,
     private val persistedQueryMode: PersistedQueryMode = PersistedQueryMode.DOC_ID_ONLY,
+    /** relay-compiler persisted query manifest; see [PersistedQueryManifest]. */
+    private val persistedQueryManifest: PersistedQueryManifest? = null,
     /** Static `connection_init` payload entries. */
     private val connectionParams: Map<String, Any?> = emptyMap(),
     /** Evaluated per (re)connect, merged over [connectionParams]. */
@@ -302,6 +304,7 @@ public class GraphQLWsSubscriptionClient(
             op.variables,
             persistedQueryMode,
             includeQueryText = if (op.apqSentWithText) true else null,
+            persistedQueryManifest = persistedQueryManifest,
         )
         return """{"id":"${op.id}","type":"subscribe","payload":$payloadJson}"""
     }
@@ -556,7 +559,13 @@ public class GraphQLWsSubscriptionClient(
                                         val apqRetry = mutex.withLock {
                                             if (persistedQueryMode == PersistedQueryMode.APQ &&
                                                 !op.apqSentWithText && !op.receivedNext &&
-                                                op.params.text != null &&
+                                                // Manifest-resolved text counts:
+                                                // an id-only persisted artifact
+                                                // can still register via APQ.
+                                                (op.params.text != null ||
+                                                    (op.params.id != null &&
+                                                        persistedQueryManifest
+                                                            ?.textForId(op.params.id) != null)) &&
                                                 isApqMiss(parsed.payloadJson) &&
                                                 ops.containsKey(op.id)
                                             ) {

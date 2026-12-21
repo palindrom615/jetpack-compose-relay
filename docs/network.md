@@ -144,6 +144,51 @@ subscribe (an APQ `error` frame re-sends the subscribe once on the
 same socket/id with text; after a reconnect the hash-only form is
 tried again).
 
+### Compiler manifest (`persistConfig`)
+
+relay-compiler's `persistConfig` is consumed as-is. Two forms:
+
+- **Local**: `"persistConfig": { "file": "./persisted-queries.json",
+  "algorithm": "MD5" | "SHA1" | "SHA256", "include_query_text": false }`
+  (note the snake_case key). The compiler reads the manifest file — a
+  single JSON object mapping **persisted id -> operation text**, keys
+  sorted, pretty-printed — adds new operations under their hash, and
+  rewrites it. Generated artifacts carry `params.id` = manifest key
+  and `params.text = null` (`include_query_text: true` keeps the text
+  next to the id). Deploy the manifest to the server so it can resolve
+  `doc_id`.
+- **Remote**: `"persistConfig": { "url": "https://…/persist",
+  "params": { … }, "headers": { … }, "concurrency": 4,
+  "includeQueryText": false }` (camelCase here). The compiler POSTs
+  each document to `url` (`text` form parameter plus `params`, with
+  `headers`) and uses the returned id; no manifest file is written.
+
+The Gradle plugin auto-reads `persistConfig` from `relay.config.*`
+(JSON fully; JS literals or node evaluation with
+`relay.evaluateJsRelayConfig`), rebases a relative local `file`
+against the config directory in the merged config handed to the
+compiler, and creates the manifest as `{}` when missing — the
+compiler rejects a local persistConfig whose file does not exist yet,
+and would silently discard a corrupt one, so the plugin fails fast on
+a manifest that is not an id -> text JSON object instead. The
+manifest is tracked as a compiler-task input (deleting/editing it
+re-runs the compiler; after a run that added operations the next
+build re-runs once, then is up-to-date). Override the path with
+`relay.persistedQueryManifestFile` (JSON configs are rewritten to it;
+JS configs must already declare the same `persistConfig.file`).
+
+Client-side, the manifest is optional — `DOC_ID_ONLY` needs only the
+artifact's `params.id` — but shipping it enables
+`PersistedQueryManifest.parse(manifestJson)` passed as
+`persistedQueryManifest` to `HttpGraphQLNetwork.create`, the builder
+`http(...)`, `OkHttpRelayNetwork.create` / `IosRelayNetwork.create`,
+or `GraphQLWsSubscriptionClient`. Resolution is exact-match by id or
+by operation text (the manifest has no operation names): text-only
+artifacts send the persisted `doc_id` instead of the full text, and
+id-only artifacts recover their text for `ID_AND_QUERY` and for the
+APQ registration retry. Unknown id/text falls back to the artifact's
+own params unchanged.
+
 ## GET
 
 Opt-in `getForQueries = true`: QUERY operations without uploads use GET

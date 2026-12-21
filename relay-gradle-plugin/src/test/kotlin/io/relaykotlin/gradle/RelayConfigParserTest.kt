@@ -424,4 +424,85 @@ class RelayConfigParserTest {
         assertEquals(File(dir, "schema.graphql").canonicalPath, values.schemaPath)
         assertTrue(values.warnings.isEmpty(), values.warnings.toString())
     }
+
+    // ---- persistConfig (persisted query manifest) ----------------------
+
+    @Test
+    fun parsesLocalPersistConfigFromJson(@TempDir dir: File) {
+        val config = File(dir, "relay.config.json")
+        config.writeText(
+            """
+            {
+              "schema": "./schema.graphql",
+              "persistConfig": {
+                "file": "./persisted-queries.json",
+                "algorithm": "SHA256",
+                "include_query_text": true
+              }
+            }
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config)
+        assertEquals(
+            File(dir, "persisted-queries.json").canonicalPath,
+            values.persistManifestPath,
+        )
+        assertEquals(true, values.persistIncludeQueryText)
+        assertNull(values.persistRemoteUrl)
+        assertTrue(values.warnings.isEmpty(), values.warnings.toString())
+    }
+
+    @Test
+    fun parsesRemotePersistConfigFromJson(@TempDir dir: File) {
+        val config = File(dir, "relay.config.json")
+        config.writeText(
+            """
+            {
+              "schema": "./schema.graphql",
+              "persistConfig": {
+                "url": "https://example.invalid/persist",
+                "params": { "apiKey": "x" },
+                "includeQueryText": false
+              }
+            }
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config)
+        assertNull(values.persistManifestPath)
+        assertEquals("https://example.invalid/persist", values.persistRemoteUrl)
+        assertEquals(false, values.persistIncludeQueryText)
+    }
+
+    @Test
+    fun invalidPersistConfigWarnsInsteadOfGuessing(@TempDir dir: File) {
+        val config = File(dir, "relay.config.json")
+        config.writeText(
+            """{ "schema": "./s.graphql", "persistConfig": { "algorithm": "SHA256" } }""",
+        )
+        val values = RelayConfigParser.parse(config)
+        assertNull(values.persistManifestPath)
+        assertNull(values.persistRemoteUrl)
+        assertTrue(
+            values.warnings.any { it.contains("persistConfig") },
+            values.warnings.toString(),
+        )
+    }
+
+    @Test
+    fun extractsLocalPersistConfigFromJsLiterals(@TempDir dir: File) {
+        val config = File(dir, "relay.config.js")
+        config.writeText(
+            """
+            module.exports = {
+              schema: './schema.graphql',
+              persistConfig: { file: './persisted-queries.json', algorithm: 'MD5' },
+            };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config)
+        assertEquals(
+            File(dir, "persisted-queries.json").canonicalPath,
+            values.persistManifestPath,
+        )
+    }
 }

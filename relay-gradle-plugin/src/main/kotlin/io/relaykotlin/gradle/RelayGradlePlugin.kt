@@ -64,6 +64,12 @@ public class RelayGradlePlugin : Plugin<Project> {
             task.schemaFile.set(extension.schemaFile)
             task.clientSchemaFiles.from(extension.clientSchemaFiles)
             task.compilerInputs.from(extension.compilerInputs)
+            // The persisted query manifest is read and rewritten by
+            // the compiler: track it as an input so deleting/editing
+            // it re-runs the compiler (the task recreates a missing
+            // manifest as {} before invoking the compiler).
+            task.compilerInputs.from(extension.persistedQueryManifestFile)
+            task.persistedQueryManifestFile.set(extension.persistedQueryManifestFile)
             task.preGeneratedArtifacts.from(preGeneratedArtifacts(project, extension))
             task.evaluateJsRelayConfig.set(
                 extension.evaluateJsRelayConfig.orElse(false),
@@ -175,6 +181,18 @@ public class RelayGradlePlugin : Plugin<Project> {
                     emptyList()
                 }
             }.orElse(emptyList()),
+        )
+        extension.persistedQueryManifestFile.convention(
+            project.layout.file(
+                configValues.map { values ->
+                    RelayConfigWarnings.logOnce(values)
+                    if (values.autoReadEnabled) {
+                        values.persistManifestPath?.let(::File)
+                    } else {
+                        null
+                    }
+                },
+            ),
         )
         return project.layout.file(
             configValues.map { values ->
