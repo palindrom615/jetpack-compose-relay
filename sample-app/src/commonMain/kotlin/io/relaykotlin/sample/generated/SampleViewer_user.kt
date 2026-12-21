@@ -13,5 +13,5 @@ object SampleViewer_user : RelayFragment<SampleViewer_user_Key, SampleViewer_use
 
     @Suppress("UNCHECKED_CAST")
     override fun parseData(raw: Map<String, Any?>): SampleViewer_user_Data =
-        SampleViewer_user_Data(id = (raw["id"] as? String) ?: "", name = (raw["name"] as? String) ?: "", postCount = (raw["postCount"] as? Number)?.toInt() ?: 0, joinedAt = raw["joinedAt"]?.let { rawValue -> (rawValue as? kotlin.String) ?: error("Relay field of custom scalar 'DateTime' (mapped to kotlin.String) held an undecodable value; register a ScalarCodec for 'DateTime' on RelayStore.scalarCodecs so it is decoded before parseData") })
+        SampleViewer_user_Data(id = (raw["id"] as? String) ?: error("Relay field 'id' was null"), name = (raw["name"] as? String) ?: error("Relay field 'name' was null"), postCount = (raw["postCount"] as? Number)?.toInt() ?: error("Relay field 'postCount' was null"), joinedAt = raw["joinedAt"]?.let { rawValue -> (rawValue as? kotlin.String) ?: error("Relay field of custom scalar 'DateTime' (mapped to kotlin.String) held an undecodable value; register a ScalarCodec for 'DateTime' on RelayStore.scalarCodecs so it is decoded before parseData") })
 }

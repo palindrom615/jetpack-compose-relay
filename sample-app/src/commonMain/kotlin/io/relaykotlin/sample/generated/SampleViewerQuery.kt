@@ -31,5 +31,5 @@ object SampleViewerQuery : RelayQuery<SampleViewerQuery.Data> {
 
     @Suppress("UNCHECKED_CAST")
     override fun parseData(raw: Map<String, Any?>): Data =
-        Data(viewer = (raw["viewer"] as? Map<String, Any?>)?.let { Data_Viewer(id = (it["id"] as? String) ?: "", __id = (it["__id"] as? String) ?: "", __fragments = (it["__fragments"] as? Map<String, Map<String, Any?>>) ?: emptyMap()) })
+        Data(viewer = (raw["viewer"] as? Map<String, Any?>)?.let { Data_Viewer(id = (it["id"] as? String) ?: error("Relay field 'id' was null"), __id = (it["__id"] as? String) ?: error("Relay fragment spread(s) SampleViewer_user selected but __id is missing in parseData input; pass a reader snapshot (useFragment/useLazyLoadQuery data), not a raw GraphQL response"), __fragments = (it["__fragments"] as? Map<String, Map<String, Any?>>) ?: error("Relay fragment spread(s) SampleViewer_user selected but __fragments is missing in parseData input; pass a reader snapshot, not a raw GraphQL response")) })
 }

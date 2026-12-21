@@ -68,7 +68,7 @@ class OkHttpLoop8HardeningTest {
         }
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     fun binaryFrameSurfacesErrorInsteadOfSilentDrop() {
         val channel = kotlinx.coroutines.channels.Channel<String>(256)
         val listener = OkHttpWsListener(
@@ -87,7 +87,7 @@ class OkHttpLoop8HardeningTest {
         kotlin.test.assertEquals(1003, socket.closeCode)
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     fun incomingBufferOverflowFailsAndCancels() {
         val channel = kotlinx.coroutines.channels.Channel<String>(2)
         val listener = OkHttpWsListener(
@@ -110,7 +110,7 @@ class OkHttpLoop8HardeningTest {
         }
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     fun peerCloseCodePropagates() {
         val channel = kotlinx.coroutines.channels.Channel<String>(256)
         val listener = OkHttpWsListener(
@@ -126,7 +126,7 @@ class OkHttpLoop8HardeningTest {
         kotlin.test.assertEquals(4401, error.code)
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     fun transportHonorsMethodAndMultipartContentTypeWins() {
         // Socket-free: an interceptor captures the request and
         // answers synthetically.
@@ -176,7 +176,7 @@ class OkHttpLoop8HardeningTest {
         kotlin.test.assertEquals(null, captured[1].header("Content-Type"))
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     fun streamingInitialResponseCancelDoesNotLeakResponse() {
         // Caller already cancelled when execute() returns the
         // response: it must be closed, not leaked (loop8).

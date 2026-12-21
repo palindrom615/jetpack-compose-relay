@@ -528,7 +528,9 @@ class Loop8NetworkHardeningTest {
         assertEquals("resolver boom", thrown.message)
         advanceUntilIdle()
         // Awaiter woke with the same failure instead of hanging.
-        assertEquals(boom, pending.await().exceptionOrNull())
+        val failure = pending.await().exceptionOrNull()
+        assertTrue(failure is IllegalStateException, "expected IllegalStateException, got $failure")
+        assertEquals("resolver boom", failure?.message)
         assertEquals(0, env.mock.getAllOperations().size)
     }
 

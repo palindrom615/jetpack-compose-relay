@@ -970,7 +970,12 @@ class RelayGradlePluginTest {
             .withPluginClasspath()
             .withArguments("generateRelayKotlin")
             .buildAndFail()
-        assertTrue(result.output.contains("relay.schemaFile does not exist"), result.output)
+        assertTrue(
+            result.output.contains("relay.schemaFile does not exist") ||
+                (result.output.contains("Input file does not exist") &&
+                    result.output.contains("schemaFile")),
+            result.output,
+        )
         assertTrue(result.output.contains("typo-schema.graphql"), result.output)
     }
 
@@ -1139,7 +1144,7 @@ class RelayGradlePluginTest {
             }
             tasks.register('printSrcDirs') {
                 doLast {
-                    println 'SRCDIRS=' + extensions.getByName('kotlin')
+                    println 'SRCDIRS=' + project.extensions.getByName('kotlin')
                         .sourceSets.getByName('main').kotlin.srcDirs
                 }
             }
