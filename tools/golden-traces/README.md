@@ -64,7 +64,13 @@ Per-step outputs are canonicalized semantic values only:
 - `subscriptionEvents`: number of subscription payloads delivered.
 
 Explicitly out of scope: React rendering, Suspense timing, object identity /
-structural-sharing identity, and wall-clock timestamps.
+structural-sharing identity, and wall-clock timestamps. The invalidation
+epoch counter (`__invalidated_at`) is likewise dropped from the store dump:
+JS keeps the epoch on the record after republish while Kotlin clears the
+mark; the semantic output, `check()` availability, is compared per step.
+Snapshot/result lookups that throw (e.g. a root-level `@required` THROW)
+record `{data: null, isMissingData: true, lookupError: true}`; the error
+message text is implementation-specific and not compared.
 
 ## Scenarios
 
@@ -97,3 +103,28 @@ through `RelayEnvironment` using fork-compiler `nodeJson` fixtures
 canonicalized outputs. A divergence is a finding: fix it if small, otherwise
 record it in `docs/parity-fix-loop.md` and mark item 04c partial rather than
 canonicalizing the difference away.
+
+## Pilot batch (2026-12-21): upstream-extracted scenarios
+
+18 `pilot-*` scenarios extracted from upstream relay-runtime tests (each
+scenario carries `upstream: {file, test}` metadata, copied into its trace):
+GC/retention (`pilot-gc-double-retain`, `pilot-gc-subscription-not-root`,
+`pilot-gc-during-optimistic`), optimistic publish/rollback
+(`pilot-optimistic-network-error`, `pilot-optimistic-overlapping`,
+`pilot-optimistic-delete-rollback`), connection merge
+(`pilot-connection-insert-before-unknown`,
+`pilot-connection-append-existing-dedupe`,
+`pilot-connection-unknown-cursor-page`), missing/absent fields
+(`pilot-absent-fields-preserve`, `pilot-missing-linked-record`,
+`pilot-plural-null-entries`), and reader conditions
+(`pilot-condition-missing-check`,
+`pilot-type-refinement-typename-change`,
+`pilot-required-bubbles-to-fragment`, `pilot-invalidation-stale`,
+`pilot-client-fields-absent`,
+`pilot-invalidation-unretained-check`). Step vocabulary gained `unsubscribe`,
+`resolveMutation` with `networkError`, and `invalidateRecord` /
+`invalidateStore` local-update ops. Scenarios whose Kotlin behavior
+deliberately diverges carry a `knownDivergence` marker with reason and
+allow-patterns: replay tolerates only those diffs and fails if the
+divergence stops reproducing. See the pilot entry in
+`docs/parity-fix-loop.md` for cost and the recorded divergences.

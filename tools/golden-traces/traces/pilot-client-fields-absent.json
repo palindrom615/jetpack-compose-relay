@@ -1,0 +1,131 @@
+{
+  "scenario": "pilot-client-fields-absent",
+  "description": "Client-extension/resolver fields absent from payload do not make query missing",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+    "test": "skips client fields not present in the payload or store"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesClientQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Client User"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Client User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesClientUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Client User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "client-user",
+        "artifact": "FixturesClientUser_user",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Client User"
+          }
+        },
+        "snapshots": {
+          "client-user": {
+            "data": {
+              "greeting": "Hello, Client User",
+              "id": "u1",
+              "name": "Client User"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

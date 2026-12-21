@@ -1908,3 +1908,72 @@ assertions dropped — no dedicated runtime live-metadata test),
 served), `RelayCompilerAdapterSpecTest`,
 `RelayCompilerArtifactFixturesTest`, `RelayCompilerRunnerTest`,
 `SchemaParserTest` (adapter parser/runner/schema-parser units).
+
+## Golden-trace pilot — upstream scenario extraction (2026-12-21)
+
+Cost-gated pilot: 18 scenarios extracted from upstream relay-runtime
+tests into `tools/golden-traces` (30 total), each with `upstream`
+file+test metadata in `scenarios.json` and its trace. Areas: GC/retention
+(double-retain, subscription-not-root, GC during optimistic), optimistic
+publish/rollback (network-error rollback, overlapping out-of-order,
+@deleteRecord rollback), connection merge (insert-before/unknown cursor,
+@appendEdge existing-node dedupe, unknown-cursor page skip + null
+endCursor), missing/absent (absent-fields-preserve = Loop8 L8-2,
+missing linked record, plural nulls), reader conditions
+(condition-missing check, type-refinement + typename change,
+@required bubble to fragment, invalidation stale, client-fields absent).
+Vocabulary extensions (both generator and replay): `unsubscribe`,
+`resolveMutation.networkError`, `invalidateRecord`/`invalidateStore`
+local ops, lookup-error capture (`lookupError: true`, unexercised by
+this batch — @required THROW bubbles to the fragment boundary with
+current artifacts), `__invalidated_at` dropped from store dump
+(epoch counter; availability still compared).
+
+- [x] 13/18 replay green outright; JS generation of all 30 traces
+  0.8s. One harness bug fixed: @catch(to: RESULT) snapshot values
+  canonicalized from Kotlin `RelayResult.Ok/Err` to the JS
+  `{ok, value}` / `{ok: false, error}` shape; mutation result
+  snapshot now uses the pending mutation's own local root (overlapping
+  out-of-order resolves) and is null on network error, matching JS
+  onError. Replay also prints every divergence (JUnit console
+  truncates assertion messages to a few lines, which hid most diffs
+  in early pilot runs). Two scenarios were
+  initially vacuous and fixed before
+  landing: @required null name was overwritten by the author record
+  with the same id in the same payload; subscription-root GC
+  expectation was wrong (JS collects everything unretained despite an
+  active fragment subscription — Kotlin already matched).
+- [~] Divergences found, recorded as `knownDivergence` markers (replay
+  tolerates only the recorded diff patterns and fails if the
+  divergence stops reproducing), not fixed in pilot scope:
+  (1) unretained `check()` after invalidateRecord + republish — JS
+  stays `stale` (fetch epoch only for retained operations), Kotlin
+  `available` (republish clears the stale mark); the retained variant
+  agrees. Aligning means adopting JS's retained-operation epoch model
+  in `RelayStore.check`. (2) @required(THROW) — Kotlin throws at read
+  (loop6 deliberate), JS bubbles null to the fragment boundary with a
+  fieldError. (3) unknown-cursor connection page — Loop8 atomic
+  rejection vs JS orphan edge clones + edge-index advance; edges
+  list/pageInfo match. (4) GC subscriber rooting (2 scenarios) —
+  Kotlin roots active subscribers' seen records (item 18 deliberate),
+  JS `_collect` roots only retained operations.
+- Cost: ~25min wall total for the batch (selection/mapping manual;
+  payload construction via scripted helpers reusing existing fixture
+  artifacts; generation + replay fully scripted; preflight --changed
+  ~98s). Marginal ~1.5min/scenario when batched by area and existing
+  artifacts suffice. No new fixture artifacts were needed; scenarios
+  needing new GraphQL shapes would add fixture + JS artifact +
+  nodeJson regeneration per shape.
+- Automation assessment: upstream test -> scenario is semantic
+  translation, not mechanical extraction. Assertions (store dump,
+  snapshot, notifications, availability) map onto the trace format
+  well; setup maps where it uses execute/commitUpdate/retain/GC, but
+  commitPayload/updater functions, @defer/@stream/@match/@module,
+  live resolvers, timers, and React-hook tests have no step-vocabulary
+  equivalent. Upstream corpus is ~1,400 `it()`s in 113 files; the
+  store-level extractable subset is roughly 300-400. Projected cost
+  at pilot rates: 8-12h agent time plus divergence triage (pilot:
+  5 known-divergence scenarios (4 causes) + 2 vacuous-scenario fixes per 18).
+- Recommendation: scale selectively by area (connection, optimistic/
+  publish-queue, GC/retain, check/invalidation next), 30-50 scenarios
+  per batch, rather than attempting full-corpus extraction.

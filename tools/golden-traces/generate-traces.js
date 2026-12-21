@@ -138,6 +138,11 @@ function canonicalStore(store) {
     const record = {...raw[id]};
     for (const key of Object.keys(record)) {
       if (key.startsWith('$r:')) delete record[key];
+      // Invalidation epoch counter: clock-like implementation detail
+      // (JS keeps the epoch on the record after republish; Kotlin
+      // clears the mark). The semantic output is check() availability,
+      // which is compared per step.
+      if (key === '__invalidated_at') delete record[key];
     }
     out[id] = canonicalize(record);
   }
@@ -161,6 +166,7 @@ async function runScenario(scenario) {
   let gcHold = store.holdGC();
 
   const snapshots = new Map(); // id -> selector
+  const subscriptions = new Map(); // id -> disposable (pilot: unsubscribe)
   const notifications = new Set();
   const retained = new Map();
   const pendingMutations = new Map();
@@ -173,22 +179,32 @@ async function runScenario(scenario) {
   function snapshotOutputs() {
     const out = {};
     for (const [id, selector] of [...snapshots.entries()].sort()) {
-      const snap = env.lookup(selector);
-      out[id] = {
-        data: snap.data === undefined ? null : canonicalize(snap.data),
-        isMissingData: snap.isMissingData,
-      };
+      try {
+        const snap = env.lookup(selector);
+        out[id] = {
+          data: snap.data === undefined ? null : canonicalize(snap.data),
+          isMissingData: snap.isMissingData,
+        };
+      } catch (e) {
+        // Pilot: @required(action: THROW) lookup failures are semantic
+        // output; message text is implementation-specific, presence is not.
+        out[id] = {data: null, isMissingData: true, lookupError: true};
+      }
     }
     return out;
   }
 
   function operationSnapshot(name, variables) {
     const op = createOperationDescriptor(getRequest(artifact(name)), variables);
-    const snap = env.lookup(op.fragment);
-    return {
-      data: snap.data === undefined ? null : canonicalize(snap.data),
-      isMissingData: snap.isMissingData,
-    };
+    try {
+      const snap = env.lookup(op.fragment);
+      return {
+        data: snap.data === undefined ? null : canonicalize(snap.data),
+        isMissingData: snap.isMissingData,
+      };
+    } catch (e) {
+      return {data: null, isMissingData: true, lookupError: true};
+    }
   }
 
   const steps = [];
@@ -254,9 +270,11 @@ async function runScenario(scenario) {
       }
       case 'beginMutation': {
         let resolveNetwork;
+        let rejectNetwork;
         fetchHandler = () =>
-          new Promise(resolve => {
+          new Promise((resolve, reject) => {
             resolveNetwork = resolve;
+            rejectNetwork = reject;
           });
         const done = new Promise(resolve => {
           commitMutation(env, {
@@ -275,12 +293,16 @@ async function runScenario(scenario) {
             onError: e => resolve({error: {messages: [e.message]}, result: null}),
           });
         });
-        pendingMutations.set(action.id, {resolveNetwork, done});
+        pendingMutations.set(action.id, {resolveNetwork, rejectNetwork, done});
         break;
       }
       case 'resolveMutation': {
         const pending = pendingMutations.get(action.id);
-        pending.resolveNetwork(structuredClone(action.payload));
+        if (action.networkError) {
+          pending.rejectNetwork(new Error(action.networkError));
+        } else {
+          pending.resolveNetwork(structuredClone(action.payload));
+        }
         ({error, result} = await pending.done);
         pendingMutations.delete(action.id);
         break;
@@ -293,7 +315,15 @@ async function runScenario(scenario) {
           __fragmentOwner: owner,
         });
         snapshots.set(action.id, selector);
-        env.subscribe(env.lookup(selector), () => notifications.add(action.id));
+        subscriptions.set(
+          action.id,
+          env.subscribe(env.lookup(selector), () => notifications.add(action.id)),
+        );
+        break;
+      }
+      case 'unsubscribe': {
+        subscriptions.get(action.id)?.dispose();
+        subscriptions.delete(action.id);
         break;
       }
       case 'localUpdate': {
@@ -392,6 +422,10 @@ async function runScenario(scenario) {
   return {
     scenario: scenario.name,
     description: scenario.description,
+    ...(scenario.upstream ? {upstream: scenario.upstream} : {}),
+    ...(scenario.knownDivergence
+      ? {knownDivergence: scenario.knownDivergence}
+      : {}),
     relayRuntimeVersion: require('relay-runtime/package.json').version,
     artifacts: 'tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)',
     steps,
@@ -417,6 +451,12 @@ function applyLocalOp(storeProxy, op) {
     }
     case 'deleteRecord':
       storeProxy.delete(op.recordId);
+      break;
+    case 'invalidateRecord':
+      storeProxy.get(op.recordId)?.invalidateRecord();
+      break;
+    case 'invalidateStore':
+      storeProxy.invalidateStore();
       break;
     default:
       throw new Error(`unknown local op ${op.op}`);

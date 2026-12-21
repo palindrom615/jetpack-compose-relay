@@ -1,0 +1,579 @@
+{
+  "scenario": "pilot-condition-missing-check",
+  "description": "@include/@skip condition decides missing: absent bio missing only when included",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ConditionalSelections-test.js",
+    "test": "checks missing data when the condition is true / false"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": false,
+          "searchText": "x"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u0",
+              "name": "Viewer",
+              "avatarUrl": "https://example.com/a128.png"
+            },
+            "node": {
+              "__typename": "Post",
+              "id": "u1",
+              "title": "Node Post",
+              "author": null
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Search User"
+              }
+            ],
+            "featuredPosts": [
+              {
+                "id": "p10",
+                "title": "Featured"
+              }
+            ],
+            "post": {
+              "id": "p11",
+              "title": "Card Post",
+              "status": "DRAFT",
+              "createdAt": null,
+              "tags": [],
+              "author": {
+                "id": "u0",
+                "name": "Viewer"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "Post",
+            "author": null,
+            "id": "u1",
+            "title": "Node Post"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": [
+              {
+                "__fragments": [
+                  "FixturesFeatured_posts"
+                ],
+                "__id": "p10"
+              }
+            ],
+            "node": {
+              "author": {
+                "ok": true,
+                "value": null
+              },
+              "id": "u1",
+              "title": "Node Post"
+            },
+            "post": {
+              "__fragments": [
+                "FixturesPostCard_post"
+              ],
+              "__id": "p11"
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Search User"
+              }
+            ],
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u0",
+              "id": "u0"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": false,
+          "searchText": "x"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "Post",
+            "author": null,
+            "id": "u1",
+            "title": "Node Post"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": true,
+          "searchText": "x"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "Post",
+            "author": null,
+            "id": "u1",
+            "title": "Node Post"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "missing",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "card-bio",
+        "artifact": "FixturesUserCard_user",
+        "recordId": "u0",
+        "variables": {
+          "showBio": true,
+          "avatarSize": 128
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "Post",
+            "author": null,
+            "id": "u1",
+            "title": "Node Post"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "card-bio": {
+            "data": {
+              "avatarUrl": "https://example.com/a128.png",
+              "id": "u0",
+              "name": "Viewer"
+            },
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "card-nobio",
+        "artifact": "FixturesUserCard_user",
+        "recordId": "u0",
+        "variables": {
+          "showBio": false,
+          "avatarSize": 128
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p10"
+              ]
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": {
+              "__ref": "p11"
+            },
+            "search(text:\"x\")": {
+              "__refs": [
+                "u2"
+              ]
+            },
+            "viewer": {
+              "__ref": "u0"
+            }
+          },
+          "p10": {
+            "__id": "p10",
+            "__typename": "Post",
+            "id": "p10",
+            "title": "Featured"
+          },
+          "p11": {
+            "__id": "p11",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u0"
+            },
+            "createdAt": null,
+            "id": "p11",
+            "status": "DRAFT",
+            "tags": [],
+            "title": "Card Post"
+          },
+          "u0": {
+            "__id": "u0",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://example.com/a128.png",
+            "id": "u0",
+            "name": "Viewer"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "Post",
+            "author": null,
+            "id": "u1",
+            "title": "Node Post"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Search User"
+          }
+        },
+        "snapshots": {
+          "card-bio": {
+            "data": {
+              "avatarUrl": "https://example.com/a128.png",
+              "id": "u0",
+              "name": "Viewer"
+            },
+            "isMissingData": true
+          },
+          "card-nobio": {
+            "data": {
+              "avatarUrl": "https://example.com/a128.png",
+              "id": "u0",
+              "name": "Viewer"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

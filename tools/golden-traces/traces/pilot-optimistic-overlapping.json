@@ -1,0 +1,1417 @@
+{
+  "scenario": "pilot-optimistic-overlapping",
+  "description": "Two overlapping optimistic appends resolved out of order: second succeeds, first then errors",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayPublishQueue-test.js",
+    "test": "(publish queue optimistic layer ordering)"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesFeedQuery",
+        "variables": {
+          "count": 2,
+          "cursor": null
+        },
+        "payload": {
+          "data": {
+            "feed": {
+              "edges": [
+                {
+                  "node": {
+                    "__typename": "Post",
+                    "id": "p1",
+                    "title": "First",
+                    "status": "PUBLISHED",
+                    "createdAt": null,
+                    "tags": [],
+                    "author": null
+                  },
+                  "cursor": "c1"
+                },
+                {
+                  "node": {
+                    "__typename": "Post",
+                    "id": "p2",
+                    "title": "Second",
+                    "status": "PUBLISHED",
+                    "createdAt": null,
+                    "tags": [],
+                    "author": null
+                  },
+                  "cursor": "c2"
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": true,
+                "endCursor": "c2"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 2,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "__fragments": [
+              "FixturesFeed_query"
+            ],
+            "__id": "client:root"
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "feed",
+        "artifact": "FixturesFeed_query",
+        "recordId": "client:root",
+        "variables": {
+          "count": 2
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 2,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginMutation",
+        "id": "m1",
+        "artifact": "FixturesCreatePostMutation",
+        "variables": {
+          "input": {
+            "title": "Alpha",
+            "clientMutationId": "m1"
+          },
+          "connections": [
+            "client:root:__FixturesFeed_feed_connection"
+          ]
+        },
+        "optimisticResponse": {
+          "createPost": {
+            "postEdge": {
+              "node": {
+                "id": "client:temp-a",
+                "title": "Alpha (optimistic)",
+                "status": "DRAFT"
+              },
+              "cursor": null
+            },
+            "post": {
+              "id": "client:temp-a",
+              "title": "Alpha (optimistic)"
+            },
+            "clientMutationId": "m1"
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m1",
+            "post": {
+              "__ref": "client:temp-a"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 3,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "client:temp-a": {
+            "__id": "client:temp-a",
+            "__typename": "Post",
+            "id": "client:temp-a",
+            "status": "DRAFT",
+            "title": "Alpha (optimistic)"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": null,
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "client:temp-a",
+                      "__typename": "Post",
+                      "id": "client:temp-a",
+                      "title": "Alpha (optimistic)"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "feed"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginMutation",
+        "id": "m2",
+        "artifact": "FixturesCreatePostMutation",
+        "variables": {
+          "input": {
+            "title": "Beta",
+            "clientMutationId": "m2"
+          },
+          "connections": [
+            "client:root:__FixturesFeed_feed_connection"
+          ]
+        },
+        "optimisticResponse": {
+          "createPost": {
+            "postEdge": {
+              "node": {
+                "id": "client:temp-b",
+                "title": "Beta (optimistic)",
+                "status": "DRAFT"
+              },
+              "cursor": null
+            },
+            "post": {
+              "id": "client:temp-b",
+              "title": "Beta (optimistic)"
+            },
+            "clientMutationId": "m2"
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m1",
+            "post": {
+              "__ref": "client:temp-a"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:local:1": {
+            "__id": "client:local:1",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})": {
+              "__ref": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})"
+            }
+          },
+          "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})": {
+            "__id": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m2",
+            "post": {
+              "__ref": "client:temp-b"
+            },
+            "postEdge": {
+              "__ref": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge"
+            }
+          },
+          "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge": {
+            "__id": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-b"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 4,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2",
+                "client:root:__FixturesFeed_feed_connection:edges:3"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:3": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:3",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-b"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "client:temp-a": {
+            "__id": "client:temp-a",
+            "__typename": "Post",
+            "id": "client:temp-a",
+            "status": "DRAFT",
+            "title": "Alpha (optimistic)"
+          },
+          "client:temp-b": {
+            "__id": "client:temp-b",
+            "__typename": "Post",
+            "id": "client:temp-b",
+            "status": "DRAFT",
+            "title": "Beta (optimistic)"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": null,
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "client:temp-a",
+                      "__typename": "Post",
+                      "id": "client:temp-a",
+                      "title": "Alpha (optimistic)"
+                    }
+                  },
+                  {
+                    "cursor": null,
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "client:temp-b",
+                      "__typename": "Post",
+                      "id": "client:temp-b",
+                      "title": "Beta (optimistic)"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "feed"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "resolveMutation",
+        "id": "m2",
+        "payload": {
+          "data": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "p5",
+                  "title": "Beta",
+                  "status": "PUBLISHED"
+                },
+                "cursor": "c5"
+              },
+              "post": {
+                "id": "p5",
+                "title": "Beta"
+              },
+              "clientMutationId": "m2"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m1",
+            "post": {
+              "__ref": "client:temp-a"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:local:1": {
+            "__id": "client:local:1",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})": {
+              "__ref": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})"
+            }
+          },
+          "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})": {
+            "__id": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m2",
+            "post": {
+              "__ref": "p5"
+            },
+            "postEdge": {
+              "__ref": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge"
+            }
+          },
+          "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge": {
+            "__id": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 4,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2",
+                "client:root:__FixturesFeed_feed_connection:edges:3"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:3": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:3",
+            "__typename": "PostEdge",
+            "cursor": null,
+            "node": {
+              "__ref": "client:temp-a"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "client:temp-a": {
+            "__id": "client:temp-a",
+            "__typename": "Post",
+            "id": "client:temp-a",
+            "status": "DRAFT",
+            "title": "Alpha (optimistic)"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "p5": {
+            "__id": "p5",
+            "__typename": "Post",
+            "id": "p5",
+            "status": "PUBLISHED",
+            "title": "Beta"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": "c5",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p5",
+                      "__typename": "Post",
+                      "id": "p5",
+                      "title": "Beta"
+                    }
+                  },
+                  {
+                    "cursor": null,
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "client:temp-a",
+                      "__typename": "Post",
+                      "id": "client:temp-a",
+                      "title": "Alpha (optimistic)"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "feed"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "createPost": {
+              "clientMutationId": "m2",
+              "post": {
+                "id": "p5",
+                "title": "Beta"
+              },
+              "postEdge": {
+                "cursor": "c5",
+                "node": {
+                  "id": "p5",
+                  "status": "PUBLISHED",
+                  "title": "Beta"
+                }
+              }
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "resolveMutation",
+        "id": "m1",
+        "payload": {
+          "data": {
+            "createPost": null
+          },
+          "errors": [
+            {
+              "message": "alpha failed"
+            }
+          ]
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m1\",\"title\":\"Alpha\"})": null
+          },
+          "client:local:1": {
+            "__id": "client:local:1",
+            "__typename": "__Root",
+            "createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})": {
+              "__ref": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})"
+            }
+          },
+          "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})": {
+            "__id": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": "m2",
+            "post": {
+              "__ref": "p5"
+            },
+            "postEdge": {
+              "__ref": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge"
+            }
+          },
+          "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge": {
+            "__id": "client:local:1:createPost(input:{\"clientMutationId\":\"m2\",\"title\":\"Beta\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root": {
+            "__FixturesFeed_feed_connection": {
+              "__ref": "client:root:__FixturesFeed_feed_connection"
+            },
+            "__id": "client:root",
+            "__typename": "__Root",
+            "feed(first:2)": {
+              "__ref": "client:root:feed(first:2)"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection": {
+            "__connection_next_edge_index": 3,
+            "__id": "client:root:__FixturesFeed_feed_connection",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:__FixturesFeed_feed_connection:edges:0",
+                "client:root:__FixturesFeed_feed_connection:edges:1",
+                "client:root:__FixturesFeed_feed_connection:edges:2"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:__FixturesFeed_feed_connection:pageInfo"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:0": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:1": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:edges:2": {
+            "__id": "client:root:__FixturesFeed_feed_connection:edges:2",
+            "__typename": "PostEdge",
+            "cursor": "c5",
+            "node": {
+              "__ref": "p5"
+            }
+          },
+          "client:root:__FixturesFeed_feed_connection:pageInfo": {
+            "__id": "client:root:__FixturesFeed_feed_connection:pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true,
+            "hasPreviousPage": false,
+            "startCursor": null
+          },
+          "client:root:feed(first:2)": {
+            "__id": "client:root:feed(first:2)",
+            "__typename": "PostConnection",
+            "edges": {
+              "__refs": [
+                "client:root:feed(first:2):edges:0",
+                "client:root:feed(first:2):edges:1"
+              ]
+            },
+            "pageInfo": {
+              "__ref": "client:root:feed(first:2):pageInfo"
+            }
+          },
+          "client:root:feed(first:2):edges:0": {
+            "__id": "client:root:feed(first:2):edges:0",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root:feed(first:2):edges:1": {
+            "__id": "client:root:feed(first:2):edges:1",
+            "__typename": "PostEdge",
+            "cursor": "c2",
+            "node": {
+              "__ref": "p2"
+            }
+          },
+          "client:root:feed(first:2):pageInfo": {
+            "__id": "client:root:feed(first:2):pageInfo",
+            "__typename": "PageInfo",
+            "endCursor": "c2",
+            "hasNextPage": true
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "First"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": null,
+            "id": "p2",
+            "status": "PUBLISHED",
+            "tags": [],
+            "title": "Second"
+          },
+          "p5": {
+            "__id": "p5",
+            "__typename": "Post",
+            "id": "p5",
+            "status": "PUBLISHED",
+            "title": "Beta"
+          }
+        },
+        "snapshots": {
+          "feed": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "cursor": "c1",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p1",
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First"
+                    }
+                  },
+                  {
+                    "cursor": "c2",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p2",
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second"
+                    }
+                  },
+                  {
+                    "cursor": "c5",
+                    "node": {
+                      "__fragments": [
+                        "FixturesPostCard_post"
+                      ],
+                      "__id": "p5",
+                      "__typename": "Post",
+                      "id": "p5",
+                      "title": "Beta"
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "c2",
+                  "hasNextPage": true
+                }
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "feed"
+        ],
+        "availability": null,
+        "error": {
+          "messages": [
+            "alpha failed"
+          ]
+        },
+        "result": {
+          "data": {
+            "createPost": null
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

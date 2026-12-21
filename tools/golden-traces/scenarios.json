@@ -1360,6 +1360,2187 @@
           "variables": {}
         }
       ]
+    },
+    {
+      "name": "pilot-gc-double-retain",
+      "description": "Same operation retained twice: releasing one retain keeps data through GC; releasing both collects",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernStore-test.js",
+        "test": "when same operation retained multiple times, data is only collected until fully released from buffer"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "retain",
+          "id": "r1",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "retain",
+          "id": "r2",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "release",
+          "id": "r1"
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "release",
+          "id": "r2"
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-gc-subscription-not-root",
+      "description": "Active fragment subscription does NOT root records: GC collects all unretained data despite subscription (Loop8 GC-root correction)",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernStore-test.js",
+        "test": "only collects unreferenced data"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "card-p1",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "unsubscribe",
+          "id": "card-p1"
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        }
+      ],
+      "knownDivergence": {
+        "reason": "Kotlin GC roots active subscribers' seen records (parity item 18, deliberate); JS _collect roots only retained operations, collecting subscribed-but-unretained records.",
+        "allow": [
+          "step 2 (gc): outputs.store",
+          "step 2 (gc): outputs.snapshots",
+          "step 3 (check): outputs.store",
+          "step 3 (check): outputs.snapshots",
+          "step 4 (unsubscribe): outputs.store",
+          "step 4 (unsubscribe): outputs.snapshots"
+        ]
+      }
+    },
+    {
+      "name": "pilot-gc-during-optimistic",
+      "description": "GC while optimistic @appendEdge pending keeps optimistic + retained data; rollback then GC",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernStore-test.js",
+        "test": "GC pauses during optimistic updates."
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "retain",
+          "id": "r1",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "beginMutation",
+          "id": "m1",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "Temp",
+              "clientMutationId": "m1"
+            },
+            "connections": [
+              "client:root:__FixturesFeed_feed_connection"
+            ]
+          },
+          "optimisticResponse": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "client:temp-gc",
+                  "title": "Temp (optimistic)",
+                  "status": "DRAFT"
+                },
+                "cursor": null
+              },
+              "post": {
+                "id": "client:temp-gc",
+                "title": "Temp (optimistic)"
+              },
+              "clientMutationId": "m1"
+            }
+          }
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m1",
+          "payload": {
+            "data": {
+              "createPost": null
+            },
+            "errors": [
+              {
+                "message": "nope"
+              }
+            ]
+          }
+        },
+        {
+          "type": "release",
+          "id": "r1"
+        },
+        {
+          "type": "gc"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        }
+      ],
+      "knownDivergence": {
+        "reason": "Final release+GC: Kotlin feed subscription roots the connection graph (item 18); JS collects it. GC-during-optimistic steps agree.",
+        "allow": [
+          "step 7 (gc): outputs.store",
+          "step 7 (gc): outputs.snapshots",
+          "step 8 (check): outputs.store",
+          "step 8 (check): outputs.snapshots"
+        ]
+      }
+    },
+    {
+      "name": "pilot-optimistic-network-error",
+      "description": "Optimistic @appendEdge rolled back on network error (not GraphQL errors)",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithOptimisticResponse-test.js",
+        "test": "reverts optimistic response on error."
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "beginMutation",
+          "id": "m1",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "Net",
+              "clientMutationId": "m1"
+            },
+            "connections": [
+              "client:root:__FixturesFeed_feed_connection"
+            ]
+          },
+          "optimisticResponse": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "client:temp-net",
+                  "title": "Net (optimistic)",
+                  "status": "DRAFT"
+                },
+                "cursor": null
+              },
+              "post": {
+                "id": "client:temp-net",
+                "title": "Net (optimistic)"
+              },
+              "clientMutationId": "m1"
+            }
+          }
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m1",
+          "networkError": "network down"
+        }
+      ]
+    },
+    {
+      "name": "pilot-optimistic-overlapping",
+      "description": "Two overlapping optimistic appends resolved out of order: second succeeds, first then errors",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayPublishQueue-test.js",
+        "test": "(publish queue optimistic layer ordering)"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "beginMutation",
+          "id": "m1",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "Alpha",
+              "clientMutationId": "m1"
+            },
+            "connections": [
+              "client:root:__FixturesFeed_feed_connection"
+            ]
+          },
+          "optimisticResponse": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "client:temp-a",
+                  "title": "Alpha (optimistic)",
+                  "status": "DRAFT"
+                },
+                "cursor": null
+              },
+              "post": {
+                "id": "client:temp-a",
+                "title": "Alpha (optimistic)"
+              },
+              "clientMutationId": "m1"
+            }
+          }
+        },
+        {
+          "type": "beginMutation",
+          "id": "m2",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "Beta",
+              "clientMutationId": "m2"
+            },
+            "connections": [
+              "client:root:__FixturesFeed_feed_connection"
+            ]
+          },
+          "optimisticResponse": {
+            "createPost": {
+              "postEdge": {
+                "node": {
+                  "id": "client:temp-b",
+                  "title": "Beta (optimistic)",
+                  "status": "DRAFT"
+                },
+                "cursor": null
+              },
+              "post": {
+                "id": "client:temp-b",
+                "title": "Beta (optimistic)"
+              },
+              "clientMutationId": "m2"
+            }
+          }
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m2",
+          "payload": {
+            "data": {
+              "createPost": {
+                "postEdge": {
+                  "node": {
+                    "id": "p5",
+                    "title": "Beta",
+                    "status": "PUBLISHED"
+                  },
+                  "cursor": "c5"
+                },
+                "post": {
+                  "id": "p5",
+                  "title": "Beta"
+                },
+                "clientMutationId": "m2"
+              }
+            }
+          }
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m1",
+          "payload": {
+            "data": {
+              "createPost": null
+            },
+            "errors": [
+              {
+                "message": "alpha failed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-optimistic-delete-rollback",
+      "description": "Optimistic @deleteRecord deletes the record (connection edge remains, node reads null); GraphQL error rollback restores it",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteMutationWithDeclarativeMutation-test.js",
+        "test": "executes the optimist response, and remove the given id from the store"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "beginMutation",
+          "id": "m1",
+          "artifact": "FixturesDeletePostMutation",
+          "variables": {
+            "input": {
+              "id": "p1",
+              "clientMutationId": "cm1"
+            }
+          },
+          "optimisticResponse": {
+            "deletePost": {
+              "deletedPostId": "p1",
+              "clientMutationId": "cm1"
+            }
+          }
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m1",
+          "payload": {
+            "data": {
+              "deletePost": null
+            },
+            "errors": [
+              {
+                "message": "delete failed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-connection-insert-before-unknown",
+      "description": "insertEdgeBefore known/unknown cursor, insertEdgeAfter unknown cursor, deleteNode missing node is no-op",
+      "upstream": {
+        "file": "packages/relay-runtime/handlers/connection/__tests__/ConnectionHandler-test.js",
+        "test": "inserts the edge before the edge with the given cursor / prepends the edge if the cursor is not found / appends the edge if the cursor is not found / does nothing if the node is not found"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "createRecord",
+              "recordId": "p50",
+              "recordType": "Post",
+              "fields": {
+                "id": "p50",
+                "title": "Inserted 50",
+                "status": "PUBLISHED",
+                "createdAt": null,
+                "tags": []
+              }
+            },
+            {
+              "op": "createRecord",
+              "recordId": "p51",
+              "recordType": "Post",
+              "fields": {
+                "id": "p51",
+                "title": "Inserted 51",
+                "status": "PUBLISHED",
+                "createdAt": null,
+                "tags": []
+              }
+            },
+            {
+              "op": "createRecord",
+              "recordId": "p52",
+              "recordType": "Post",
+              "fields": {
+                "id": "p52",
+                "title": "Inserted 52",
+                "status": "PUBLISHED",
+                "createdAt": null,
+                "tags": []
+              }
+            }
+          ]
+        },
+        {
+          "type": "connectionOps",
+          "ops": [
+            {
+              "op": "insertEdgeBefore",
+              "parentId": "client:root",
+              "connectionKey": "FixturesFeed_feed",
+              "nodeId": "p50",
+              "edgeType": "PostEdge",
+              "cursor": "c2"
+            }
+          ]
+        },
+        {
+          "type": "connectionOps",
+          "ops": [
+            {
+              "op": "insertEdgeBefore",
+              "parentId": "client:root",
+              "connectionKey": "FixturesFeed_feed",
+              "nodeId": "p51",
+              "edgeType": "PostEdge",
+              "cursor": "c-unknown"
+            }
+          ]
+        },
+        {
+          "type": "connectionOps",
+          "ops": [
+            {
+              "op": "insertEdgeAfter",
+              "parentId": "client:root",
+              "connectionKey": "FixturesFeed_feed",
+              "nodeId": "p52",
+              "edgeType": "PostEdge",
+              "cursor": "c-unknown"
+            }
+          ]
+        },
+        {
+          "type": "connectionOps",
+          "ops": [
+            {
+              "op": "deleteNode",
+              "parentId": "client:root",
+              "connectionKey": "FixturesFeed_feed",
+              "nodeId": "p999"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pilot-connection-append-existing-dedupe",
+      "description": "@appendEdge for a node already in the connection does not duplicate the edge",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteMutationWithDeclarativeMutation-test.js",
+        "test": "does not insert nodes into connections where that node already exists"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "First",
+              "clientMutationId": "cm1"
+            },
+            "connections": [
+              "client:root:__FixturesFeed_feed_connection"
+            ]
+          },
+          "payload": {
+            "data": {
+              "createPost": {
+                "postEdge": {
+                  "node": {
+                    "id": "p1",
+                    "title": "First",
+                    "status": "PUBLISHED"
+                  },
+                  "cursor": "c1"
+                },
+                "post": {
+                  "id": "p1",
+                  "title": "First"
+                },
+                "clientMutationId": "cm1"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-connection-unknown-cursor-page",
+      "description": "Forward pagination page with unknown cursor is skipped; null endCursor does not overwrite pageInfo",
+      "upstream": {
+        "file": "packages/relay-runtime/handlers/connection/__tests__/ConnectionHandler-test.js",
+        "test": "skips forward pagination payloads with unknown cursors / ignores null end cursors"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedPaginationQuery",
+          "variables": {
+            "count": 1,
+            "cursor": "c-unknown"
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p9",
+                      "title": "Ninth",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c9"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c9"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedPaginationQuery",
+          "variables": {
+            "count": 1,
+            "cursor": "c2"
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p3",
+                      "title": "Third",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c3"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "knownDivergence": {
+        "reason": "Loop8 made unknown-cursor rejection atomic; JS clones the skipped page edges into the connection as orphans and advances __connection_next_edge_index. Edges list/pageInfo semantics match.",
+        "allow": [
+          "edges:2",
+          "edges:3",
+          "__connection_next_edge_index"
+        ]
+      }
+    },
+    {
+      "name": "pilot-absent-fields-preserve",
+      "description": "Absent payload fields do not overwrite cached values (Loop8 L8-2); explicit null clears",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+        "test": "skips client fields not present in the payload but present in the store (absent-field normalization)"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user-card",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "post-card",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p11",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "__isActor": "User"
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "id": "p11"
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": null,
+                "avatarUrl": null
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": null
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-missing-linked-record",
+      "description": "Deleting a linked record makes check missing and notifies; refetch restores and notifies",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/DataChecker-test.js",
+        "test": "returns missing if a linked record is missing"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "feed",
+          "artifact": "FixturesFeed_query",
+          "recordId": "client:root",
+          "variables": {
+            "count": 2
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "card-p1",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "deleteRecord",
+              "recordId": "p1"
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          },
+          "payload": {
+            "data": {
+              "feed": {
+                "edges": [
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p1",
+                      "title": "First",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c1"
+                  },
+                  {
+                    "node": {
+                      "__typename": "Post",
+                      "id": "p2",
+                      "title": "Second",
+                      "status": "PUBLISHED",
+                      "createdAt": null,
+                      "tags": [],
+                      "author": null
+                    },
+                    "cursor": "c2"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "c2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesFeedQuery",
+          "variables": {
+            "count": 2,
+            "cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-plural-null-entries",
+      "description": "Plural linked fields with null entries normalize and read back with nulls preserved",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+        "test": "(plural linked field null entries)"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                null,
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                },
+                null,
+                {
+                  "__typename": "Comment",
+                  "id": "cm1",
+                  "body": "hi"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                },
+                null
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-condition-missing-check",
+      "description": "@include/@skip condition decides missing: absent bio missing only when included",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ConditionalSelections-test.js",
+        "test": "checks missing data when the condition is true / false"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "u1",
+                "title": "Node Post",
+                "author": null
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "card-bio",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "card-nobio",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": false,
+            "avatarSize": 128
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-type-refinement-typename-change",
+      "description": "Inline fragments skip non-matching type; same id re-published with new __typename applies (Loop8 typename change)",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-TypeRefinement-test.js",
+        "test": "(type refinement mismatch)"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "Comment",
+                "id": "u1"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Now User",
+                "bio": "bio2",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-required-bubbles-to-fragment",
+      "description": "@required(action: THROW) null name bubbles to fragment boundary (data null, not missing, no throw); fixing value recovers",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-RequiredFields-test.js",
+        "test": "does not allow unexpected nulls to escape fragment boundaries"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "user-card",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u0",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": null,
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": null
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "knownDivergence": {
+        "reason": "Kotlin @required(THROW) throws at read (loop6 deliberate); JS reader bubbles null to fragment boundary and records a fieldError, throwing only in React snapshot handling. Subscriber notification/isMissingData differ as a consequence.",
+        "allow": [
+          "notifications",
+          "isMissingData",
+          "lookupError"
+        ]
+      }
+    },
+    {
+      "name": "pilot-invalidation-stale",
+      "description": "Retained operation: invalidateRecord/invalidateStore make check stale until re-execute (upstream retains before execute; unretained check divergence recorded in docs/parity-fix-loop.md pilot entry)",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-CheckWithLocalInvalidation-test.js",
+        "test": "returns stale if operation was written before record was invalidated"
+      },
+      "steps": [
+        {
+          "type": "retain",
+          "id": "r1",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "invalidateRecord",
+              "recordId": "u0"
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "invalidateStore"
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "pilot-client-fields-absent",
+      "description": "Client-extension/resolver fields absent from payload do not make query missing",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+        "test": "skips client fields not present in the payload or store"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Client User"
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "subscribe",
+          "id": "client-user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        }
+      ]
+    },
+    {
+      "name": "pilot-invalidation-unretained-check",
+      "description": "Unretained operation: invalidateRecord then republish — JS check stays stale (fetch epoch only for retained ops), Kotlin available",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-CheckWithLocalInvalidation-test.js",
+        "test": "returns stale if operation was written before record was invalidated"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "invalidateRecord",
+              "recordId": "u0"
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u0",
+                "name": "Viewer",
+                "bio": "hello",
+                "avatarUrl": "https://example.com/a128.png"
+              },
+              "node": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Node User",
+                "bio": "node bio",
+                "__isActor": "User"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Search User"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p10",
+                  "title": "Featured"
+                }
+              ],
+              "post": {
+                "id": "p11",
+                "title": "Card Post",
+                "status": "DRAFT",
+                "createdAt": null,
+                "tags": [],
+                "author": {
+                  "id": "u0",
+                  "name": "Viewer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "invalidateStore"
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": true,
+            "searchText": "x"
+          }
+        }
+      ],
+      "knownDivergence": {
+        "reason": "JS tracks fetch epoch only for retained operations, so unretained check stays stale after invalidation+republish; Kotlin republish clears the record stale mark (documented model). Aligning means adopting JS retained-operation epoch model in RelayStore.check.",
+        "allow": [
+          "availability"
+        ]
+      }
     }
   ]
 }

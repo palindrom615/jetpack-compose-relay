@@ -8,6 +8,7 @@ import io.relaykotlin.runtime.network.GraphQLResponseException
 import io.relaykotlin.runtime.network.Network
 import io.relaykotlin.runtime.query.ConcreteRequest
 import io.relaykotlin.runtime.query.ReaderFragment
+import io.relaykotlin.runtime.query.RelayResult
 import io.relaykotlin.runtime.query.RelayArtifactJson
 import io.relaykotlin.runtime.store.Disposable
 import io.relaykotlin.runtime.store.OperationDescriptor
@@ -79,8 +80,30 @@ class GoldenTraceReplayTest {
             val trace = json.parseToJsonElement(
                 File(tracesDir, "traces/$name.json").readText(),
             ).jsonObject
-            failures += replayScenario(name, trace)
+            val scenarioFailures = replayScenario(name, trace)
+            val known = trace["knownDivergence"]?.jsonObject
+            if (known == null) {
+                failures += scenarioFailures
+            } else {
+                // Known-divergence scenarios still replay every step;
+                // only diffs matching the recorded allow-patterns are
+                // tolerated, and at least one must still reproduce so
+                // the marker cannot outlive the divergence.
+                val allow = known.getValue("allow").jsonArray
+                    .map { it.jsonPrimitive.content }
+                val (tolerated, unexpected) = scenarioFailures.partition { failure ->
+                    allow.any { failure.contains(it) }
+                }
+                failures += unexpected
+                if (tolerated.isEmpty()) {
+                    failures += "$name: known divergence no longer reproduces; " +
+                        "remove the knownDivergence marker"
+                }
+            }
         }
+        // JUnit console truncates assertion messages; print every
+        // divergence so preflight/CI logs carry the full list.
+        failures.forEach { println("GOLDEN-DIVERGENCE $it") }
         assertTrue(
             failures.isEmpty(),
             "Golden trace divergences (${failures.size}):\n" + failures.joinToString("\n"),
@@ -152,6 +175,7 @@ class GoldenTraceReplayTest {
                 }),
         )
         val snapshots = linkedMapOf<String, SingularReaderSelector>()
+        val subscriptions = mutableMapOf<String, Disposable>()
         val notifications = mutableSetOf<String>()
         val retained = mutableMapOf<String, Disposable>()
         val pending = mutableMapOf<String, PendingMutation>()
@@ -224,14 +248,23 @@ class GoldenTraceReplayTest {
                     }
                     pending[action.str("id")] = PendingMutation(
                         deferred, job, request, variables, { failure }, { response },
+                        // Capture this mutation's local root now: with
+                        // overlapping mutations the newest root at resolve
+                        // time may belong to a later mutation.
+                        localRoot = newestLocalRoot(env),
                     )
                 }
                 "resolveMutation" -> {
                     val mutation = pending.remove(action.str("id"))
                         ?: error("no pending mutation ${action.str("id")}")
-                    mutation.deferred.complete(
-                        action.getValue("payload").jsonObject.toGraphQLResponse(),
-                    )
+                    val networkError = action["networkError"]?.jsonPrimitive?.content
+                    if (networkError != null) {
+                        mutation.deferred.completeExceptionally(RuntimeException(networkError))
+                    } else {
+                        mutation.deferred.complete(
+                            action.getValue("payload").jsonObject.toGraphQLResponse(),
+                        )
+                    }
                     mutation.job.join()
                     when (val failure = mutation.failure()) {
                         is GraphQLResponseException ->
@@ -243,7 +276,18 @@ class GoldenTraceReplayTest {
                             ?.let { errors -> error = errorJson(errors.map { it.message }) }
                         else -> error = errorJson(listOf(failure.message ?: failure.toString()))
                     }
-                    result = resultSnapshot(env, mutation.request, mutation.variables, localRoot = true)
+                    // Network error: JS onError delivers no response, so
+                    // the recorded result is null, not a store snapshot.
+                    result = if (mutation.failure() != null &&
+                        mutation.failure() !is GraphQLResponseException
+                    ) {
+                        JsonNull
+                    } else {
+                        resultSnapshot(
+                            env, mutation.request, mutation.variables,
+                            localRoot = true, rootOverride = mutation.localRoot,
+                        )
+                    }
                 }
                 "subscribe" -> {
                     val fragment = fragment(action.str("artifact"))
@@ -254,8 +298,10 @@ class GoldenTraceReplayTest {
                     )
                     snapshots[action.str("id")] = selector
                     val id = action.str("id")
-                    env.store.subscribe(env.store.lookup(selector)) { notifications.add(id) }
+                    subscriptions[id] =
+                        env.store.subscribe(env.store.lookup(selector)) { notifications.add(id) }
                 }
+                "unsubscribe" -> subscriptions.remove(action.str("id"))?.dispose()
                 "localUpdate" -> env.commitUpdate { proxy ->
                     for (opElement in action.getValue("ops").jsonArray) {
                         val op = opElement.jsonObject
@@ -275,6 +321,8 @@ class GoldenTraceReplayTest {
                                     ?.setLinkedRecord(target, op.str("field"))
                             }
                             "deleteRecord" -> proxy.delete(op.str("recordId"))
+                            "invalidateRecord" -> proxy.get(op.str("recordId"))?.invalidateRecord()
+                            "invalidateStore" -> proxy.invalidateStore()
                             else -> error("unknown local op ${op.str("op")}")
                         }
                     }
@@ -337,13 +385,24 @@ class GoldenTraceReplayTest {
                         "store" to canonicalStore(env),
                         "snapshots" to JsonObject(
                             snapshots.entries.sortedBy { it.key }.associate { (id, selector) ->
-                                val snap = env.store.lookup(selector)
-                                id to JsonObject(
-                                    mapOf(
-                                        "data" to canonicalizeData(snap.data),
-                                        "isMissingData" to JsonPrimitive(snap.isMissingData),
-                                    ),
-                                )
+                                id to try {
+                                    val snap = env.store.lookup(selector)
+                                    JsonObject(
+                                        mapOf(
+                                            "data" to canonicalizeData(snap.data),
+                                            "isMissingData" to JsonPrimitive(snap.isMissingData),
+                                        ),
+                                    )
+                                } catch (e: Exception) {
+                                    // Mirrors generate-traces.js lookupError capture.
+                                    JsonObject(
+                                        mapOf(
+                                            "data" to JsonNull,
+                                            "isMissingData" to JsonPrimitive(true),
+                                            "lookupError" to JsonPrimitive(true),
+                                        ),
+                                    )
+                                }
                             },
                         ),
                         "notifications" to JsonArray(
@@ -374,6 +433,7 @@ class GoldenTraceReplayTest {
         val variables: Map<String, Any?>,
         val failure: () -> Throwable?,
         val response: () -> GraphQLResponse?,
+        val localRoot: String?,
     )
 
     private fun request(name: String): ConcreteRequest =
@@ -397,15 +457,27 @@ class GoldenTraceReplayTest {
         request: ConcreteRequest,
         variables: Map<String, Any?>,
         localRoot: Boolean,
+        rootOverride: String? = null,
     ): JsonElement {
-        val rootID = if (localRoot) newestLocalRoot(env) ?: ROOT_ID else ROOT_ID
-        val snap = env.store.lookup(SingularReaderSelector(rootID, request.fragment, variables))
-        return JsonObject(
-            mapOf(
-                "data" to canonicalizeData(snap.data),
-                "isMissingData" to JsonPrimitive(snap.isMissingData),
-            ),
-        )
+        val rootID = rootOverride
+            ?: if (localRoot) newestLocalRoot(env) ?: ROOT_ID else ROOT_ID
+        return try {
+            val snap = env.store.lookup(SingularReaderSelector(rootID, request.fragment, variables))
+            JsonObject(
+                mapOf(
+                    "data" to canonicalizeData(snap.data),
+                    "isMissingData" to JsonPrimitive(snap.isMissingData),
+                ),
+            )
+        } catch (e: Exception) {
+            JsonObject(
+                mapOf(
+                    "data" to JsonNull,
+                    "isMissingData" to JsonPrimitive(true),
+                    "lookupError" to JsonPrimitive(true),
+                ),
+            )
+        }
     }
 
     private fun newestLocalRoot(env: RelayEnvironment): String? =
@@ -430,6 +502,8 @@ class GoldenTraceReplayTest {
                 // it when the record has an id (weak records keep it,
                 // matching the JS weak-model record shape).
                 if (key.startsWith("\$r:")) continue
+                // Invalidation epoch: see generate-traces.js canonicalStore.
+                if (key == "__invalidated_at") continue
                 if (key == "__relay_model_instance" &&
                     record.fields.containsKey("id")
                 ) {
@@ -475,6 +549,23 @@ class GoldenTraceReplayTest {
         is Double -> if (value % 1.0 == 0.0) JsonPrimitive(value.toLong()) else JsonPrimitive(value)
         is Number -> JsonPrimitive(value.toLong())
         is List<*> -> JsonArray(value.map { canonicalizeData(it) })
+        // @catch(to: RESULT) values: JS reader produces {ok, value} /
+        // {ok: false, error}; mirror that shape (error messages only).
+        is RelayResult.Ok<*> -> JsonObject(
+            mapOf("ok" to JsonPrimitive(true), "value" to canonicalizeData(value.value)),
+        )
+        is RelayResult.Err -> JsonObject(
+            mapOf(
+                "ok" to JsonPrimitive(false),
+                "error" to JsonObject(
+                    mapOf(
+                        "message" to JsonPrimitive(
+                            value.errors.firstOrNull()?.message ?: "",
+                        ),
+                    ),
+                ),
+            ),
+        )
         is Map<*, *> -> JsonObject(
             value.entries
                 .filter { it.key.toString() != "__fragmentOwner" && it.key.toString() != "__clientEdgeTraversalPath" }
