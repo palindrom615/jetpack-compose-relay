@@ -227,9 +227,11 @@ public class StreamingJsonNormalizer(
             ?: peek.id?.takeIf { it.isNotEmpty() }
             ?: generateClientID(parentID!!, parentStorageKey!!, index)
         // Payload __typename wins over the selection's concreteType, as in
-        // RelayResponseNormalizer; an existing record keeps its typename.
+        // RelayResponseNormalizer; an existing record whose typename
+        // differs from the payload's is replaced below (loop8), except
+        // the fixed root, which keeps its intrinsic type.
         val creationType = fixedType ?: peek.typename ?: concreteType ?: "Unknown"
-        val record = recordSource.getForWrite(dataID) ?: Record(
+        var record = recordSource.getForWrite(dataID) ?: Record(
             id = dataID,
             typename = creationType,
             fields = if (creationType.isNotEmpty() && creationType != "Unknown") {
@@ -238,6 +240,13 @@ public class StreamingJsonNormalizer(
                 mutableMapOf()
             },
         ).also { recordSource.set(dataID, it) }
+        if (fixedID == null && peek.typename != null &&
+            peek.typename.isNotEmpty() && peek.typename != "Unknown" &&
+            peek.typename != record.typename
+        ) {
+            record = Record(dataID, peek.typename, record.fields)
+            recordSource.set(dataID, record)
+        }
         if (record.typename.isNotEmpty() && record.typename != "Unknown") {
             record.setScalar("__typename", record.typename)
         }
@@ -261,6 +270,17 @@ public class StreamingJsonNormalizer(
             if (matched == null) {
                 reader.skipValue()
             } else {
+                // Duplicate JSON key: last value wins (as in tree
+                // decoding), but handle payloads from the earlier
+                // occurrence must not also run — handlers would fire
+                // twice for one field (loop8). Snapshot the payload
+                // list so this occurrence's payloads can supersede
+                // identical earlier ones below.
+                val payloadsBefore = if (key in seenResponseKeys) {
+                    handlePayloads.toList()
+                } else {
+                    null
+                }
                 seenResponseKeys.add(key)
                 if (matched.size == 1) {
                     applySelection(reader, matched[0], record, variables)
@@ -273,32 +293,26 @@ public class StreamingJsonNormalizer(
                     val valueEnd = reader.pos
                     applySelectionGroup(reader, matched, record, variables, valueStart, valueEnd)
                 }
+                if (payloadsBefore != null) {
+                    val newPayloads = handlePayloads.drop(payloadsBefore.size)
+                    for (payload in newPayloads) {
+                        val earlier = handlePayloads.indexOfFirst {
+                            it !== payload &&
+                                it.dataID == payload.dataID &&
+                                it.fieldKey == payload.fieldKey &&
+                                it.handleKey == payload.handleKey &&
+                                it.handle == payload.handle
+                        }
+                        if (earlier >= 0) handlePayloads.removeAt(earlier)
+                    }
+                }
             }
         }
 
-        // Missing-field semantics, aligned with RelayResponseNormalizer:
-        // absent scalar/linked fields are written as null / empty list;
-        // absent handle fields emit no payload.
-        for (sel in activeSelections) {
-            when (sel) {
-                is NormalizationSelection.ScalarField -> {
-                    if (sel.responseKey !in seenResponseKeys) {
-                        writeScalarField(record, sel, null, variables)
-                    }
-                }
-                is NormalizationSelection.LinkedField -> {
-                    if (sel.responseKey !in seenResponseKeys) {
-                        val storageKey = resolveStorageKey(sel.name, sel.storageKey, sel.args, variables)
-                        if (sel.plural) {
-                            record.setLinkedRecordIds(storageKey, emptyList())
-                        } else {
-                            record.setLinkedRecordId(storageKey, null)
-                        }
-                    }
-                }
-                else -> Unit
-            }
-        }
+        // Absent-field semantics, aligned with RelayResponseNormalizer
+        // (loop8): fields absent from a partial/@defer payload are not
+        // written, so cached values survive and check() reports them
+        // missing; explicit null (handled in applySelection) clears.
         return dataID
     }
 
@@ -357,7 +371,9 @@ public class StreamingJsonNormalizer(
                     reader.peek() == 'n' -> {
                         reader.readNull()
                         if (selection.plural) {
-                            record.setLinkedRecordIds(storageKey, emptyList())
+                            // Explicit null plural reads back as null,
+                            // not an empty list (relay-runtime).
+                            record.setScalar(storageKey, null)
                         } else {
                             record.setLinkedRecordId(storageKey, null)
                         }
@@ -905,6 +921,46 @@ private fun readIncrementalPath(reader: FastJsonReader): List<Any>? =
         reader.skipValue()
         null
     }
+
+/**
+ * Rejects JSON text nested deeper than [FastJsonReader.MAX_DEPTH]
+ * before a recursive tree parser sees it (loop8): the streaming
+ * reader is depth-limited, but the kotlinx tree fallback
+ * (`parseToJsonElement`) and snapshot restore recurse per container,
+ * so a deeply nested payload could overflow the stack there instead
+ * of failing cleanly. Single pass, string/escape aware; grammar
+ * validation remains the real parser's job.
+ */
+internal fun checkJsonNestingDepth(
+    jsonText: String,
+    maxDepth: Int = FastJsonReader.MAX_DEPTH,
+) {
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for (ch in jsonText) {
+        if (inString) {
+            when {
+                escaped -> escaped = false
+                ch == '\\' -> escaped = true
+                ch == '"' -> inString = false
+            }
+        } else {
+            when (ch) {
+                '"' -> inString = true
+                '{', '[' -> {
+                    depth++
+                    if (depth > maxDepth) {
+                        throw IllegalArgumentException(
+                            "JSON nesting exceeds maximum depth $maxDepth",
+                        )
+                    }
+                }
+                '}', ']' -> depth--
+            }
+        }
+    }
+}
 
 /**
  * Minimal pull-style JSON reader over a [String] with strict grammar

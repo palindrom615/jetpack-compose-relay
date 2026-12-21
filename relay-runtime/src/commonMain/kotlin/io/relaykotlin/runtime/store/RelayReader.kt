@@ -123,7 +123,12 @@ public class RelayReader(
             isMissingData = state.isMissingData,
             seenRecords = state.seenRecords,
             selector = selector,
-            missingClientEdges = state.missingClientEdges,
+            // The same edge can be read more than once in one snapshot
+            // (repeated spreads / resolver deps); report it once so
+            // fetchMissingClientEdges does not fetch duplicates.
+            missingClientEdges = state.missingClientEdges.distinctBy {
+                Triple(it.targetID, it.fieldName, it.operationName)
+            },
             isMissingOnlyClientEdges = state.isMissingData &&
                 state.missingClientEdges.isNotEmpty() &&
                 !state.hasNonClientEdgeMissingData,
@@ -406,6 +411,11 @@ public class RelayReader(
                             }
                         }
                     } catch (t: Throwable) {
+                        // @catch converts field errors, never coroutine
+                        // cancellation (loop8): swallowing it would
+                        // break structured concurrency for resolvers /
+                        // handlers that suspend-check.
+                        if (t is kotlin.coroutines.cancellation.CancellationException) throw t
                         while (state.seenFieldErrors.size > errorMark) {
                             state.seenFieldErrors.removeAt(state.seenFieldErrors.lastIndex)
                         }
@@ -503,7 +513,16 @@ public class RelayReader(
             )
             state.seenRecords.addAll(depSnap.seenRecords)
             state.missingClientEdges.addAll(depSnap.missingClientEdges)
-            if (depSnap.missingClientEdges.isNotEmpty()) state.isMissingData = true
+            // Propagate root-fragment missingness (loop8): a resolver
+            // whose dependency field is absent must mark the snapshot
+            // missing, or fetch policies skip the network and render
+            // the resolver's partial-input result as complete.
+            if (depSnap.isMissingData) {
+                state.isMissingData = true
+                if (!depSnap.isMissingOnlyClientEdges) {
+                    state.hasNonClientEdgeMissingData = true
+                }
+            }
             depSnap.data
         } ?: record.fields.mapValues { (_, v) ->
             (v as? RecordValue.ScalarValue)?.value

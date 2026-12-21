@@ -1734,3 +1734,85 @@ in sibling worktrees; this section records only L6-3/L6-6.
   unmount policy) pointing at the detailed entries.
 - Not done: squashing the seven `loop7: remove moved file` commits —
   rewriting pushed `main` history was not authorized.
+
+## Loop 8 — clean-review findings (whole codebase), TDD
+
+Scope: all High/Medium/Low findings from the 2026-12-21 clean review at
+`28563f8`, fixed test-first: regression test written, red confirmed on
+pre-fix code, fix, green confirmed. Tests live in repo suites
+(`Loop8RuntimeCoreTest` 31, `Loop8NetworkHardeningTest` 18+JDK 3,
+compose lifecycle +14, `Loop8CodegenHardeningTest` 16, gradle
+`RelayTaskLogicTest` 13 + parser +4 + TestKit +5). Gradle blocked in
+VM; red/green executed via kotlinc manual harness / ProjectBuilder;
+Gradle/TestKit/iOS compile remain CI proof.
+
+- [x] L8-1 Subscriber/reader exception isolation; optimistic layer
+  always removable; `RelayLogEvent.StoreError`. Red 29/30 new tests
+  fail pre-fix (1 new-API compile-red), green after.
+- [x] L8-2 Absent payload fields no longer overwrite cache (tree +
+  streaming normalizers); `check()` reports MISSING. Explicit null
+  still clears.
+- [x] L8-3 Resolver root-fragment missing propagates to snapshot.
+- [~] L8-4 Cache/dedup keys collision-free (escaped storage key +
+  canonical JSON cache key retaining null args). Storage key itself
+  still drops null args for precomputed-key/persisted-snapshot compat,
+  so `{a:null}` vs `{}` store-level collision intentionally remains.
+- [~] L8-5 graphql-ws registration race atomic under mutex; all sends
+  serialized per socket (`graphqlWsSendsAreSerializedAcrossCallSites`
+  red concurrent=3, green=1). Exact race window not deterministically
+  reproducible single-threaded: registration tests pass pre-fix too;
+  fix rests on atomicity argument.
+- [x] L8-6 Compose subscription registration race: additive internal
+  `RelayStore.subscribeIfUnchanged`; all hooks wired. Red: 14/14 new
+  lifecycle tests fail pre-fix; green 41/41 + 2/2.
+- [x] L8-7 Client-edge fetch failure: bounded retry + error clearing
+  on new trigger; edge-only missing fetches edge, not whole query.
+- [~] L8-8 Codegen type loss fixed (Condition/ClientExtension
+  inline fragments, polymorphic spreads, nested linked lists,
+  SplitOperation argumentDefinitions; 16/16 red→green, golden traces
+  green). Remaining: real compiler emits `AliasedInlineFragmentSpread`
+  for conditional/branch spreads and runtime `ReaderSelection` has no
+  such kind — parser now fails explicitly; runtime AST addition is
+  follow-up. `@Immutable` codegen is opt-in (`composeImmutable`),
+  wired through the Gradle plugin separately.
+- [x] L8-9 Runner/plugin fail-open: missing schema/client-schema/
+  resolver/config inputs and zero artifacts fail fast before writing.
+- [x] L8-10 Plugin/adapter JVM target 21 → 17 (class major 61;
+  repo test asserts it).
+- [~] L8-11 Plugin marker: `pluginManagement { mavenCentral() }`
+  documented; `tools/verify-plugin-marker.sh` added and CI/release
+  steps wired (workflow diff may need manual patch if push 403s);
+  marker existence itself is CI publish-dry-run proof.
+- [x] L8-M1 Runtime mediums: notification on missingClientEdges
+  change, GC root/epoch/schedule-hold, typename change applied,
+  ConnectionHandler rejection atomicity, @appendNode dedupe, __errors
+  dedupe, unknown handler fail-fast, @catch rethrows cancellation,
+  incremental merge validation + truncation integrity (behavior
+  change: truncated hasNext streams now fail).
+- [~] L8-M2 Network mediums: batch-flush cancel isolation,
+  line-anchored bounded multipart, exact APQ miss (no mutation
+  re-execution), upload-map escaping, header casing, streaming/JDK
+  cancel leaks, mock resolver exception, bounded WS buffers + binary
+  surfacing. iOS actuals hardened (volatile selfClosed, binary error,
+  bounded channels, delegate retain) but compile/run unverified —
+  macOS CI only, no repo iOS test possible from Linux VM.
+- [x] L8-M3 Compose mediums: preloaded missing/deleted, DELIVER
+  errors clear on update (+`foldWithErrors`), pagination hasNext
+  external updates, env-swap loader reset/dispose, stale-lambda
+  no-op, callback exception isolation, README @Immutable claim
+  corrected.
+- [x] L8-M4 Compiler-adapter mediums: duplicate responseKey merge,
+  name-collision disambiguation/fail-fast, non-null fabrication
+  removed, parser silent defaults fail-fast, `__typename: String`,
+  @inline common abstract type, SDL extend-input/docblock drops,
+  explicit-null omission in variables (documented trade-off).
+- [x] L8-M5 Gradle/okhttp mediums: api() for leaked types,
+  stage-then-swap artifacts, symlink-safe stale cleanup,
+  scalarTypes/packageName validation, JS config literal masking +
+  warnings, source-set wiring fixed (was silently broken: Groovy
+  Closure overload) + warning on failure.
+- [x] L8-L Low bundle: tracker prune, codec registry sync, duplicate
+  JSON key handler once, deep copy, persistence exception/serialize,
+  toString redaction, equals symmetry, method handling, Retry-After
+  saturate, MANIFEST_NAME leak removed, doc mismatches. iOS BCV dump
+  gap documented (needs macOS dump generation first).

@@ -1,9 +1,9 @@
 public abstract class io/relaykotlin/gradle/GenerateRelayKotlinTask : org/gradle/api/DefaultTask {
-	public static final field MANIFEST_NAME Ljava/lang/String;
 	public fun <init> ()V
 	public final fun generate ()V
 	public abstract fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getClientSchemaFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getComposeImmutable ()Lorg/gradle/api/provider/Property;
 	public abstract fun getOutputDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPackageName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getResolverSourceFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -20,6 +20,7 @@ public abstract class io/relaykotlin/gradle/RelayExtension {
 	public final fun getCompilerInputs ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public final fun getCompilerTimeoutSeconds ()Lorg/gradle/api/provider/Property;
 	public final fun getCompilerWorkingDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public final fun getComposeImmutable ()Lorg/gradle/api/provider/Property;
 	public final fun getEvaluateJsRelayConfig ()Lorg/gradle/api/provider/Property;
 	public final fun getOutputDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public final fun getPackageName ()Lorg/gradle/api/provider/Property;

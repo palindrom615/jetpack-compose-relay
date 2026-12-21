@@ -65,5 +65,5 @@ public class QueryResponseCache(
     }
 
     private fun cacheKey(queryID: String, variables: Map<String, Any?>): String =
-        StorageKey.format(queryID, variables)
+        StorageKey.formatCacheKey(queryID, variables)
 }

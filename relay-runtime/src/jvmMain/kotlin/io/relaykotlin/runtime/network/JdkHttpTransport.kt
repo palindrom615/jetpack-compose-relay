@@ -43,16 +43,29 @@ public class JdkHttpTransport(
 
     private fun buildRequest(request: HttpRequestData): HttpRequest {
         val builder = HttpRequest.newBuilder().uri(URI.create(request.url))
+        // Honor the requested method (loop8): a non-GET/POST method
+        // was silently sent as POST before.
+        val method = request.method.uppercase()
         when {
-            request.method == "GET" -> builder.GET()
-            request.multipartBody != null -> builder.POST(
+            method == "GET" -> builder.GET()
+            request.multipartBody != null -> builder.method(
+                method,
                 HttpRequest.BodyPublishers.ofByteArray(request.multipartBody),
             )
-            else -> builder.POST(
+            request.body != null || method == "POST" -> builder.method(
+                method,
                 HttpRequest.BodyPublishers.ofString(request.body.orEmpty()),
             )
+            else -> builder.method(method, HttpRequest.BodyPublishers.noBody())
         }
         for ((k, v) in request.headers) {
+            // The multipart content type (with boundary) is set after
+            // the headers and must be the only Content-Type (loop8):
+            // builder.header appends, so a user "content-type" would
+            // otherwise ride along as a second value.
+            if (request.multipartBody != null && k.equals("Content-Type", ignoreCase = true)) {
+                continue
+            }
             builder.header(k, v)
         }
         request.multipartContentType?.let { builder.header("Content-Type", it) }
@@ -63,6 +76,7 @@ public class JdkHttpTransport(
     private suspend fun <T> sendCancellable(
         request: HttpRequestData,
         handler: HttpResponse.BodyHandler<T>,
+        onAbandoned: (T) -> Unit = {},
     ): HttpResponse<T> = suspendCancellableCoroutine { cont ->
         val future = client.sendAsync(buildRequest(request), handler)
         cont.invokeOnCancellation { future.cancel(true) }
@@ -71,7 +85,13 @@ public class JdkHttpTransport(
                 // Preserve the blocking-send exception shape (IOException,
                 // HttpTimeoutException) instead of CompletionException.
                 val cause = (error as? java.util.concurrent.CompletionException)?.cause
-                cont.resumeWithException(cause ?: error)
+                if (cont.isActive) cont.resumeWithException(cause ?: error)
+            } else if (!cont.isActive) {
+                // Cancelled just as the response arrived (loop8):
+                // resuming would be a no-op and the body (a live
+                // stream for executeStreaming) would leak. Dispose
+                // of it here, mirroring the Android transport guard.
+                runCatching { onAbandoned(response.body()) }
             } else {
                 cont.resume(response)
             }
@@ -94,7 +114,11 @@ public class JdkHttpTransport(
      * closes the body stream, unblocking a pending read (loop5 L5-5).
      */
     override suspend fun executeStreaming(request: HttpRequestData): HttpStreamingResponse {
-        val response = sendCancellable(request, HttpResponse.BodyHandlers.ofInputStream())
+        val response = sendCancellable(
+            request,
+            HttpResponse.BodyHandlers.ofInputStream(),
+            onAbandoned = { stream -> runCatching { stream.close() } },
+        )
         val stream = response.body()
         val body = flow {
             try {

@@ -149,9 +149,13 @@ public class IncrementalPayload(
         return result
     }
 
+    // Payload contents are not printed (loop8): data/items can carry
+    // user content into logs via an innocent toString().
     override fun toString(): String =
-        "IncrementalPayload(label=$label, path=$path, data=$data, items=$items, " +
-            "errors=$errors, id=$id, subPath=$subPath, itemValues=$itemValues)"
+        "IncrementalPayload(label=$label, path=$path, " +
+            "data=${data?.keys}, items=${items?.size}, " +
+            "errors=$errors, id=$id, subPath=$subPath, " +
+            "itemValues=${itemValues?.size})"
 }
 
 /**
@@ -496,10 +500,27 @@ public class GraphQLResponse(
         return result
     }
 
-    override fun toString(): String =
-        "GraphQLResponse(data=$data, errors=$errors, incremental=$incremental, " +
-            "hasNext=$hasNext, extensions=$extensions, httpStatus=$httpStatus, " +
-            "httpHeaders=$httpHeaders, pending=$pending, completed=$completed)"
+    /**
+     * Redacted summary (loop8): response data, extensions values, and
+     * HTTP header values (cookies/auth) never print, and a raw-JSON
+     * response is not materialized just to log it.
+     */
+    override fun toString(): String {
+        val dataSummary = when {
+            rawJson != null -> "rawJson(${rawJson.length} chars)"
+            dataJson != null -> "dataJson${dataJson.keys}"
+            providedData != null -> "data${providedData.keys}"
+            else -> "data=null"
+        }
+        val envelope = rawEnvelope
+        val errorCount = if (rawJson != null) envelope?.errors?.size else providedErrors?.size
+        val incrementalCount =
+            if (rawJson != null) envelope?.incremental?.size else providedIncremental?.size
+        val next = if (rawJson != null) envelope?.hasNext else providedHasNext
+        return "GraphQLResponse($dataSummary, errors=$errorCount, " +
+            "incremental=$incrementalCount, hasNext=$next, " +
+            "httpStatus=$httpStatus, httpHeaders=${httpHeaders.keys})"
+    }
 }
 
 /** Non-2xx HTTP response whose body is not a GraphQL errors payload. */

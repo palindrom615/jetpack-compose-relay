@@ -31,7 +31,12 @@ import io.relaykotlin.runtime.store.Snapshot
  * parses as null) while the compiler-generated client-edge query is
  * fetched, then the subscription recomposes with the completed data —
  * the Compose equivalent of React Relay suspending on
- * `missingClientEdges`. A fetch failure is thrown from composition.
+ * `missingClientEdges`. A fetch failure retries a bounded number of
+ * times (loop8) and is then thrown from composition; the error is
+ * cleared — and fetching retried — when the fragment ref, environment,
+ * or missing-edge set changes, when the edges become satisfied by
+ * another fetch, or on remount, so a transient failure is never a
+ * permanent throw for a later trigger.
  */
 @Composable
 public fun <TKey : FragmentRef<TData>, TData> useFragment(
@@ -77,10 +82,12 @@ internal fun <TKey : FragmentRef<TData>, TData> useFragmentInternal(
         }
     }
 
-    // Parity item 26: one lookup per mount. The snapshot is read with
-    // the store change-version; the effect subscribes to that same
-    // snapshot when the store has not changed since composition, and
-    // only re-looks-up when it has (no missed update in between).
+    // Parity item 26 + loop8: one lookup per mount. The snapshot is
+    // read with the store change-version; the effect registers the
+    // subscription atomically against that version
+    // (subscribeIfUnchanged via subscribeCurrent), re-reading and
+    // reconciling state only when a publish landed between
+    // composition and effect — no update can fall in between.
     var snapshotState by remember(environment, selector) {
         mutableStateOf<Pair<Snapshot, Long>?>(
             selector?.let { environment.store.lookupWithVersion(it) },
@@ -90,15 +97,11 @@ internal fun <TKey : FragmentRef<TData>, TData> useFragmentInternal(
 
     DisposableEffect(environment, selector) {
         val sub = selector?.let { sel ->
-            val (initial, version) = snapshotState
-                ?: environment.store.lookupWithVersion(sel).also { snapshotState = it }
-            val current = if (environment.store.changeVersion == version) {
-                initial
-            } else {
-                environment.store.lookupWithVersion(sel)
-                    .also { snapshotState = it }.first
-            }
-            environment.store.subscribe(current) { next ->
+            environment.store.subscribeCurrent(
+                selector = sel,
+                initial = snapshotState,
+                onCurrent = { fresh, version -> snapshotState = fresh to version },
+            ) { next ->
                 snapshotState = next to environment.store.changeVersion
             }
         }
@@ -111,21 +114,31 @@ internal fun <TKey : FragmentRef<TData>, TData> useFragmentInternal(
     var clientEdgeError by remember(environment, selector) {
         mutableStateOf<Throwable?>(null)
     }
-    val missingEdgeKey = snapshot?.missingClientEdges
-        ?.joinToString(",") { "${it.operationName}:${it.targetID}" }
-        ?: ""
+    val missingEdgeKey = snapshot?.missingClientEdgeKey() ?: ""
     LaunchedEffect(environment, selector, missingEdgeKey) {
         if (selector != null && missingEdgeKey.isNotEmpty()) {
+            // New fetch trigger: clear any previous failure first so
+            // it cannot outlive the trigger that replaces it (loop8).
+            clientEdgeError = null
             try {
-                environment.fetchMissingClientEdges(selector)
+                fetchClientEdgesWithRetry {
+                    environment.fetchMissingClientEdges(selector)
+                }
+                clientEdgeError = null
             } catch (t: kotlinx.coroutines.CancellationException) {
                 throw t
             } catch (t: Throwable) {
                 clientEdgeError = t
             }
+        } else {
+            // Edges satisfied (possibly by another fetch): a stale
+            // failure must not keep throwing (loop8).
+            clientEdgeError = null
         }
     }
-    clientEdgeError?.let { throw it }
+    if (missingEdgeKey.isNotEmpty()) {
+        clientEdgeError?.let { throw it }
+    }
 
     if (fragmentRef == null || selector == null) return null
     val currentSnapshot = snapshot ?: environment.store.lookup(selector)

@@ -48,7 +48,11 @@ of hand-crafted imitations of the artifact shape.
   artifacts), a `@weak` client type `LocalProfile` (model-instance
   fragment + `resolverDataInjector(...)` field resolvers), a strong
   client type `SavedFilter` (model resolver, `SavedFilter__id`), and
-  plural weak `Query.profiles`. `FixturesLocalProfile.js` is the
+  plural weak `Query.profiles`. (Loop8, `FixturesLoop8.js`) inline fragments under `@include`,
+  polymorphic fragment spreads, nested linked lists
+  (`[[Post!]!]!`/`[[Post]]` on `Query`), plain `__typename`, and a
+  client-extension field inside an inline fragment.
+  `FixturesLocalProfile.js` is the
   `@relayType ... @weak` type definition the compiler scans; it is not
   executable JS and must never be required at runtime.
 - `__generated__/*.graphql.js` — **actual compiler output**, committed.

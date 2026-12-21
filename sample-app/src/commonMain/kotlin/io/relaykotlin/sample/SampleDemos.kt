@@ -107,14 +107,20 @@ private fun PaginatedFeedDemoWithInitialLoad(environment: RelayEnvironment) {
 @Preview
 @Composable
 fun FeedAppPreview() {
-    val mockEnv = createMockEnvironment()
-    mockEnv.mock.queueOperationResolver { _, _ ->
-        MockPayloadGenerator.generate(
-            SampleFeedQuery.request.operation,
-            mockResolvers = mapOf(
-                "Post" to { field -> if (field == "title") "Preview Post" else null },
-            ),
-        )
+    // Remember the mock environment (loop8): creating it (and queueing
+    // the resolver) on every recomposition would restart FeedApp's
+    // query with a fresh store each time and queue duplicate resolvers.
+    val mockEnv = remember {
+        createMockEnvironment().also { env ->
+            env.mock.queueOperationResolver { _, _ ->
+                MockPayloadGenerator.generate(
+                    SampleFeedQuery.request.operation,
+                    mockResolvers = mapOf(
+                        "Post" to { field -> if (field == "title") "Preview Post" else null },
+                    ),
+                )
+            }
+        }
     }
     FeedApp(mockEnv)
 }

@@ -63,6 +63,48 @@ internal class IncrementalMerger(
     /** Handle payloads collected while merging; caller applies handlers. */
     val handlePayloads: MutableList<HandleFieldPayload> = mutableListOf()
 
+    /**
+     * Undo stack for path resolution (loop8): resolving a path may
+     * create/link records for absent fields, but if a later segment
+     * fails (index out of range, null parent) those creations are
+     * phantom records that must not stay in the store. Each
+     * transaction records inverse actions; committing a nested
+     * transaction merges its undo actions into the parent.
+     */
+    private val undoStack = mutableListOf<MutableList<() -> Unit>>()
+
+    private fun beginTransaction() {
+        undoStack.add(mutableListOf())
+    }
+
+    private fun commitTransaction() {
+        val actions = undoStack.removeAt(undoStack.lastIndex)
+        undoStack.lastOrNull()?.addAll(actions)
+    }
+
+    private fun rollbackTransaction() {
+        val actions = undoStack.removeAt(undoStack.lastIndex)
+        for (action in actions.asReversed()) action()
+    }
+
+    private fun recordUndo(action: () -> Unit) {
+        undoStack.lastOrNull()?.add(action)
+    }
+
+    /** Captures [record]'s current [key] value for transaction rollback. */
+    private fun captureFieldUndo(record: Record, key: String) {
+        if (undoStack.isEmpty()) return
+        val hadField = record.fields.containsKey(key)
+        val previous = record.fields[key]
+        recordUndo {
+            if (hadField) {
+                record.fields[key] = previous!!
+            } else {
+                record.fields.remove(key)
+            }
+        }
+    }
+
     /** One streamed item: an object node, or a scalar/null value. */
     class Item(val node: PayloadNode?, val value: Any?)
 
@@ -76,13 +118,26 @@ internal class IncrementalMerger(
 
     /** Appends streamed [items] to the list field at [path] under [rootID]. */
     fun applyItems(rootID: DataID, path: List<Any>, items: List<Item>) {
-        val fieldKey = path.lastOrNull() as? String ?: return
-        val parent = resolvePath(rootID, path.dropLast(1), finalData = null) ?: return
+        // Roll back path-resolution creations when the target turns out
+        // not to be an appendable list field (phantom records, loop8).
+        beginTransaction()
+        val applied = try {
+            applyItemsInternal(rootID, path, items)
+        } catch (t: Throwable) {
+            rollbackTransaction()
+            throw t
+        }
+        if (applied) commitTransaction() else rollbackTransaction()
+    }
+
+    private fun applyItemsInternal(rootID: DataID, path: List<Any>, items: List<Item>): Boolean {
+        val fieldKey = path.lastOrNull() as? String ?: return false
+        val parent = resolvePath(rootID, path.dropLast(1), finalData = null) ?: return false
         val parentRecord = ensureRecord(parent.recordID, rootTypeFor(parent.recordID))
         val flat = flatten(parent.selections, parentRecord, payload = null)
         when (val field = findField(flat, fieldKey)) {
             is NormalizationSelection.LinkedField -> {
-                if (!field.plural) return
+                if (!field.plural) return false
                 val storageKey = storageKey(field.name, field.storageKey, field.args)
                 val ids = parentRecord.getLinkedRecordIds(storageKey).orEmpty().toMutableList()
                 for (item in items) {
@@ -119,6 +174,7 @@ internal class IncrementalMerger(
             }
             else -> applyItemsGeneric(parentRecord, fieldKey, items)
         }
+        return true
     }
 
     /** Stream target not declared in the AST: infer from the stored value / item shape. */
@@ -196,6 +252,24 @@ internal class IncrementalMerger(
         finalData: PayloadNode?,
         createMissing: Boolean = true,
     ): Target? {
+        if (!createMissing) return resolvePathInternal(rootID, path, finalData, createMissing)
+        beginTransaction()
+        val target = try {
+            resolvePathInternal(rootID, path, finalData, createMissing)
+        } catch (t: Throwable) {
+            rollbackTransaction()
+            throw t
+        }
+        if (target != null) commitTransaction() else rollbackTransaction()
+        return target
+    }
+
+    private fun resolvePathInternal(
+        rootID: DataID,
+        path: List<Any>,
+        finalData: PayloadNode?,
+        createMissing: Boolean = true,
+    ): Target? {
         var currentID = rootID
         var selections = operationSelections
         // Pending plural field awaiting its list index segment.
@@ -226,6 +300,7 @@ internal class IncrementalMerger(
                                 (finalData.scalar("__typename") as? String)
                                     ?: pending.concreteType ?: "Unknown",
                             )
+                            captureFieldUndo(parentRecord, pending.storageKey)
                             parentRecord.setLinkedRecordIds(
                                 pending.storageKey, ids + childID,
                             )
@@ -268,8 +343,9 @@ internal class IncrementalMerger(
                                             (finalData?.scalar("__typename") as? String)
                                                 ?: field.concreteType ?: "Unknown",
                                         )
-                                        ensureRecord(currentID, record.typename)
-                                            .setLinkedRecordId(storageKey, childID)
+                                        val parentRecord = ensureRecord(currentID, record.typename)
+                                        captureFieldUndo(parentRecord, storageKey)
+                                        parentRecord.setLinkedRecordId(storageKey, childID)
                                         childID
                                     }
                                     else -> return null
@@ -337,10 +413,14 @@ internal class IncrementalMerger(
             (data.scalar("__typename") as? String) ?: "Unknown",
         )
         val payloadTypename = data.scalar("__typename") as? String
-        if (payloadTypename != null &&
-            (record.typename.isEmpty() || record.typename == "Unknown")
+        if (payloadTypename != null && payloadTypename.isNotEmpty() &&
+            payloadTypename != "Unknown" && payloadTypename != record.typename &&
+            recordID != ROOT_ID
         ) {
-            // Record.typename is immutable: replace, keeping merged fields.
+            // Record.typename is immutable: replace, keeping merged
+            // fields. Covers both an "Unknown" placeholder learning its
+            // type and a concrete type change (loop8); the query root
+            // keeps its intrinsic type.
             record = Record(recordID, payloadTypename, record.fields)
             source.set(recordID, record)
         }
@@ -370,9 +450,13 @@ internal class IncrementalMerger(
                     if (selection.plural) {
                         val list = data.childList(selection.responseKey)
                         if (list == null) {
-                            // Explicit null / non-list: match full-payload
-                            // normalization, which stores an empty list.
-                            record.setLinkedRecordIds(storageKey, emptyList())
+                            if (data.scalar(selection.responseKey) == null) {
+                                // Explicit null plural reads as null,
+                                // matching full-payload normalization.
+                                record.setScalar(storageKey, null)
+                            } else {
+                                record.setLinkedRecordIds(storageKey, emptyList())
+                            }
                         } else {
                             val ids = list.mapIndexed { index, item ->
                                 if (item == null) {
@@ -591,8 +675,10 @@ internal class IncrementalMerger(
         return handle
     }
 
-    private fun ensureRecord(recordID: DataID, typename: String): Record =
-        source.getForWrite(recordID) ?: Record(
+    private fun ensureRecord(recordID: DataID, typename: String): Record {
+        source.getForWrite(recordID)?.let { return it }
+        val hadEntry = source.has(recordID)
+        val created = Record(
             recordID,
             typename,
             if (typename.isNotEmpty() && typename != "Unknown") {
@@ -600,7 +686,14 @@ internal class IncrementalMerger(
             } else {
                 mutableMapOf()
             },
-        ).also { source.set(recordID, it) }
+        )
+        source.set(recordID, created)
+        recordUndo {
+            // Restore the prior state: absent, or an explicit deletion.
+            if (hadEntry) source.delete(recordID) else source.remove(recordID)
+        }
+        return created
+    }
 
     private fun rootTypeFor(rootID: DataID): String =
         if (rootID == ROOT_ID) ROOT_TYPE else "Unknown"

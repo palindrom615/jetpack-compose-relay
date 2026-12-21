@@ -27,6 +27,34 @@ reach `onNext`. Errors with no data still surface as
 `QueryResult.Error` / `onError`. Opt into the pre-0.2.0 behavior with
 `graphQLErrorPolicy = GraphQLErrorPolicy.THROW` on the environment
 (partial data is still published to the store before the throw).
+Use `foldWithErrors(onLoading, onError) { data, errors -> ... }` to
+handle the delivered errors in the success branch (`fold` drops
+them). Delivered errors describe the fetch that produced the data:
+the next store update clears them, so they never outlive their fetch.
+
+Client edges (`@waterfall` selections) in `useLazyLoadQuery`: when
+only a client edge is missing, just the generated client-edge query
+is fetched — no whole-query refetch under `STORE_OR_NETWORK`, and
+`STORE_ONLY` fetches the edge (never the query itself) while
+rendering `Loading`. In `useFragment`/`usePluralFragment`, partial
+data renders while the edge fetch is in flight; a failed edge fetch
+retries a bounded number of times before throwing, and the error
+clears (with a fresh fetch) when the fragment ref, environment, or
+missing-edge set changes, when another fetch satisfies the edges, or
+on remount — a transient failure is not a permanent throw.
+
+`usePreloadedQuery` surfaces missing/deleted data as
+`QueryResult.Error` (with the last rendered data as cached) once the
+preload settles or rendered data is deleted, instead of staying in
+`Loading` forever. Loader hooks (`useQueryLoader`,
+`useEntryPointLoader`, `useTypedEntryPointLoader`) dispose the old
+environment's preload and reset when the provided environment
+changes; calling a captured load/dispose lambda after unmount is a
+no-op. Exceptions thrown by user callbacks (`useSubscription`
+`onNext`/`updater`, mutation `onCompleted` family, pagination/refetch
+`onComplete`) are not routed back into the error channel: both
+mutation completion callbacks still run, then the exception
+propagates as uncaught.
 
 ## Typed variables
 

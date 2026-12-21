@@ -61,7 +61,7 @@ class OfficialCompilerEndToEndTest {
         // 40 compiler artifacts (incl. loop6 L6-1 client-edge and
         // L6-4 semantic-nullability artifacts) + RelaySchemaTypes
         // (enums/inputs/possible types)
-        assertEquals(41, generated.size, generated.map { it.name }.toString())
+        assertEquals(46, generated.size, generated.map { it.name }.toString())
 
         val args = K2JVMCompiler().createArguments().apply {
             destination = classesDir.absolutePath

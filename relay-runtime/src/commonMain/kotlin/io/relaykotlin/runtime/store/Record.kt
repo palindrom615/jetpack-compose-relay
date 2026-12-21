@@ -263,14 +263,83 @@ public object StorageKey {
         return "$base($formattedArgs)"
     }
 
+    /**
+     * Collision-free cache/dedup key (loop8): unlike [format], which
+     * keeps the compiler storage-key shape (null arguments dropped for
+     * compatibility with precomputed `storageKey`s and persisted
+     * snapshots), this key is a canonical JSON object — keys sorted,
+     * strings JSON-escaped, and null arguments retained — so
+     * `{a: null}` vs `{}` and `{a: "x\",b:\"y"}` vs `{a: "x", b: "y"}`
+     * never collide. Used for in-flight dedup and the query response
+     * cache, where a collision would serve another query's response.
+     */
+    internal fun formatCacheKey(name: String, arguments: Map<String, Any?>? = null): String {
+        if (arguments.isNullOrEmpty()) return name
+        return "$name(${serializeCacheValue(arguments)})"
+    }
+
+    private fun serializeCacheValue(value: Any?): String = when (value) {
+        null -> "null"
+        is String -> escapeJsonString(value)
+        is Boolean -> value.toString()
+        is Number -> serializeCacheNumber(value)
+        is List<*> -> value.joinToString(",", "[", "]") { serializeCacheValue(it) }
+        is Map<*, *> -> value.entries
+            .sortedBy { it.key.toString() }
+            .joinToString(",", "{", "}") { (k, v) ->
+                "${escapeJsonString(k.toString())}:${serializeCacheValue(v)}"
+            }
+        // Non-JSON variable values (enums, custom scalars): tag with the
+        // type so they cannot collide with the same text as a String.
+        else -> escapeJsonString("${value::class.simpleName}:$value")
+    }
+
+    private fun serializeCacheNumber(value: Number): String {
+        // 1, 1L and 1.0 are the same GraphQL number; canonicalize
+        // integral values so they share a cache entry instead of missing.
+        val asDouble = value.toDouble()
+        return if (asDouble.isFinite() && asDouble == asDouble.toLong().toDouble() &&
+            asDouble >= -9.007199254740992E15 && asDouble <= 9.007199254740992E15
+        ) {
+            asDouble.toLong().toString()
+        } else {
+            value.toString()
+        }
+    }
+
     private fun serializeValue(value: Any?): String = when (value) {
         null -> "null"
-        is String -> "\"$value\""
+        // JSON-escaped, matching relay-compiler's precomputed storage
+        // keys (e.g. term:"a\"b"): an unescaped quote would let
+        // {a: "x\",b:\"y"} collide with {a: "x", b: "y"}.
+        is String -> escapeJsonString(value)
         is Number, is Boolean -> value.toString()
         is List<*> -> value.joinToString(",", "[", "]") { serializeValue(it) }
         is Map<*, *> -> value.entries
             .sortedBy { it.key.toString() }
-            .joinToString(",", "{", "}") { (k, v) -> "\"$k\":${serializeValue(v)}" }
-        else -> "\"$value\""
+            .joinToString(",", "{", "}") { (k, v) -> "${escapeJsonString(k.toString())}:${serializeValue(v)}" }
+        else -> escapeJsonString(value.toString())
+    }
+
+    private fun escapeJsonString(value: String): String = buildString(value.length + 2) {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                else -> if (ch < ' ') {
+                    append("\\u")
+                    append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+        append('"')
     }
 }

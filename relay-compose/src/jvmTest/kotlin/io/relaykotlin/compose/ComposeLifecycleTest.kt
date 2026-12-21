@@ -249,6 +249,8 @@ class ComposeLifecycleTest {
 
     private interface UserNameKey : FragmentRef<String>
 
+    private interface UserPostsKey : FragmentRef<List<String>>
+
     private val userNameFragment = object : RelayFragment<UserNameKey, String> {
         override val fragment = ReaderFragment(
             "User_name",
@@ -1392,5 +1394,806 @@ class ComposeLifecycleTest {
         headless.dispose()
         assertTrue(preloaded.isDisposed, "loader disposes typed preload on unmount")
         assertTrue(preloaded.queries.user.isDisposed)
+    }
+
+    // ---- Loop8 regression tests ----
+
+    @Test
+    fun lazyLoadStoreOnlyPublishBetweenCompositionAndEffectIsNotLost() = runTest {
+        // Registration race (loop8 HIGH-6): the sibling publishes during
+        // the first composition, after useLazyLoadQuery's initial read
+        // (STORE_ONLY Error on the empty store) but before its
+        // DisposableEffect registers the subscription. The publish must
+        // reconcile the result to Success, not be lost forever.
+        val f = Fixture()
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        var published = false
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = useLazyLoadQuery(
+                    userQuery, mapOf("id" to "1"), FetchPolicy.STORE_ONLY,
+                )
+                if (!published) {
+                    published = true
+                    f.env.store.commitUpdate { proxy ->
+                        val user = proxy.create("1", "User")
+                        user.setValue("1", "id")
+                        user.setValue("Alice", "name")
+                        proxy.get(io.relaykotlin.runtime.store.ROOT_ID)
+                            ?.setLinkedRecord(user, "user", mapOf("id" to "1"))
+                    }
+                }
+            }
+        }
+        headless.pump()
+        assertEquals(QueryResult.Success("Alice"), result)
+        assertEquals(0, f.networkCalls)
+        headless.dispose()
+    }
+
+    @Test
+    fun preloadedQueryDeletionBetweenCompositionAndEffectSurfacesError() = runTest {
+        // Registration race + missing/deleted (loop8): root deleted
+        // after the initial render read but before subscription
+        // registration must surface Error, not stale Success.
+        val f = Fixture()
+        f.env.execute(userQuery.request, mapOf("id" to "1"))
+        val preloaded = loadQuery(
+            f.env, this, userQuery, mapOf("id" to "1"), FetchPolicy.STORE_ONLY,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        var deleted = false
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = usePreloadedQuery(userQuery, preloaded)
+                if (!deleted) {
+                    deleted = true
+                    f.env.store.commitUpdate { proxy ->
+                        proxy.delete(io.relaykotlin.runtime.store.ROOT_ID)
+                    }
+                }
+            }
+        }
+        headless.pump()
+        val error = result as? QueryResult.Error
+        assertTrue(error != null, "expected Error after deletion, got $result")
+        assertEquals("Alice", error!!.data)
+        headless.dispose()
+    }
+
+    @Test
+    fun preloadedQuerySettledMissingIsErrorNotPermanentLoading() = runTest {
+        val f = Fixture()
+        val preloaded = loadQuery(
+            f.env, this, userQuery, mapOf("id" to "1"), FetchPolicy.STORE_ONLY,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = usePreloadedQuery(userQuery, preloaded)
+            }
+        }
+        headless.pump()
+        val error = result as? QueryResult.Error
+        assertTrue(
+            error?.throwable is MissingFragmentDataException,
+            "expected MissingFragmentDataException Error, got $result",
+        )
+        headless.dispose()
+    }
+
+    @Test
+    fun preloadedQueryExternalDeletionAfterSuccessSurfacesError() = runTest {
+        val f = Fixture()
+        val preloaded = loadQuery(f.env, this, userQuery, mapOf("id" to "1"))
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(f.env) {
+                result = usePreloadedQuery(userQuery, preloaded)
+            }
+        }
+        headless.pump()
+        assertEquals(QueryResult.Success("Alice"), result)
+        f.env.store.commitUpdate { proxy ->
+            proxy.delete(io.relaykotlin.runtime.store.ROOT_ID)
+        }
+        headless.pump()
+        val error = result as? QueryResult.Error
+        assertTrue(error != null, "expected Error after deletion, got $result")
+        assertEquals("Alice", error!!.data)
+        headless.dispose()
+    }
+
+    // Client-edge fixture (loop8): viewer -> u1 (Ada), whose
+    // bestFriend client edge targets u2 (Bob, not in store).
+    private fun clientEdgeRequest(): ConcreteRequest = ConcreteRequest(
+        params = RequestParameters(
+            name = "ClientEdgeQuery_User_user_bestFriend",
+            operationKind = OperationKind.QUERY,
+            text = "query ClientEdgeQuery_User_user_bestFriend(\$id: ID!) " +
+                "{ node(id: \$id) { __typename id ... on User { name } } }",
+        ),
+        operation = NormalizationOperation(
+            name = "ClientEdgeQuery_User_user_bestFriend",
+            selections = listOf(
+                NormalizationSelection.LinkedField(
+                    name = "node",
+                    args = listOf(NormalizationArgument.Variable("id", "id")),
+                    selections = listOf(
+                        NormalizationSelection.ScalarField("__typename"),
+                        NormalizationSelection.ScalarField("id"),
+                        NormalizationSelection.InlineFragment(
+                            type = "User",
+                            selections = listOf(
+                                NormalizationSelection.ScalarField("name"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        fragment = ReaderFragment(
+            name = "ClientEdgeQuery_User_user_bestFriend",
+            type = "Query",
+            selections = listOf(
+                ReaderSelection.LinkedField(
+                    name = "node",
+                    selections = listOf(
+                        ReaderSelection.ScalarField("id"),
+                        ReaderSelection.ScalarField("name"),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    private fun bestFriendEdge() = ReaderSelection.ClientEdgeToServerObject(
+        backingField = ReaderSelection.RelayResolver(
+            name = "bestFriend",
+            fragment = ReaderFragment(
+                name = "UserBestFriend_user",
+                type = "User",
+                selections = listOf(ReaderSelection.ScalarField("id")),
+            ),
+            fragmentName = "UserBestFriend_user",
+            resolverModule = "Edges.bestFriend",
+        ),
+        linkedField = ReaderSelection.LinkedField(
+            name = "bestFriend",
+            concreteType = "User",
+            selections = listOf(
+                ReaderSelection.ScalarField("id"),
+                ReaderSelection.ScalarField("name"),
+            ),
+        ),
+        operation = clientEdgeRequest(),
+        operationName = "ClientEdgeQuery_User_user_bestFriend",
+    )
+
+    private fun clientEdgeStore(): RelayStore {
+        val registry = io.relaykotlin.runtime.store.RelayResolverRegistry()
+            .register("User", "bestFriend") { _, _ -> mapOf("id" to "u2") }
+        return RelayStore(
+            io.relaykotlin.runtime.store.RecordSource(
+                mapOf(
+                    io.relaykotlin.runtime.store.ROOT_ID to
+                        io.relaykotlin.runtime.store.Record(
+                            io.relaykotlin.runtime.store.ROOT_ID, "__Root",
+                            mutableMapOf(
+                                "viewer" to
+                                    io.relaykotlin.runtime.store.RecordValue
+                                        .LinkedRecordRef("u1"),
+                            ),
+                        ),
+                    "u1" to io.relaykotlin.runtime.store.Record(
+                        "u1", "User",
+                        mutableMapOf(
+                            "id" to io.relaykotlin.runtime.store.RecordValue
+                                .ScalarValue("u1"),
+                            "name" to io.relaykotlin.runtime.store.RecordValue
+                                .ScalarValue("Ada"),
+                        ),
+                    ),
+                ),
+            ),
+            relayResolvers = registry,
+        )
+    }
+
+    private val bestFriendFragment = object : RelayFragment<UserNameKey, String> {
+        override val fragment = ReaderFragment(
+            "User_user",
+            "User",
+            selections = listOf(
+                ReaderSelection.ScalarField("name"),
+                bestFriendEdge(),
+            ),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        override fun parseData(raw: Map<String, Any?>): String =
+            ((raw["bestFriend"] as? Map<String, Any?>)?.get("name") as? String)
+                ?: "none:${raw["name"]}"
+    }
+
+    private fun bestFriendRef(): UserNameKey = object : UserNameKey {
+        override val __id = "u1"
+        override val __fragments = mapOf("User_user" to emptyMap<String, Any?>())
+    }
+
+    private val viewerEdgeQuery = object : RelayQuery<String> {
+        override val request = ConcreteRequest(
+            params = RequestParameters("ViewerEdgeQuery", OperationKind.QUERY),
+            operation = NormalizationOperation(
+                name = "ViewerEdgeQuery",
+                selections = listOf(
+                    NormalizationSelection.LinkedField(
+                        name = "viewer",
+                        concreteType = "User",
+                        selections = listOf(
+                            NormalizationSelection.ScalarField("id"),
+                            NormalizationSelection.ScalarField("name"),
+                            NormalizationSelection.RelayResolver(
+                                name = "bestFriend",
+                                fragment = NormalizationSelection.InlineFragment(
+                                    type = "User",
+                                    selections = listOf(
+                                        NormalizationSelection.ScalarField("id"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            fragment = ReaderFragment(
+                "ViewerEdgeQuery",
+                "Query",
+                selections = listOf(
+                    ReaderSelection.LinkedField(
+                        name = "viewer",
+                        selections = listOf(
+                            ReaderSelection.ScalarField("name"),
+                            bestFriendEdge(),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        override fun parseData(raw: Map<String, Any?>): String {
+            val viewer = raw["viewer"] as Map<String, Any?>
+            return ((viewer["bestFriend"] as? Map<String, Any?>)
+                ?.get("name") as? String) ?: "none:${viewer["name"]}"
+        }
+    }
+
+    @Test
+    fun fragmentClientEdgeTransientFailureRetriesAndRecovers() = runTest {
+        // Loop8 HIGH-7: first edge fetch fails after the target lands
+        // via another path; the retry observes the satisfied edge and
+        // renders instead of throwing permanently.
+        val store = clientEdgeStore()
+        var edgeCalls = 0
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { params, _ ->
+                edgeCalls++
+                check(params.name == "ClientEdgeQuery_User_user_bestFriend")
+                store.commitUpdate { proxy ->
+                    val bob = proxy.create("u2", "User")
+                    bob.setValue("u2", "id")
+                    bob.setValue("Bob", "name")
+                }
+                throw IllegalStateException("transient network failure")
+            }),
+            store = store,
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val errors = mutableListOf<Throwable>()
+        val headless = Headless(this) { errors.add(it) }
+        var rendered: String? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                rendered = useFragment(bestFriendFragment, bestFriendRef())
+            }
+        }
+        headless.pump()
+        assertEquals("Bob", rendered)
+        assertEquals(1, edgeCalls, "retry re-reads the store, no second fetch")
+        assertTrue(errors.isEmpty(), "no composition throw expected, got $errors")
+        headless.dispose()
+    }
+
+    @Test
+    fun pluralFragmentClientEdgeTransientFailureRetriesAndRecovers() = runTest {
+        val store = clientEdgeStore()
+        var edgeCalls = 0
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, variables ->
+                edgeCalls++
+                if (edgeCalls == 1) throw IllegalStateException("transient")
+                GraphQLResponse(
+                    data = mapOf(
+                        "node" to mapOf(
+                            "__typename" to "User",
+                            "id" to variables["id"],
+                            "name" to "Bob",
+                        ),
+                    ),
+                )
+            }),
+            store = store,
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val errors = mutableListOf<Throwable>()
+        val headless = Headless(this) { errors.add(it) }
+        var rendered: List<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                rendered = usePluralFragment(
+                    bestFriendFragment, listOf(bestFriendRef()),
+                )
+            }
+        }
+        headless.pump()
+        assertEquals(listOf("Bob"), rendered)
+        assertEquals(2, edgeCalls, "one failure + one successful retry")
+        assertTrue(errors.isEmpty(), "no composition throw expected, got $errors")
+        headless.dispose()
+    }
+
+    @Test
+    fun lazyLoadClientEdgeOnlyMissingFetchesEdgeNotWholeQuery() = runTest {
+        val store = clientEdgeStore()
+        val calls = mutableListOf<String>()
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { params, variables ->
+                calls.add(params.name)
+                if (params.name == "ClientEdgeQuery_User_user_bestFriend") {
+                    GraphQLResponse(
+                        data = mapOf(
+                            "node" to mapOf(
+                                "__typename" to "User",
+                                "id" to variables["id"],
+                                "name" to "Bob",
+                            ),
+                        ),
+                    )
+                } else {
+                    GraphQLResponse(
+                        data = mapOf(
+                            "viewer" to mapOf("id" to "u1", "name" to "Ada"),
+                        ),
+                    )
+                }
+            }),
+            store = store,
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(
+                    viewerEdgeQuery, emptyMap(), FetchPolicy.STORE_OR_NETWORK,
+                )
+            }
+        }
+        headless.pump()
+        assertEquals(QueryResult.Success("Bob"), result)
+        assertEquals(
+            listOf("ClientEdgeQuery_User_user_bestFriend"), calls,
+            "only the client-edge query is fetched, not the whole query",
+        )
+        headless.dispose()
+    }
+
+    @Test
+    fun lazyLoadStoreOnlyFetchesMissingClientEdge() = runTest {
+        val store = clientEdgeStore()
+        val calls = mutableListOf<String>()
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { params, variables ->
+                calls.add(params.name)
+                GraphQLResponse(
+                    data = mapOf(
+                        "node" to mapOf(
+                            "__typename" to "User",
+                            "id" to variables["id"],
+                            "name" to "Bob",
+                        ),
+                    ),
+                )
+            }),
+            store = store,
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(
+                    viewerEdgeQuery, emptyMap(), FetchPolicy.STORE_ONLY,
+                )
+            }
+        }
+        headless.pump()
+        assertEquals(QueryResult.Success("Bob"), result)
+        assertEquals(listOf("ClientEdgeQuery_User_user_bestFriend"), calls)
+        headless.dispose()
+    }
+
+    @Test
+    fun deliverErrorsClearOnStoreUpdate() = runTest {
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                GraphQLResponse(
+                    data = mapOf(
+                        "user" to mapOf("id" to "1", "name" to "Alice"),
+                    ),
+                    errors = listOf(GraphQLError("avatar failed")),
+                )
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val headless = Headless(this)
+        var result: QueryResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                result = useLazyLoadQuery(userQuery, mapOf("id" to "1"))
+            }
+        }
+        headless.pump()
+        val first = result as? QueryResult.Success
+        assertEquals(listOf("avatar failed"), first!!.errors.map { it.message })
+        env.store.commitUpdate { proxy ->
+            proxy.get("1")?.setValue("Alicia", "name")
+        }
+        headless.pump()
+        val second = result as? QueryResult.Success
+        assertEquals("Alicia", second!!.data)
+        assertEquals(
+            emptyList(), second.errors,
+            "DELIVER errors must not persist after a store update",
+        )
+        headless.dispose()
+    }
+
+    @Test
+    fun paginationHasNextReactsToExternalPageInfoUpdate() = runTest {
+        // Fragment does not select pageInfo; an external publish that
+        // only flips hasNextPage must still update hasNext (loop8).
+        val store = RelayStore(
+            io.relaykotlin.runtime.store.RecordSource(
+                mapOf(
+                    "u1" to io.relaykotlin.runtime.store.Record(
+                        "u1", "User",
+                        mutableMapOf(
+                            "__User_posts_connection" to
+                                io.relaykotlin.runtime.store.RecordValue
+                                    .LinkedRecordRef("conn1"),
+                        ),
+                    ),
+                    "conn1" to io.relaykotlin.runtime.store.Record(
+                        "conn1", "PostConnection",
+                        mutableMapOf(
+                            "edges" to io.relaykotlin.runtime.store.RecordValue
+                                .LinkedRecordListRef(listOf("e1")),
+                            "pageInfo" to io.relaykotlin.runtime.store.RecordValue
+                                .LinkedRecordRef("pi1"),
+                        ),
+                    ),
+                    "e1" to io.relaykotlin.runtime.store.Record(
+                        "e1", "PostEdge",
+                        mutableMapOf(
+                            "cursor" to io.relaykotlin.runtime.store.RecordValue
+                                .ScalarValue("c1"),
+                            "node" to io.relaykotlin.runtime.store.RecordValue
+                                .LinkedRecordRef("p1"),
+                        ),
+                    ),
+                    "p1" to io.relaykotlin.runtime.store.Record(
+                        "p1", "Post",
+                        mutableMapOf(
+                            "title" to io.relaykotlin.runtime.store.RecordValue
+                                .ScalarValue("T1"),
+                        ),
+                    ),
+                    "pi1" to io.relaykotlin.runtime.store.Record(
+                        "pi1", "PageInfo",
+                        mutableMapOf(
+                            "hasNextPage" to io.relaykotlin.runtime.store
+                                .RecordValue.ScalarValue(true),
+                            "hasPreviousPage" to io.relaykotlin.runtime.store
+                                .RecordValue.ScalarValue(false),
+                            "startCursor" to io.relaykotlin.runtime.store
+                                .RecordValue.ScalarValue("c1"),
+                            "endCursor" to io.relaykotlin.runtime.store
+                                .RecordValue.ScalarValue("c1"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ -> GraphQLResponse() }),
+            store = store,
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val paginationFragment =
+            object : RelayPaginationFragment<UserPostsKey, List<String>> {
+                override val refetchQuery = userQuery
+                override val paginationMetadata = PaginationMetadata(
+                    connectionKey = "User_posts",
+                    connectionPath = listOf("posts"),
+                )
+                override val fragment = ReaderFragment(
+                    "User_posts",
+                    "User",
+                    selections = listOf(
+                        ReaderSelection.LinkedField(
+                            name = "__User_posts_connection",
+                            selections = listOf(
+                                ReaderSelection.LinkedField(
+                                    name = "edges",
+                                    plural = true,
+                                    selections = listOf(
+                                        ReaderSelection.LinkedField(
+                                            name = "node",
+                                            selections = listOf(
+                                                ReaderSelection.ScalarField("title"),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+
+                @Suppress("UNCHECKED_CAST")
+                override fun parseData(raw: Map<String, Any?>): List<String> {
+                    val connection =
+                        raw["__User_posts_connection"] as Map<String, Any?>
+                    val edges = connection["edges"] as List<Map<String, Any?>>
+                    return edges.map {
+                        (it["node"] as Map<String, Any?>)["title"] as String
+                    }
+                }
+            }
+        val ref = object : UserPostsKey {
+            override val __id = "u1"
+            override val __fragments =
+                mapOf("User_posts" to emptyMap<String, Any?>())
+        }
+        val uncaught = mutableListOf<Throwable>()
+        val headless = Headless(this) { uncaught.add(it) }
+        var result: PaginationResult<List<String>>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                result = usePaginationFragment(paginationFragment, ref)
+            }
+        }
+        headless.pump()
+        assertEquals(listOf("T1"), result!!.data)
+        assertTrue(result!!.hasNext)
+        // Loop8: an onComplete that throws must not be called back
+        // with its own exception as the operation error.
+        var onCompleteCalls = 0
+        result!!.loadNextWithCallback(1) {
+            onCompleteCalls++
+            throw IllegalStateException("onComplete boom")
+        }
+        headless.pump()
+        assertEquals(1, onCompleteCalls)
+        assertTrue(
+            uncaught.any { it.message == "onComplete boom" },
+            "onComplete exception should surface uncaught, got $uncaught",
+        )
+        store.commitUpdate { proxy ->
+            proxy.get("pi1")?.setValue(false, "hasNextPage")
+        }
+        headless.pump()
+        assertFalse(
+            result!!.hasNext,
+            "hasNext must react to an external pageInfo-only update",
+        )
+        headless.dispose()
+    }
+
+    @Test
+    fun queryLoaderEnvironmentSwapDisposesOldPreloadAndStaleLambdaNoOps() = runTest {
+        val f1 = Fixture()
+        val f2 = Fixture()
+        var env by mutableStateOf<RelayEnvironment>(f1.env)
+        val headless = Headless(this)
+        var loader: QueryLoader<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                loader = useQueryLoader(userQuery)
+            }
+        }
+        loader!!.load(mapOf("id" to "1"))
+        headless.pump()
+        val oldPreload = loader!!.queryRef!!
+        assertFalse(oldPreload.isDisposed)
+        env = f2.env
+        headless.pump()
+        assertTrue(oldPreload.isDisposed, "old environment preload disposed on swap")
+        assertNull(loader!!.queryRef, "loader resets on environment swap")
+        loader!!.load(mapOf("id" to "2"))
+        headless.pump()
+        assertEquals(1, f2.networkCalls)
+        val staleLoader = loader!!
+        headless.dispose()
+        val retainedBefore =
+            f2.env.store.retainedOperationsSnapshot().size
+        staleLoader.load(mapOf("id" to "1"))
+        headless.pump()
+        assertEquals(
+            retainedBefore, f2.env.store.retainedOperationsSnapshot().size,
+            "stale load lambda after unmount must not retain a preload",
+        )
+        assertEquals(1, f2.networkCalls)
+    }
+
+    @Test
+    fun entryPointLoaderEnvironmentSwapDisposesOldPreload() = runTest {
+        val query = object : RelayQuery<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("EntrySwapQuery", OperationKind.QUERY),
+                operation = NormalizationOperation(
+                    "EntrySwapQuery",
+                    selections = listOf(NormalizationSelection.ScalarField("title")),
+                ),
+                fragment = ReaderFragment(
+                    "EntrySwapQuery", "Query",
+                    selections = listOf(ReaderSelection.ScalarField("title")),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): String =
+                raw["title"] as String
+        }
+        val entryPoint =
+            io.relaykotlin.runtime.environment.RelayEntryPoint<String> { env, scope, _ ->
+                io.relaykotlin.runtime.environment.EntryPointPreloadProps(
+                    queries = mapOf("entry" to loadQuery(env, scope, query)),
+                )
+            }
+        fun makeEnv() = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                GraphQLResponse(data = mapOf("title" to "Hello"))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val env1 = makeEnv()
+        val env2 = makeEnv()
+        var env by mutableStateOf(env1)
+        val headless = Headless(this)
+        var loader: EntryPointLoader<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                loader = useEntryPointLoader(entryPoint)
+            }
+        }
+        loader!!.loadEntryPoint("home")
+        headless.pump()
+        val oldPreloaded = loader!!.preloadedEntryPoint!!
+        env = env2
+        headless.pump()
+        assertTrue(oldPreloaded.isDisposed, "old preload disposed on env swap")
+        assertNull(loader!!.preloadedEntryPoint)
+        val staleLoader = loader!!
+        headless.dispose()
+        staleLoader.loadEntryPoint("again")
+        headless.pump()
+        assertTrue(
+            env2.store.retainedOperationsSnapshot().isEmpty(),
+            "stale load lambda after unmount must not retain a preload",
+        )
+    }
+
+    @Test
+    fun subscriptionOnNextExceptionIsNotRoutedToOnError() = runTest {
+        val shared = MutableSharedFlow<GraphQLResponse>(extraBufferCapacity = 4)
+        val env = RelayEnvironment(
+            network = Network.create(
+                fetchFn = { _, _ -> GraphQLResponse() },
+                subscribeFn = { _, _ -> shared },
+            ),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val uncaught = mutableListOf<Throwable>()
+        val headless = Headless(this) { uncaught.add(it) }
+        val onErrorCalls = mutableListOf<Throwable>()
+        var completedCalls = 0
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                useSubscription(
+                    textSubscription(),
+                    onNext = { throw IllegalStateException("onNext boom") },
+                    onError = { onErrorCalls.add(it) },
+                    onCompleted = { completedCalls++ },
+                )
+            }
+        }
+        shared.tryEmit(GraphQLResponse(data = mapOf("text" to "one")))
+        headless.pump()
+        assertTrue(
+            onErrorCalls.isEmpty(),
+            "onNext exception must not pollute onError, got $onErrorCalls",
+        )
+        assertEquals(0, completedCalls)
+        assertTrue(
+            uncaught.any { it.message == "onNext boom" },
+            "onNext exception should surface uncaught, got $uncaught",
+        )
+        headless.dispose()
+    }
+
+    @Test
+    fun mutationOnCompletedExceptionIsNotRoutedToOnError() = runTest {
+        val mutation = object : RelayMutation<String> {
+            override val request = ConcreteRequest(
+                params = RequestParameters("RenameMutation", OperationKind.MUTATION),
+                operation = NormalizationOperation(
+                    "RenameMutation",
+                    selections = listOf(
+                        NormalizationSelection.ScalarField("renamed"),
+                    ),
+                ),
+                fragment = ReaderFragment(
+                    "RenameMutation",
+                    "Mutation",
+                    selections = listOf(ReaderSelection.ScalarField("renamed")),
+                ),
+            )
+            override fun parseData(raw: Map<String, Any?>): String =
+                raw["renamed"] as String
+        }
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ ->
+                GraphQLResponse(data = mapOf("renamed" to "done"))
+            }),
+            store = RelayStore(),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val uncaught = mutableListOf<Throwable>()
+        val headless = Headless(this) { uncaught.add(it) }
+        var mutationResult: MutationResult<String>? = null
+        headless.setContent {
+            RelayEnvironmentProvider(env) {
+                mutationResult = useMutationState(mutation)
+            }
+        }
+        val onErrorCalls = mutableListOf<Throwable>()
+        var withErrorsCalls = 0
+        mutationResult!!.commit(
+            MutationConfig(
+                onCompleted = { throw IllegalStateException("onCompleted boom") },
+                onError = { onErrorCalls.add(it) },
+                onCompletedWithErrors = { _, _ -> withErrorsCalls++ },
+            ),
+        )
+        headless.pump()
+        assertEquals(1, withErrorsCalls, "onCompletedWithErrors still runs")
+        assertTrue(
+            onErrorCalls.isEmpty(),
+            "onCompleted exception must not pollute onError, got $onErrorCalls",
+        )
+        assertFalse(mutationResult!!.isInFlight)
+        assertTrue(
+            uncaught.any { it.message == "onCompleted boom" },
+            "onCompleted exception should surface uncaught, got $uncaught",
+        )
+        headless.dispose()
     }
 }

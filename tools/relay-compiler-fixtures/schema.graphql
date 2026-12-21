@@ -96,6 +96,9 @@ type Query {
   search(text: String!): [SearchResult]
   feed(first: Int, after: String, last: Int, before: String, filter: PostFilter): PostConnection
   featuredPosts: [Post!]!
+  # Nested linked lists (loop8 codegen): [[Post!]!]! and [[Post]].
+  postMatrix: [[Post!]!]!
+  maybePostMatrix: [[Post]]
   hardening(filter: HardeningFilter, ids: [ID!]!, term: String): Hardening
 }
 

@@ -87,8 +87,8 @@ public object RelayArtifactParser {
                 ParsedRelayArtifact.FragmentArtifact(
                     fragment = fragment,
                     refetchMetadata = parseRefetchMetadata(meta, fragment.selections),
-                    isPlural = meta?.get("plural")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
-                    isInline = meta?.get("inline")?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false,
+                    isPlural = meta?.optBoolean("plural", "fragment metadata") ?: false,
+                    isInline = meta?.optBoolean("inline", "fragment metadata") ?: false,
                 )
             }
             "SplitOperation" -> ParsedRelayArtifact.SplitOperationArtifact(
@@ -115,8 +115,29 @@ public object RelayArtifactParser {
 
     // --- Field access helpers: clear errors instead of NPEs ---
 
-    private fun JsonObject.optString(key: String): String? =
-        this[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
+    private fun JsonObject.optString(key: String): String? {
+        val element = this[key]?.takeUnless { it is JsonNull } ?: return null
+        val primitive = element as? JsonPrimitive
+        if (primitive == null || !primitive.isString) {
+            error("Relay artifact field '$key' must be a string, was $element")
+        }
+        return primitive.content
+    }
+
+    /** Required boolean field: missing/non-boolean fails fast (loop8). */
+    private fun JsonObject.reqBoolean(key: String, ctx: String): Boolean {
+        val element = this[key]?.takeUnless { it is JsonNull }
+            ?: error("Relay artifact $ctx is missing required boolean field '$key'")
+        return (element as? JsonPrimitive)?.booleanOrNull
+            ?: error("Relay artifact $ctx field '$key' must be a boolean, was $element")
+    }
+
+    /** Optional boolean metadata: absent is null, present non-boolean fails fast. */
+    private fun JsonObject.optBoolean(key: String, ctx: String): Boolean? {
+        val element = this[key]?.takeUnless { it is JsonNull } ?: return null
+        return (element as? JsonPrimitive)?.booleanOrNull
+            ?: error("Relay artifact $ctx field '$key' must be a boolean, was $element")
+    }
 
     private fun JsonObject.reqString(key: String, ctx: String): String =
         optString(key) ?: error("Relay artifact $ctx is missing required string field '$key'")
@@ -125,12 +146,19 @@ public object RelayArtifactParser {
         this[key]?.takeUnless { it is JsonNull }?.jsonObject
             ?: error("Relay artifact $ctx is missing required object field '$key'")
 
-    private fun JsonObject.optArray(key: String): List<JsonObject> =
-        this[key]?.takeUnless { it is JsonNull }?.jsonArray?.map { it.jsonObject } ?: emptyList()
+    private fun JsonObject.optArray(key: String): List<JsonObject> {
+        val element = this[key]?.takeUnless { it is JsonNull } ?: return emptyList()
+        val array = element as? JsonArray
+            ?: error("Relay artifact field '$key' must be an array, was $element")
+        return array.map {
+            it as? JsonObject
+                ?: error("Relay artifact field '$key' must contain objects, was $it")
+        }
+    }
 
     private fun parseConcreteRequest(obj: JsonObject): ConcreteRequest {
         val paramsObj = obj.reqObject("params", "Request")
-        val kindStr = paramsObj.optString("operationKind") ?: "query"
+        val kindStr = paramsObj.reqString("operationKind", "Request params")
         val opKind = when (kindStr.lowercase()) {
             "query" -> OperationKind.QUERY
             "mutation" -> OperationKind.MUTATION
@@ -251,7 +279,7 @@ public object RelayArtifactParser {
             require(it == "Fragment") { "Expected Fragment kind in $ctx but found '$it'" }
         }
         val name = obj.reqString("name", ctx)
-        val type = obj.optString("type") ?: "Query"
+        val type = obj.reqString("type", ctx)
         val argDefs = obj.optArray("argumentDefinitions").map { a ->
             val argName = a.reqString("name", "argument definition of fragment '$name'")
             when (val argKind = a.optString("kind")) {
@@ -273,9 +301,13 @@ public object RelayArtifactParser {
         // to fragment metadata (loop6 L6-4, verified against
         // relay-compiler 21.0.1); other metadata keys are modeled
         // elsewhere (refetch/plural/inline) or ignored.
-        val throwOnFieldError = obj["metadata"]?.takeUnless { it is JsonNull }
-            ?.jsonObject?.get("throwOnFieldError")
-            ?.takeUnless { it is JsonNull }?.jsonPrimitive?.booleanOrNull ?: false
+        val metadataObj = obj["metadata"]?.takeUnless { it is JsonNull }
+        val throwOnFieldError = when {
+            metadataObj == null -> false
+            metadataObj is JsonObject ->
+                metadataObj.optBoolean("throwOnFieldError", "fragment '$name' metadata") ?: false
+            else -> error("Fragment '$name' metadata must be an object, was $metadataObj")
+        }
         return ReaderFragment(
             name = name,
             type = type,
@@ -302,7 +334,7 @@ public object RelayArtifactParser {
                     alias = obj.optString("alias"),
                     args = obj.optArray("args").map { parseReaderArg(it, ctx) },
                     storageKey = obj.optString("storageKey"),
-                    plural = obj["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    plural = obj.reqBoolean("plural", "LinkedField '$name' in $ctx"),
                     concreteType = obj.optString("concreteType"),
                     selections = obj.optArray("selections").map {
                         parseReaderSelection(it, "$ctx > LinkedField '$name'")
@@ -324,10 +356,10 @@ public object RelayArtifactParser {
                 )
             }
             "RequiredField" -> {
-                val action = when (val raw = obj.optString("action")?.uppercase()) {
+                val action = when (val raw = obj.reqString("action", "RequiredField in $ctx").uppercase()) {
                     "THROW" -> RequiredAction.THROW
                     "LOG" -> RequiredAction.LOG
-                    "NONE", null -> RequiredAction.NONE
+                    "NONE" -> RequiredAction.NONE
                     // relay-compiler 21.0.1 RequiredFieldAction value
                     // that bypasses semantic-nullability validation;
                     // runtime behavior is identical to THROW (loop6 L6-5).
@@ -345,9 +377,9 @@ public object RelayArtifactParser {
                 )
             }
             "CatchField" -> {
-                val to = when (val raw = obj.optString("to")?.uppercase()) {
+                val to = when (val raw = obj.reqString("to", "CatchField in $ctx").uppercase()) {
                     "NULL" -> CatchTo.NULL
-                    "RESULT", null -> CatchTo.RESULT
+                    "RESULT" -> CatchTo.RESULT
                     else -> error("Unknown CatchField 'to' value '$raw' in $ctx (supported: RESULT, NULL)")
                 }
                 ReaderSelection.CatchField(
@@ -457,6 +489,12 @@ public object RelayArtifactParser {
                     }
                 },
             )
+            "AliasedInlineFragmentSpread" -> error(
+                "AliasedInlineFragmentSpread ('@alias(as: ...)') in $ctx is not supported: " +
+                    "the runtime ReaderSelection AST has no aliased-spread kind, so the " +
+                    "nullable fragment reference cannot be modeled; remove @alias (and the " +
+                    "@include/@skip that requires it) or split the fragment",
+            )
             "Condition" -> ReaderSelection.Condition(
                 condition = obj.reqString("condition", "Condition in $ctx"),
                 passingValue = obj["passingValue"]?.jsonPrimitive?.boolean
@@ -499,7 +537,7 @@ public object RelayArtifactParser {
         selections: List<ReaderSelection>,
     ): ParsedRefetchMetadata? {
         val refetch = metadata?.get("refetch")?.takeUnless { it is JsonNull }?.jsonObject ?: return null
-        val opName = refetch.optString("operation")?.removeSuffix(".graphql") ?: return null
+        val opName = refetch.reqString("operation", "fragment refetch metadata").removeSuffix(".graphql")
         val connObj = refetch["connection"]?.takeUnless { it is JsonNull }?.jsonObject
         // metadata.connection is an array in real output; tolerate an object too.
         val connList = metadata["connection"]?.takeUnless { it is JsonNull }?.let { el ->
@@ -589,7 +627,7 @@ public object RelayArtifactParser {
         val argDefs = obj.optArray("argumentDefinitions").map { a ->
             val argName = a.reqString("name", "argument definition of operation '$name'")
             when (val argKind = a.optString("kind")) {
-                "LocalArgument", null -> NormalizationArgumentDefinition(
+                "LocalArgument" -> NormalizationArgumentDefinition(
                     name = argName,
                     defaultValue = a["defaultValue"]?.toKotlinValue(),
                 )
@@ -626,7 +664,7 @@ public object RelayArtifactParser {
                     alias = obj.optString("alias"),
                     args = obj.optArray("args").map { parseNormArg(it, ctx) },
                     storageKey = obj.optString("storageKey"),
-                    plural = obj["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    plural = obj.reqBoolean("plural", "LinkedField '$name' in $ctx"),
                     concreteType = obj.optString("concreteType"),
                     selections = obj.optArray("selections").map {
                         parseNormSelection(it, "$ctx > LinkedField '$name'")
@@ -691,7 +729,7 @@ public object RelayArtifactParser {
                 alias = obj.optString("alias"),
                 args = obj.optArray("args").map { parseNormArg(it, ctx) },
                 handle = obj.reqString("handle", "ScalarHandle in $ctx"),
-                key = obj.optString("key") ?: "",
+                key = obj.reqString("key", "ScalarHandle in $ctx"),
                 filters = obj["filters"]?.takeUnless { it is JsonNull }?.jsonArray
                     ?.map { it.jsonPrimitive.content },
                 handleArgs = obj.optArray("handleArgs").map { parseNormArg(it, ctx) },
@@ -740,7 +778,7 @@ public object RelayArtifactParser {
                 ResolverNormalizationInfo(
                     kind = info.reqString("kind", "RelayResolver normalizationInfo in $ctx"),
                     concreteType = info.optString("concreteType"),
-                    plural = info["plural"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    plural = info.reqBoolean("plural", "RelayResolver normalizationInfo in $ctx"),
                 )
             }
         return ReaderSelection.RelayResolver(
@@ -751,10 +789,14 @@ public object RelayArtifactParser {
             } else {
                 null
             },
-            fragmentName = if (fragKind == "FragmentSpread") {
-                fragObj.reqString("name", "RelayResolver fragment spread in $ctx")
-            } else {
-                null
+            fragmentName = when (fragKind) {
+                "FragmentSpread" ->
+                    fragObj.reqString("name", "RelayResolver fragment spread in $ctx")
+                "Fragment", null -> null
+                else -> error(
+                    "Unknown RelayResolver fragment kind '$fragKind' in $ctx " +
+                        "(supported: Fragment, FragmentSpread)",
+                )
             },
             args = obj.optArray("args").map { parseReaderArg(it, ctx) },
             resolverModule = obj.optString("resolverModule"),
@@ -781,7 +823,7 @@ public object RelayArtifactParser {
                 abstractKey = frag.optString("abstractKey"),
             )
         },
-        isOutputType = obj["isOutputType"]?.jsonPrimitive?.booleanOrNull ?: false,
+        isOutputType = obj.reqBoolean("isOutputType", "RelayResolver in $ctx"),
     )
 
     private fun parseNormArg(obj: JsonObject, ctx: String): NormalizationArgument {

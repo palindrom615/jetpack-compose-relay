@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
@@ -30,13 +32,22 @@ public fun <TData> useClientQuery(
 ): TData {
     val environment = useRelayEnvironment()
     val operation = remember(query, variables) { OperationDescriptor(query.request, variables) }
-    var snapshot by remember(environment, operation) {
-        mutableStateOf<Snapshot>(environment.store.lookup(operation.root))
+    var snapshotState by remember(environment, operation) {
+        mutableStateOf<Pair<Snapshot, Long>>(
+            environment.store.lookupWithVersion(operation.root),
+        )
     }
+    val snapshot = snapshotState.first
     DisposableEffect(environment, operation) {
-        val current = environment.store.lookup(operation.root)
-        snapshot = current
-        val sub = environment.store.subscribe(current) { next -> snapshot = next }
+        // Loop8: atomic registration; a publish between composition
+        // and effect reconciles state instead of being lost.
+        val sub = environment.store.subscribeCurrent(
+            selector = operation.root,
+            initial = snapshotState,
+            onCurrent = { fresh, version -> snapshotState = fresh to version },
+        ) { next ->
+            snapshotState = next to environment.store.changeVersion
+        }
         onDispose { sub.dispose() }
     }
     check(!snapshot.isMissingData) {

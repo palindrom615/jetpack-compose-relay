@@ -63,11 +63,24 @@ public object KotlinCodeGenerator {
          * docblock/schema fields.
          */
         fragmentDefinitions: Map<String, ReaderFragment> = emptyMap(),
+        /**
+         * Annotate generated data classes (Data, nested, ResolverData,
+         * Variables) with `@androidx.compose.runtime.Immutable` for
+         * Compose stability (loop8). Opt-in, default off: the annotation
+         * forces an `androidx.compose.runtime` dependency on every
+         * consumer of the generated sources (including non-Compose
+         * ones), and it is an assertion the generator cannot prove —
+         * generated properties can hold `List`/`Map`/`Any` values whose
+         * contents are only as immutable as what `parseData`/the caller
+         * put there. Enable it when the generated package is compiled
+         * with Compose and that assertion holds for your data.
+         */
+        composeImmutable: Boolean = false,
     ): String {
         val effectiveSchema = effectiveSchema(schema, scalarTypes)
         return GENERATED_HEADER + "\n" + when (artifact) {
-        is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, effectiveSchema, fragmentDefinitions)
-        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, effectiveSchema, fragmentDefinitions)
+        is ParsedRelayArtifact.RequestArtifact -> generateRequest(artifact.request, packageName, effectiveSchema, fragmentDefinitions, composeImmutable)
+        is ParsedRelayArtifact.FragmentArtifact -> generateFragment(artifact.fragment, artifact.refetchMetadata, packageName, effectiveSchema, fragmentDefinitions, composeImmutable)
         is ParsedRelayArtifact.SplitOperationArtifact -> generateSplitOperation(artifact.operation, packageName, effectiveSchema)
         is ParsedRelayArtifact.InlineDataFragmentArtifact -> generateFragment(
             // Fail fast (loop5 L5-11): the InlineDataFragment artifact
@@ -87,9 +100,14 @@ public object KotlinCodeGenerator {
             packageName = packageName,
             schema = effectiveSchema,
             fragmentDefinitions = fragmentDefinitions,
+            composeImmutable = composeImmutable,
         )
         }
     }
+
+    /** `@Immutable` prefix for generated data classes; see [generate]'s `composeImmutable`. */
+    private fun immutablePrefix(composeImmutable: Boolean): String =
+        if (composeImmutable) "@androidx.compose.runtime.Immutable " else ""
 
     /**
      * Validates [scalarTypes] and merges it into [schema] (synthesizing
@@ -173,6 +191,14 @@ public object KotlinCodeGenerator {
             appendLine("object ${kotlinIdentifier(operation.name)} {")
             appendLine("    val operation: NormalizationOperation = NormalizationOperation(")
             appendLine("        name = ${quote(operation.name)},")
+            // argumentDefinitions were dropped here (loop8): a split
+            // operation's variable defaults must survive codegen exactly
+            // like a request operation's.
+            appendLine("        argumentDefinitions = listOf(${
+                operation.argumentDefinitions.joinToString(", ") {
+                    "NormalizationArgumentDefinition(${quote(it.name)}, ${emitLiteralValue(it.defaultValue)})"
+                }
+            }),")
             appendLine("        selections = listOf(")
             for (sel in operation.selections) {
                 appendLine("            ${emitNormSelection(sel, schema)},")
@@ -186,8 +212,21 @@ public object KotlinCodeGenerator {
         schema: GraphQLSchema,
         packageName: String,
         scalarTypes: Map<String, String> = emptyMap(),
+        /** See [generate]'s `composeImmutable` (annotates input data classes). */
+        composeImmutable: Boolean = false,
     ): String {
         val schema = effectiveSchema(schema, scalarTypes) ?: schema
+        // Name collisions in the schema-types file (loop8): an enum/input
+        // literally named RelayPossibleTypes would redeclare the
+        // possible-types object in the same file/package.
+        if (schema.possibleTypes.isNotEmpty() &&
+            ("RelayPossibleTypes" in schema.enums || "RelayPossibleTypes" in schema.inputs)
+        ) {
+            error(
+                "Schema declares a type named 'RelayPossibleTypes', which collides with the " +
+                    "generated RelayPossibleTypes object; rename the schema type",
+            )
+        }
         return buildString {
         appendLine(GENERATED_HEADER)
         appendLine(packageLine(packageName))
@@ -213,14 +252,36 @@ public object KotlinCodeGenerator {
             val fallback = unknownEnumValueName(values)
             appendLine("enum class ${kotlinIdentifier(enumName)} {")
             for (v in values) {
-                appendLine("    ${kotlinIdentifier(v)},")
+                // Values named name/ordinal/entries cannot be Kotlin enum
+                // entries (they conflict with Enum.name/ordinal/entries);
+                // they are renamed with trailing underscores and mapped
+                // explicitly in safeValueOf/wireNameOf (loop8).
+                appendLine("    ${enumEntryIdentifier(values, v)},")
             }
             appendLine("    $fallback;")
             appendLine("    companion object {")
-            appendLine(
-                "        fun safeValueOf(raw: String?): ${kotlinIdentifier(enumName)} = " +
-                    "entries.firstOrNull { it.name == raw } ?: $fallback",
-            )
+            val renamed = values.filter { enumEntryName(values, it) != it }
+            if (renamed.isEmpty()) {
+                appendLine(
+                    "        fun safeValueOf(raw: String?): ${kotlinIdentifier(enumName)} = " +
+                        "entries.firstOrNull { it.name == raw } ?: $fallback",
+                )
+            } else {
+                val cases = renamed.joinToString("; ") {
+                    "${quote(it)} -> ${enumEntryIdentifier(values, it)}"
+                }
+                appendLine(
+                    "        fun safeValueOf(raw: String?): ${kotlinIdentifier(enumName)} = when (raw) { " +
+                        "$cases; else -> entries.firstOrNull { it.name == raw } ?: $fallback }",
+                )
+                val wireCases = renamed.joinToString("; ") {
+                    "${enumEntryIdentifier(values, it)} -> ${quote(it)}"
+                }
+                appendLine(
+                    "        fun wireNameOf(value: ${kotlinIdentifier(enumName)}): String = when (value) { " +
+                        "$wireCases; else -> value.name }",
+                )
+            }
             appendLine("    }")
             appendLine("}")
             appendLine()
@@ -239,14 +300,23 @@ public object KotlinCodeGenerator {
                     else -> "val ${kotlinIdentifier(k)}: $ktType"
                 }
             }
-            appendLine("data class ${kotlinIdentifier(inputName)}($params) {")
-            appendLine("    fun toVariablesMap(): Map<String, Any?> = mapOf(")
+            appendLine("${immutablePrefix(composeImmutable)}data class ${kotlinIdentifier(inputName)}($params) {")
+            appendLine("    fun toVariablesMap(): Map<String, Any?> = buildMap {")
             for ((k, v) in fields) {
                 // Enum/input/list field values must be converted to their
                 // wire form (enum name, nested map), not passed through raw.
-                appendLine("        ${quote(k)} to ${convertValueExpr(kotlinIdentifier(k), v, schema)},")
+                // Null values are omitted, not sent as explicit null
+                // (loop8): an unset nullable field must not override a
+                // server-side input-field default or PATCH-style
+                // omitted-vs-null distinction. (Kotlin nullable cannot
+                // distinguish unset from explicit null; omission is the
+                // Relay/JS `undefined` behavior.)
+                appendLine(
+                    "        (${convertValueExpr(kotlinIdentifier(k), v, schema)})" +
+                        "?.let { put(${quote(k)}, it) }",
+                )
             }
-            appendLine("    )")
+            appendLine("    }")
             appendLine("}")
             appendLine()
         }
@@ -259,6 +329,7 @@ public object KotlinCodeGenerator {
         packageName: String,
         schema: GraphQLSchema?,
         fragmentDefinitions: Map<String, ReaderFragment> = emptyMap(),
+        composeImmutable: Boolean = false,
     ): String {
         val name = fragment.name
         val dataClassName = "${name}_Data"
@@ -270,10 +341,10 @@ public object KotlinCodeGenerator {
         // Their fields are limited to what this artifact selects on the
         // model type (loop7; see resolverDataShapes).
         val shapes = resolverDataShapes(fragment.selections, fragment.type, schema, fragmentDefinitions)
-        nestedClasses.addAll(collectResolverDataClasses(fragment.selections, fragment.type, name, schema, shapes))
+        nestedClasses.addAll(collectResolverDataClasses(fragment.selections, fragment.type, name, schema, shapes, composeImmutable))
         val rootClass = emitDataClass(
             dataClassName, fragment.type, fragment.selections, nestedClasses, schema, name,
-            throwOnFieldError = fragment.throwOnFieldError,
+            throwOnFieldError = fragment.throwOnFieldError, composeImmutable = composeImmutable,
         )
 
         val superInterface = when {
@@ -311,7 +382,7 @@ public object KotlinCodeGenerator {
                     appendLine("    )")
                 }
             }
-            emitFragmentVariables(fragment)?.let { appendLine(it) }
+            emitFragmentVariables(fragment, composeImmutable)?.let { appendLine(it) }
             appendLine("    override val fragment: ReaderFragment = ${emitReaderFragment(fragment, indent = "    ", schema = schema)}")
             appendLine()
             appendLine("    @Suppress(\"UNCHECKED_CAST\")")
@@ -330,6 +401,7 @@ public object KotlinCodeGenerator {
         packageName: String,
         schema: GraphQLSchema?,
         fragmentDefinitions: Map<String, ReaderFragment> = emptyMap(),
+        composeImmutable: Boolean = false,
     ): String {
         val name = request.params.name
         val superType = when (request.params.operationKind) {
@@ -342,11 +414,11 @@ public object KotlinCodeGenerator {
             request.fragment.selections, request.fragment.type, schema, fragmentDefinitions,
         )
         nestedClasses.addAll(
-            collectResolverDataClasses(request.fragment.selections, request.fragment.type, name, schema, shapes),
+            collectResolverDataClasses(request.fragment.selections, request.fragment.type, name, schema, shapes, composeImmutable),
         )
         val rootClass = emitDataClass(
             "Data", request.fragment.type, request.fragment.selections, nestedClasses, schema, name,
-            throwOnFieldError = request.fragment.throwOnFieldError,
+            throwOnFieldError = request.fragment.throwOnFieldError, composeImmutable = composeImmutable,
         )
 
         return buildString {
@@ -360,7 +432,7 @@ public object KotlinCodeGenerator {
                 appendLine("    $nested")
             }
             appendLine("    $rootClass")
-            appendLine(emitRequestVariables(request, schema))
+            appendLine(emitRequestVariables(request, schema, composeImmutable))
             appendLine()
             appendLine("    override val request: ConcreteRequest = ConcreteRequest(")
             appendLine("        params = RequestParameters(")
@@ -506,6 +578,19 @@ public object KotlinCodeGenerator {
         val distinct = found.distinctBy { Triple(it.parent, it.sel.name, it.isModelResolver) }
         val nameCounts = distinct.filter { !it.isModelResolver }
             .groupingBy { it.sel.name }.eachCount()
+        // Helper-name collisions (loop8): e.g. field `fooUser` vs field
+        // `foo` on User (parent-suffixed), or field `userModel` vs the
+        // User model resolver, would redeclare the same function.
+        // Later helpers get a numeric suffix, deterministically.
+        val usedHelperNames = mutableSetOf<String>()
+        fun uniqueHelperName(base: String): String {
+            var candidate = base
+            var n = 2
+            while (!usedHelperNames.add(candidate)) {
+                candidate = "${base}_${n++}"
+            }
+            return candidate
+        }
         return distinct.flatMap { foundResolver ->
             val (parent, sel) = foundResolver
             if (foundResolver.isModelResolver) {
@@ -519,7 +604,7 @@ public object KotlinCodeGenerator {
                 return@flatMap listOf(
                     "",
                     "    /** Registers the `$parent` model resolver (strong client type). */",
-                    "    fun register${parent.replaceFirstChar { it.uppercase() }}ModelResolver(",
+                    "    fun ${uniqueHelperName("register${parent.replaceFirstChar { it.uppercase() }}ModelResolver")}(",
                     "        registry: io.relaykotlin.runtime.store.RelayResolverRegistry,",
                     "        resolver: (id: String) -> $modelType,",
                     "    ) {",
@@ -534,7 +619,7 @@ public object KotlinCodeGenerator {
             } else {
                 ""
             }
-            val fnName = "register${sel.name.replaceFirstChar { it.uppercase() }}${suffix}Resolver"
+            val fnName = uniqueHelperName("register${sel.name.replaceFirstChar { it.uppercase() }}${suffix}Resolver")
             val resolved = schema?.resolveFieldType(parent, sel.name)
             val returnType = if (resolved != null && schema != null) {
                 resolverReturnKotlinType(resolved, schema, resolverNamespace)
@@ -875,6 +960,7 @@ public object KotlinCodeGenerator {
         resolverNamespace: String,
         schema: GraphQLSchema?,
         shapes: Map<String, ResolverDataShape> = emptyMap(),
+        composeImmutable: Boolean = false,
     ): List<String> {
         if (schema == null) return emptyList()
         val queue = ArrayDeque<String>()
@@ -909,6 +995,7 @@ public object KotlinCodeGenerator {
                 resolverNamespace,
                 schema,
                 shapes[typeName],
+                composeImmutable,
             )
         }
     }
@@ -927,6 +1014,7 @@ public object KotlinCodeGenerator {
         resolverNamespace: String,
         schema: GraphQLSchema,
         shape: ResolverDataShape? = null,
+        composeImmutable: Boolean = false,
     ): String {
         val fields = resolverDataFields(typeName, schema, shape)
         val abstract = schema.isAbstract(typeName)
@@ -946,7 +1034,7 @@ public object KotlinCodeGenerator {
                     if (hasTypename) "val __typename: String? = null" else null,
                     "val raw: Map<String, Any?> = emptyMap()",
                 ).joinToString(", ")
-                appendLine("data class $className($props) {")
+                appendLine("${immutablePrefix(composeImmutable)}data class $className($props) {")
                 appendLine("    companion object {")
                 val args = listOfNotNull(
                     if (hasTypename) "__typename = raw[${quote("__typename")}] as? String" else null,
@@ -956,7 +1044,7 @@ public object KotlinCodeGenerator {
                 appendLine("    }")
                 append("}")
             } else {
-                appendLine("data class $className(")
+                appendLine("${immutablePrefix(composeImmutable)}data class $className(")
                 if (hasTypename) {
                     appendLine("    val __typename: String? = null,")
                 }
@@ -1030,7 +1118,7 @@ public object KotlinCodeGenerator {
                 fieldLabel = fieldLabel, topRequired = false,
             )
             val mapped = "($access as? List<*>)?.map { item -> $elementExpr }"
-            if (typeRef.nonNull && !topRequired) "$mapped ?: emptyList()" else mapped
+            if (typeRef.nonNull && !topRequired) "$mapped ?: error(${quote("Relay resolver field '$fieldLabel' was null")})" else mapped
         }
     }
 
@@ -1068,7 +1156,302 @@ public object KotlinCodeGenerator {
     }
 
     /** A generated typed property plus its `parseData` constructor argument. */
-    private data class TypedField(val prop: String, val parseArg: String, val responseKey: String = "")
+    private data class TypedField(
+        val prop: String,
+        val parseArg: String,
+        val responseKey: String = "",
+        val propName: String = "",
+        val type: String = "",
+    )
+
+    /**
+     * A fragment spread reachable from a Data class (loop8). Unconditional
+     * spreads make the Data class implement the child's `_Key` interface
+     * (data masking: the parent object itself is the fragment ref).
+     * Conditional spreads (`@include`/`@skip`, or inside a nested inline
+     * fragment that may not match) must not do that — the ref may be
+     * absent, and fabricating `__id`/`__fragments` would hand out a fake
+     * ref — so they become a nullable `<Fragment>_ref` property instead.
+     */
+    private data class SpreadRef(val name: String, val conditional: Boolean)
+
+    /**
+     * Splits [selections] into common selections and inline-fragment
+     * branches, looking through `Condition`/`ClientExtension` wrappers
+     * (loop8: an inline fragment under `@include` or `@client` used to
+     * disappear from the generated Data type entirely). The wrapper is
+     * preserved around the branch's own selections, so branch fields
+     * under a condition stay nullable/absent-aware. Branches on the same
+     * type merge (their selections concatenate) instead of redeclaring
+     * the same `As<Type>` subclass.
+     */
+    private fun extractInlineBranches(
+        selections: List<ReaderSelection>,
+    ): Pair<List<ReaderSelection>, List<ReaderSelection.InlineFragment>> {
+        val common = mutableListOf<ReaderSelection>()
+        val branches = mutableListOf<ReaderSelection.InlineFragment>()
+        fun addBranch(branch: ReaderSelection.InlineFragment) {
+            val existing = branches.indexOfFirst { it.type == branch.type }
+            if (existing < 0) {
+                branches.add(branch)
+            } else {
+                val prev = branches[existing]
+                branches[existing] = prev.copy(
+                    selections = prev.selections + branch.selections,
+                    abstractKey = prev.abstractKey ?: branch.abstractKey,
+                )
+            }
+        }
+        for (sel in selections) {
+            when (sel) {
+                is ReaderSelection.InlineFragment -> addBranch(sel)
+                is ReaderSelection.Condition -> {
+                    val (innerCommon, innerBranches) = extractInlineBranches(sel.selections)
+                    if (innerCommon.isNotEmpty()) {
+                        common.add(sel.copy(selections = innerCommon))
+                    }
+                    for (branch in innerBranches) {
+                        addBranch(
+                            branch.copy(
+                                selections = listOf(
+                                    ReaderSelection.Condition(
+                                        sel.condition, sel.passingValue, branch.selections,
+                                    ),
+                                ),
+                            ),
+                        )
+                    }
+                }
+                is ReaderSelection.ClientExtension -> {
+                    val (innerCommon, innerBranches) = extractInlineBranches(sel.selections)
+                    if (innerCommon.isNotEmpty()) {
+                        common.add(sel.copy(selections = innerCommon))
+                    }
+                    for (branch in innerBranches) {
+                        addBranch(
+                            branch.copy(
+                                selections = listOf(
+                                    ReaderSelection.ClientExtension(branch.selections),
+                                ),
+                            ),
+                        )
+                    }
+                }
+                else -> common.add(sel)
+            }
+        }
+        return common to branches
+    }
+
+    /**
+     * Nested-class name overrides for linked fields at one Data level
+     * (loop8 name collisions): aliases `foo` and `Foo` both capitalize
+     * to the same nested class name, so later ones get a numeric suffix.
+     * Computed from the selection list alone, so data-class emission and
+     * parse-expression emission (separate walks) agree.
+     */
+    private fun nestedClassNameOverrides(
+        className: String,
+        selections: List<ReaderSelection>,
+    ): Map<String, String> {
+        val responseKeys = mutableListOf<String>()
+        fun scan(sels: List<ReaderSelection>) {
+            for (sel in sels) {
+                when (sel) {
+                    is ReaderSelection.LinkedField -> responseKeys.add(sel.responseKey)
+                    is ReaderSelection.ClientEdgeToClientObject ->
+                        responseKeys.add(sel.linkedField.responseKey)
+                    is ReaderSelection.ClientEdgeToServerObject ->
+                        responseKeys.add(sel.linkedField.responseKey)
+                    is ReaderSelection.Condition -> scan(sel.selections)
+                    is ReaderSelection.ClientExtension -> scan(sel.selections)
+                    is ReaderSelection.InlineFragment -> scan(sel.selections)
+                    is ReaderSelection.RequiredField -> scan(listOf(sel.field))
+                    is ReaderSelection.CatchField -> scan(listOf(sel.field))
+                    else -> Unit
+                }
+            }
+        }
+        scan(selections)
+        val used = mutableSetOf<String>()
+        val overrides = mutableMapOf<String, String>()
+        for (key in responseKeys.distinct()) {
+            val base = "${className}_${key.replaceFirstChar { it.uppercase() }}"
+            var candidate = base
+            var n = 2
+            while (!used.add(candidate)) {
+                candidate = "${base}_${n++}"
+            }
+            if (candidate != base) overrides[key] = candidate
+        }
+        return overrides
+    }
+
+    /** Declared type name of a generated nested-class declaration, if recognizable. */
+    private fun declarationClassName(declaration: String): String? {
+        val stripped = declaration.removePrefix("@androidx.compose.runtime.Immutable ")
+        return Regex("""^(?:data class|sealed interface|class|interface|object|enum class) ([A-Za-z_][A-Za-z0-9_]*)""")
+            .find(stripped)?.groupValues?.get(1)
+    }
+
+    /**
+     * Adds a nested class declaration, deduplicating identical ones
+     * (loop8: a field selected both plainly and via a wrapper emitted
+     * the nested class twice — a generated-code compile error). The
+     * same name with a different shape is a codegen error naming the
+     * collision instead of uncompilable output.
+     */
+    private fun addNestedClass(nestedClasses: MutableList<String>, declaration: String) {
+        val name = declarationClassName(declaration)
+        if (name == null) {
+            nestedClasses.add(declaration)
+            return
+        }
+        val existing = nestedClasses.firstOrNull { declarationClassName(it) == name }
+        when {
+            existing == null -> nestedClasses.add(declaration)
+            existing == declaration -> Unit
+            else -> error(
+                "Generated nested class name collision: '$name' would be declared with two " +
+                    "different shapes (same response key selected with different sub-selections, " +
+                    "or colliding aliases); alias one of the fields to disambiguate",
+            )
+        }
+    }
+
+    /**
+     * Merges duplicate response keys (loop8). The compiler normally
+     * merges duplicate selections, but a field selected both plainly
+     * and via a wrapper (condition/required/catch), or in common and
+     * branch positions, reaches codegen twice. Identical duplicates
+     * collapse; compatible ones keep the strongest form (non-null over
+     * nullable, `@required`/`@catch` parse over plain, unconditional
+     * over condition-guarded) instead of silently keeping the first;
+     * incompatible base types are a codegen error.
+     */
+    private fun mergeTypedFields(fields: List<TypedField>, className: String): List<TypedField> {
+        fun baseType(type: String): String {
+            var t = type
+            if (t.startsWith("RelayResult<") && t.endsWith(">")) {
+                t = t.removePrefix("RelayResult<").removeSuffix(">")
+            }
+            return t.removeSuffix("?")
+        }
+        fun strength(field: TypedField): Int {
+            var score = 0
+            if (!field.type.endsWith("?")) score += 8
+            if (field.type.startsWith("RelayResult<")) score += 4
+            if ("RequiredFieldMissingException" in field.parseArg) score += 2
+            if ("containsKey" !in field.parseArg) score += 1
+            return score
+        }
+        return fields.groupBy { it.responseKey }.values.map { group ->
+            val distinct = group.distinctBy { it.prop to it.parseArg }
+            if (distinct.size == 1) return@map distinct.first()
+            val bases = distinct.map { baseType(it.type) }.distinct()
+            if (bases.size > 1) {
+                error(
+                    "Conflicting duplicate response key '${group.first().responseKey}' in " +
+                        "$className: generated types ${distinct.map { it.type }.distinct()} " +
+                        "cannot be merged; alias one of the selections",
+                )
+            }
+            distinct.maxByOrNull { strength(it) } ?: distinct.first()
+        }
+    }
+
+    /** Spreads merged by name: unconditional wins over conditional. */
+    private fun mergeSpreadRefs(spreads: List<SpreadRef>): List<SpreadRef> =
+        spreads.groupBy { it.name }.values.map { group ->
+            SpreadRef(group.first().name, conditional = group.all { it.conditional })
+        }
+
+    /**
+     * A fragment-ref property on a Data class (loop8):
+     * `<Fragment>_ref: <Fragment>_Key` (nullable for conditional
+     * spreads). Only the first unconditional spread is implemented
+     * directly by the Data class/interface — a class cannot implement
+     * two `_Key` interfaces, because each extends
+     * `FragmentRef<ChildData>` with a different type argument (the old
+     * code emitted exactly that for two spreads, which does not
+     * compile). Every other spread (conditional, or unconditional
+     * beyond the first) is exposed as a ref property the caller passes
+     * to the child fragment instead.
+     */
+    private data class RefProp(val spread: SpreadRef, val propName: String, val nullable: Boolean)
+
+    private fun refProps(
+        fields: List<TypedField>,
+        spreads: List<SpreadRef>,
+        directKeyName: String?,
+        forcedNullableNames: Set<String> = emptySet(),
+    ): List<RefProp> {
+        val used = fields.map { it.propName }.toMutableSet()
+        return spreads
+            .filter { it.conditional || it.name in forcedNullableNames || it.name != directKeyName }
+            .map { spread ->
+                val base = "${spread.name}_ref"
+                var candidate = base
+                var n = 2
+                while (!used.add(candidate)) {
+                    candidate = "${base}_${n++}"
+                }
+                RefProp(
+                    spread = spread,
+                    propName = candidate,
+                    nullable = spread.conditional || spread.name in forcedNullableNames,
+                )
+            }
+    }
+
+    private fun refPropDeclaration(ref: RefProp, override: Boolean): String =
+        "${if (override) "override " else ""}val ${kotlinIdentifier(ref.propName)}: " +
+            "${ref.spread.name}_Key${if (ref.nullable) "?" else ""}"
+
+    private fun refPropParseArg(ref: RefProp, rawVar: String): String {
+        val spread = ref.spread
+        val objectExpr = "object : ${spread.name}_Key { " +
+            "override val __id: DataID = ($rawVar[\"__id\"] as? String) " +
+            "?: error(${quote("Relay fragment spread '${spread.name}' is present but __id is missing in parseData input")}); " +
+            "override val __fragments: Map<String, Map<String, Any?>> = " +
+            "($rawVar[\"__fragments\"] as? Map<String, Map<String, Any?>>) ?: emptyMap() }"
+        val present = "($rawVar[\"__fragments\"] as? Map<String, Map<String, Any?>>)" +
+            "?.containsKey(${quote(spread.name)}) == true"
+        return if (ref.nullable) {
+            "${kotlinIdentifier(ref.propName)} = if ($present) $objectExpr else null"
+        } else {
+            "${kotlinIdentifier(ref.propName)} = if ($present) $objectExpr else " +
+                "error(${quote("Relay fragment spread '${spread.name}' selected but missing in parseData input; pass a reader snapshot, not a raw GraphQL response")})"
+        }
+    }
+
+    /**
+     * `__id`/`__fragments` constructor arguments for unconditional
+     * spreads. Missing values are an error, not fabricated `""` /
+     * `emptyMap()` (loop8): a ref built from those would silently point
+     * nowhere. Reader snapshots always carry both when a spread is
+     * selected.
+     */
+    private fun fragmentRefParseArgs(
+        spreads: List<SpreadRef>,
+        rawVar: String,
+    ): List<String> {
+        val unconditional = spreads.filter { !it.conditional }
+        if (unconditional.isEmpty()) return emptyList()
+        val names = unconditional.joinToString(", ") { it.name }
+        return listOf(
+            "__id = ($rawVar[\"__id\"] as? String) ?: error(${quote(
+                "Relay fragment spread(s) $names selected but __id is missing in parseData " +
+                    "input; pass a reader snapshot (useFragment/useLazyLoadQuery data), " +
+                    "not a raw GraphQL response",
+            )})",
+            "__fragments = ($rawVar[\"__fragments\"] as? Map<String, Map<String, Any?>>) " +
+                "?: error(${quote(
+                    "Relay fragment spread(s) $names selected but __fragments is missing " +
+                        "in parseData input; pass a reader snapshot, not a raw GraphQL response",
+                )})",
+        )
+    }
 
     /**
      * Collects typed fields for [selections], unwrapping the directive
@@ -1104,7 +1487,12 @@ public object KotlinCodeGenerator {
      *   `Any?`. Client-extension fields are typed from the
      *   client schema SDL merged into the schema the same way.
      * - `@include`/`@skip` ([ReaderSelection.Condition]): nullable property,
-     *   absent key parses as null.
+     *   absent key parses as null; spreads under a condition become
+     *   nullable `<Fragment>_ref` properties (see [SpreadRef]).
+     * - Nested inline fragments (inside a branch, or under
+     *   required/catch wrappers): fields flatten into the enclosing
+     *   Data class as nullable/absent-aware properties instead of
+     *   disappearing; spreads inside them are conditional refs.
      *
      * Pass [nestedClasses] only from data-class emission; parse-expression
      * emission passes null and merely references the same class names.
@@ -1121,9 +1509,26 @@ public object KotlinCodeGenerator {
         requiredAction: RequiredAction? = null,
         catchTo: CatchTo? = null,
         throwOnFieldError: Boolean = false,
+        composeImmutable: Boolean = false,
         fields: MutableList<TypedField> = mutableListOf(),
-        spreadNames: MutableList<String> = mutableListOf(),
-    ): Pair<List<TypedField>, List<String>> {
+        spreads: MutableList<SpreadRef> = mutableListOf(),
+        nestedNameOverrides: Map<String, String>? = null,
+    ): Pair<List<TypedField>, List<SpreadRef>> {
+        val overrides = nestedNameOverrides ?: nestedClassNameOverrides(className, selections)
+        fun recurse(
+            sels: List<ReaderSelection>,
+            parent: String = parentType,
+            condition: Boolean = inCondition,
+            required: RequiredAction? = requiredAction,
+            catch: CatchTo? = catchTo,
+        ) {
+            collectTypedFields(
+                className, parent, sels, rawVar, nestedClasses, schema, resolverNamespace,
+                inCondition = condition, requiredAction = required, catchTo = catch,
+                throwOnFieldError = throwOnFieldError, composeImmutable = composeImmutable,
+                fields = fields, spreads = spreads, nestedNameOverrides = overrides,
+            )
+        }
         for (sel in selections) {
             when (sel) {
                 is ReaderSelection.ScalarField,
@@ -1133,61 +1538,42 @@ public object KotlinCodeGenerator {
                     typedLeafField(
                         className, parentType, sel, rawVar, nestedClasses, schema,
                         inCondition, requiredAction, catchTo, resolverNamespace,
-                        throwOnFieldError,
+                        throwOnFieldError, composeImmutable, overrides,
                     ),
                 )
                 is ReaderSelection.ClientEdgeToClientObject -> fields.add(
                     typedLeafField(
                         className, parentType, sel.linkedField, rawVar, nestedClasses, schema,
                         inCondition, requiredAction, catchTo, resolverNamespace,
-                        throwOnFieldError,
+                        throwOnFieldError, composeImmutable, overrides,
                     ),
                 )
                 is ReaderSelection.ClientEdgeToServerObject -> fields.add(
                     typedLeafField(
                         className, parentType, sel.linkedField, rawVar, nestedClasses, schema,
                         inCondition, requiredAction, catchTo, resolverNamespace,
-                        throwOnFieldError,
+                        throwOnFieldError, composeImmutable, overrides,
                     ),
                 )
-                is ReaderSelection.FragmentSpread -> spreadNames.add(sel.name)
-                is ReaderSelection.InlineFragment -> Unit // handled by sealed hierarchy
-                is ReaderSelection.Condition -> collectTypedFields(
-                    className, parentType, sel.selections, rawVar, nestedClasses, schema, resolverNamespace,
-                    inCondition = true, requiredAction = requiredAction, catchTo = catchTo,
-                    throwOnFieldError = throwOnFieldError,
-                    fields = fields, spreadNames = spreadNames,
-                )
-                is ReaderSelection.RequiredField -> collectTypedFields(
-                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema, resolverNamespace,
-                    inCondition = inCondition, requiredAction = sel.action, catchTo = catchTo,
-                    throwOnFieldError = throwOnFieldError,
-                    fields = fields, spreadNames = spreadNames,
-                )
-                is ReaderSelection.CatchField -> collectTypedFields(
-                    className, parentType, listOf(sel.field), rawVar, nestedClasses, schema, resolverNamespace,
-                    inCondition = inCondition, requiredAction = requiredAction, catchTo = sel.to,
-                    throwOnFieldError = throwOnFieldError,
-                    fields = fields, spreadNames = spreadNames,
-                )
-                is ReaderSelection.ClientExtension -> collectTypedFields(
-                    className, parentType, sel.selections, rawVar, nestedClasses, schema, resolverNamespace,
-                    inCondition = inCondition, requiredAction = requiredAction, catchTo = catchTo,
-                    throwOnFieldError = throwOnFieldError,
-                    fields = fields, spreadNames = spreadNames,
-                )
-                is ReaderSelection.InlineDataFragmentSpread -> {
-                    // @inline: parent Data implements the inline fragment's
-                    // Key (for readInlineData) but does not carry its fields,
-                    // matching the relay-runtime snapshot shape.
-                    spreadNames.add(sel.name)
-                }
+                is ReaderSelection.FragmentSpread ->
+                    spreads.add(SpreadRef(sel.name, conditional = inCondition))
+                is ReaderSelection.InlineDataFragmentSpread ->
+                    spreads.add(SpreadRef(sel.name, conditional = inCondition))
+                is ReaderSelection.InlineFragment ->
+                    // Nested inline fragment: flatten as nullable fields
+                    // (present only when the type matches).
+                    recurse(sel.selections.filter { !it.isTypenameScalar() }, parent = sel.type, condition = true)
+                is ReaderSelection.Condition ->
+                    recurse(sel.selections, condition = true)
+                is ReaderSelection.RequiredField ->
+                    recurse(listOf(sel.field), required = sel.action)
+                is ReaderSelection.CatchField ->
+                    recurse(listOf(sel.field), catch = sel.to)
+                is ReaderSelection.ClientExtension ->
+                    recurse(sel.selections)
             }
         }
-        // The compiler normally merges duplicate selections, but a field
-        // selected both plainly and via a wrapper (or in a common + branch
-        // position) must not produce duplicate constructor properties.
-        return fields.distinctBy { it.responseKey } to spreadNames.distinct()
+        return mergeTypedFields(fields, className) to mergeSpreadRefs(spreads)
     }
 
     private fun typedLeafField(
@@ -1202,6 +1588,8 @@ public object KotlinCodeGenerator {
         catchTo: CatchTo?,
         resolverNamespace: String,
         throwOnFieldError: Boolean = false,
+        composeImmutable: Boolean = false,
+        nestedNameOverrides: Map<String, String> = emptyMap(),
     ): TypedField {
         val required = requiredAction != null
         // @semanticNonNull levels apply only under @throwOnFieldError
@@ -1227,113 +1615,128 @@ public object KotlinCodeGenerator {
             is ReaderSelection.ScalarField -> {
                 responseKey = sel.responseKey
                 val resolved = schema?.resolveFieldType(parentType, sel.name)
-                // @semanticNonNull levels type as non-null under
-                // @throwOnFieldError (loop6 L6-4), including list
-                // element levels: [String] @semanticNonNull(levels:
-                // [0, 1]) is List<String>, levels [0] is List<String?>.
-                val typedRef = resolved?.let { applySemanticLevels(it, semanticLevels) }
-                baseType = typedRef?.toKotlinType(schema!!) ?: "Any?"
-                // Parse through the nullable type only for @required, so
-                // null stays detectable there (the wrapper below throws,
-                // which @catch then converts) instead of defaulting to
-                // ""/0/false. @catch/@include alone keep schema nullability:
-                // a non-null field must parse to a non-null value or the
-                // generated RelayResult<T>/T? property would not type-check.
-                // Semantic levels parse strict: a null at an annotated
-                // level throws instead of defaulting (the reader throws
-                // first when the null came with a field error).
-                val parseTypeRef = if (required) nullableTypeRef(resolved) else resolved
-                parseValue = { access ->
-                    emitScalarParseExpr(
-                        access, parseTypeRef, schema,
-                        // Level 0 is the @required wrapper's job when
-                        // both apply; deeper levels stay strict here.
-                        semanticLevels = when {
-                            !semanticStrict -> emptySet()
-                            required -> semanticLevels.filter { it > 0 }.toSet()
-                            else -> semanticLevels
-                        },
-                        fieldLabel = responseKey,
-                    )
+                if (sel.name == "__typename" && resolved == null) {
+                    // Plain __typename (loop8): GraphQL defines it as
+                    // String! on every composite type; it used to degrade
+                    // to Any? because schemas do not declare it.
+                    baseType = "String"
+                    parseValue = { access ->
+                        if (required || catchTo == CatchTo.NULL) {
+                            "$access as? String"
+                        } else {
+                            "($access as? String) ?: error(${quote("Relay field '$responseKey' was null")})"
+                        }
+                    }
+                } else {
+                    // @semanticNonNull levels type as non-null under
+                    // @throwOnFieldError (loop6 L6-4), including list
+                    // element levels: [String] @semanticNonNull(levels:
+                    // [0, 1]) is List<String>, levels [0] is List<String?>.
+                    val typedRef = resolved?.let { applySemanticLevels(it, semanticLevels) }
+                    baseType = typedRef?.toKotlinType(schema!!) ?: "Any?"
+                    // Parse through the nullable type only where a wrapper
+                    // converts the null (@required throws, @catch(to: NULL)
+                    // nulls), so null stays detectable there instead of
+                    // fabricating ""/0/false. @catch(to: RESULT)/@include
+                    // keep schema nullability: a non-null field arriving
+                    // null is an error (converted to Err by @catch).
+                    // Semantic levels parse strict at every annotated
+                    // level, including schema-non-null ones (loop8: the
+                    // README promise that a semantic null throws was
+                    // defeated by non-null fabrication).
+                    val parseTypeRef =
+                        if (required || catchTo == CatchTo.NULL) nullableTypeRef(resolved) else resolved
+                    parseValue = { access ->
+                        emitScalarParseExpr(
+                            access, parseTypeRef, schema,
+                            // Level 0 is the @required wrapper's job when
+                            // both apply; deeper levels stay strict here.
+                            semanticLevels = when {
+                                !semanticStrict -> emptySet()
+                                required -> semanticLevels.filter { it > 0 }.toSet()
+                                else -> semanticLevels
+                            },
+                            fieldLabel = responseKey,
+                        )
+                    }
                 }
             }
             is ReaderSelection.LinkedField -> {
                 responseKey = sel.responseKey
-                val childClassName = "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
+                val childClassName = nestedNameOverrides[responseKey]
+                    ?: "${className}_${sel.responseKey.replaceFirstChar { it.uppercase() }}"
                 val resolved = schema?.resolveFieldType(parentType, sel.name)
-                val resolvedNamed = when (resolved) {
-                    is GraphQLTypeRef.Named -> resolved
-                    is GraphQLTypeRef.ListType -> resolved.element as? GraphQLTypeRef.Named
-                    null -> null
-                }
-                val childGraphQLType = sel.concreteType ?: resolvedNamed?.name ?: "Unknown"
+                val childGraphQLType = sel.concreteType ?: baseTypeName(resolved) ?: "Unknown"
                 if (nestedClasses != null) {
-                    nestedClasses.add(
+                    addNestedClass(
+                        nestedClasses,
                         emitDataClass(
                             childClassName, childGraphQLType, sel.selections, nestedClasses, schema,
                             resolverNamespace, throwOnFieldError = throwOnFieldError,
+                            composeImmutable = composeImmutable,
                         ),
                     )
                 }
-                // Schema nullability drives the typed property: [Post!]! is
-                // List<Child>, [Post] is List<Child?>?, Post! is Child.
-                // Without a schema field (e.g. the synthetic
-                // __<key>_connection field) fall back to fully nullable.
-                // @required parses through nullable so its wrapper can throw
-                // (and @catch can convert); otherwise a schema-non-null
-                // value that arrives null is an error/empty, never a
-                // silently-null non-null property.
-                val listType = resolved as? GraphQLTypeRef.ListType
-                // @semanticNonNull levels (loop6 L6-4): level 0 makes
-                // the field/list non-null, level 1 the elements.
-                val semanticOuter = 0 in semanticLevels
-                val semanticElement = 1 in semanticLevels
-                baseType = if (sel.plural) {
-                    val elementNullable = (listType?.let { !it.element.nonNull } ?: true) && !semanticElement
-                    val listNullable = (listType?.let { !it.nonNull } ?: true) && !semanticOuter
-                    "List<$childClassName${if (elementNullable) "?" else ""}>${if (listNullable) "?" else ""}"
-                } else {
-                    val nullable = ((resolved as? GraphQLTypeRef.Named)?.let { !it.nonNull } ?: true) &&
-                        !semanticOuter
-                    "$childClassName${if (nullable) "?" else ""}"
+                // Schema type drives the typed property at every list
+                // level (loop8: [[Post!]!]! is List<List<Child>>, not a
+                // one-level List<Unknown>). @semanticNonNull levels make
+                // the annotated levels non-null. Without a schema field
+                // (e.g. the synthetic __<key>_connection field) fall back
+                // to fully nullable, one level (plural is all the
+                // artifact carries).
+                val typedRef = resolved?.let {
+                    applySemanticLevels(it, if (semanticStrict) semanticLevels else emptySet())
+                }
+                fun linkedKotlinType(ref: GraphQLTypeRef): String = when (ref) {
+                    is GraphQLTypeRef.Named ->
+                        "$childClassName${if (ref.nonNull) "" else "?"}"
+                    is GraphQLTypeRef.ListType ->
+                        "List<${linkedKotlinType(ref.element)}>${if (ref.nonNull) "" else "?"}"
+                }
+                baseType = when {
+                    typedRef != null && (typedRef is GraphQLTypeRef.ListType) == sel.plural ->
+                        linkedKotlinType(typedRef)
+                    sel.plural -> "List<$childClassName?>?"
+                    else -> "$childClassName?"
                 }
                 val childExpr = emitParseExpression(
                     childClassName, childGraphQLType, sel.selections, "it", schema, resolverNamespace,
                     throwOnFieldError = throwOnFieldError,
                 )
-                parseValue = { access ->
-                    if (sel.plural) {
-                        val elementNullable = listType?.let { !it.element.nonNull } ?: true
-                        val listNullable = listType?.let { !it.nonNull } ?: true
-                        val itemExpr = when {
-                            semanticStrict && semanticElement && elementNullable ->
-                                "((item as? Map<String, Any?>)?.let { $childExpr }) " +
-                                    "?: error(${quote("Relay @semanticNonNull field '$responseKey' contained a null element")})"
-                            elementNullable || required ->
-                                "(item as? Map<String, Any?>)?.let { $childExpr }"
-                            else ->
-                                "((item as? Map<String, Any?>)?.let { $childExpr }) " +
-                                    "?: error(${quote("Relay list field '$responseKey' contained a null element")})"
-                        }
-                        val mapped = "($access as? List<*>)?.map { item -> $itemExpr }"
-                        when {
-                            semanticStrict && semanticOuter && listNullable && !required ->
-                                "$mapped ?: error(${quote("Relay @semanticNonNull field '$responseKey' was null")})"
-                            !listNullable && !required -> "$mapped ?: emptyList()"
-                            else -> mapped
-                        }
-                    } else {
-                        val nullable = (resolved as? GraphQLTypeRef.Named)?.let { !it.nonNull } ?: true
-                        val single = "($access as? Map<String, Any?>)?.let { $childExpr }"
-                        when {
-                            semanticStrict && semanticOuter && nullable && !required ->
-                                "($single) ?: error(${quote("Relay @semanticNonNull field '$responseKey' was null")})"
-                            !nullable && !required ->
-                                "($single) ?: error(${quote("Relay field '$responseKey' was null")})"
-                            else -> single
+                // Recursive parse mirroring the type: a null at a
+                // non-null level (outer list, inner list, element) is an
+                // error, never a fabricated emptyList()/object. The top
+                // level parses nullable only where a wrapper converts
+                // the null (@required/@catch(to: NULL)).
+                fun parseLinked(access: String, ref: GraphQLTypeRef?): String = when (ref) {
+                    is GraphQLTypeRef.ListType -> {
+                        val mapped = "($access as? List<*>)?.map { item -> ${parseLinked("item", ref.element)} }"
+                        if (ref.nonNull) {
+                            "$mapped ?: error(${quote("Relay field '$responseKey' was null")})"
+                        } else {
+                            mapped
                         }
                     }
+                    is GraphQLTypeRef.Named -> {
+                        val single = "($access as? Map<String, Any?>)?.let { $childExpr }"
+                        if (ref.nonNull) {
+                            "($single) ?: error(${quote("Relay field '$responseKey' was null")})"
+                        } else {
+                            single
+                        }
+                    }
+                    null -> if (sel.plural) {
+                        "($access as? List<*>)?.map { item -> (item as? Map<String, Any?>)?.let { $childExpr } }"
+                    } else {
+                        "($access as? Map<String, Any?>)?.let { $childExpr }"
+                    }
                 }
+                val parseRef = when {
+                    typedRef == null || (typedRef is GraphQLTypeRef.ListType) != sel.plural -> null
+                    required || catchTo == CatchTo.NULL -> nullableTypeRef(typedRef)
+                    else -> typedRef
+                }
+                parseValue = { access -> parseLinked(access, parseRef) }
             }
             is ReaderSelection.RelayResolver -> {
                 responseKey = sel.responseKey
@@ -1354,7 +1757,8 @@ public object KotlinCodeGenerator {
                     parseValue = { access ->
                         emitResolverParseExpr(
                             access, resolved, resolverNamespace, schema,
-                            fieldLabel = responseKey, topRequired = required,
+                            fieldLabel = responseKey,
+                            topRequired = required || catchTo == CatchTo.NULL,
                         )
                     }
                 }
@@ -1413,6 +1817,8 @@ public object KotlinCodeGenerator {
             prop = "val ${kotlinIdentifier(responseKey)}: $type",
             parseArg = "${kotlinIdentifier(responseKey)} = $parseExpr",
             responseKey = responseKey,
+            propName = responseKey,
+            type = type,
         )
     }
 
@@ -1424,85 +1830,181 @@ public object KotlinCodeGenerator {
         schema: GraphQLSchema?,
         resolverNamespace: String,
         throwOnFieldError: Boolean = false,
+        composeImmutable: Boolean = false,
     ): String {
-        val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
-        if (inlineFragments.isNotEmpty()) {
+        val (commonSelections, branches) = extractInlineBranches(selections)
+        if (branches.isNotEmpty()) {
             return emitPolymorphicSealedHierarchy(
-                className, parentType, selections, inlineFragments, nestedClasses, schema,
-                resolverNamespace, throwOnFieldError,
+                className, parentType, commonSelections, branches, nestedClasses, schema,
+                resolverNamespace, throwOnFieldError, composeImmutable,
             )
         }
 
-        val (fields, spreadNames) = collectTypedFields(
+        val (fields, spreads) = collectTypedFields(
             className, parentType, selections, rawVar = "raw",
             nestedClasses = nestedClasses, schema = schema, resolverNamespace = resolverNamespace,
-            throwOnFieldError = throwOnFieldError,
+            throwOnFieldError = throwOnFieldError, composeImmutable = composeImmutable,
         )
+        val unconditional = spreads.filter { !it.conditional }
+        checkReservedPropNames(fields, unconditional.isNotEmpty(), className)
         val props = fields.map { it.prop }.toMutableList()
-        if (spreadNames.isNotEmpty()) {
+        for (ref in refProps(fields, spreads, directKeyName = unconditional.firstOrNull()?.name)) {
+            props.add(refPropDeclaration(ref, override = false))
+        }
+        if (unconditional.isNotEmpty()) {
             props.add("override val __id: DataID")
             props.add("override val __fragments: Map<String, Map<String, Any?>>")
         }
 
-        val superInterfaces = if (spreadNames.isNotEmpty()) {
-            " : " + spreadNames.joinToString(", ") { "${it}_Key" }
-        } else {
-            ""
-        }
+        val superInterfaces = unconditional.firstOrNull()
+            ?.let { " : ${it.name}_Key" } ?: ""
+
         return if (props.isEmpty()) {
-            "class $className$superInterfaces"
+            "${immutablePrefix(composeImmutable)}class $className$superInterfaces"
         } else {
-            "data class $className(${props.joinToString(", ")})$superInterfaces"
+            "${immutablePrefix(composeImmutable)}data class $className(${props.joinToString(", ")})$superInterfaces"
         }
     }
 
+    /** Field aliases colliding with generated ref properties fail fast (loop8). */
+    private fun checkReservedPropNames(
+        fields: List<TypedField>,
+        hasUnconditionalSpreads: Boolean,
+        className: String,
+    ) {
+        if (!hasUnconditionalSpreads) return
+        val clash = fields.firstOrNull { it.propName == "__id" || it.propName == "__fragments" }
+        if (clash != null) {
+            error(
+                "Field alias '${clash.propName}' in $className collides with the generated " +
+                    "fragment-ref property of the same name; alias the field differently",
+            )
+        }
+    }
+
+    /**
+     * Polymorphic Data (loop8): common fields/spreads live on the sealed
+     * interface, branch fields/spreads on each `As<Type>` subclass.
+     * Fragment spreads are no longer dropped: a common spread makes the
+     * interface implement the child's `_Key` (every branch value can be
+     * passed to the child fragment), a branch spread makes only that
+     * subclass implement it, and conditional spreads become nullable
+     * `<Fragment>_ref` properties.
+     */
     private fun emitPolymorphicSealedHierarchy(
         className: String,
         parentType: String,
-        selections: List<ReaderSelection>,
-        inlineFragments: List<ReaderSelection.InlineFragment>,
+        commonSelections: List<ReaderSelection>,
+        branches: List<ReaderSelection.InlineFragment>,
         nestedClasses: MutableList<String>,
         schema: GraphQLSchema?,
         resolverNamespace: String,
         throwOnFieldError: Boolean = false,
+        composeImmutable: Boolean = false,
     ): String {
-        val commonSelections = selections.filter {
-            it !is ReaderSelection.InlineFragment && !it.isTypenameScalar()
-        }
-        val (commonFields, _) = collectTypedFields(
-            className, parentType, commonSelections, rawVar = "raw",
+        val common = commonSelections.filter { !it.isTypenameScalar() }
+        val (commonFields, commonSpreads) = collectTypedFields(
+            className, parentType, common, rawVar = "raw",
             nestedClasses = nestedClasses, schema = schema, resolverNamespace = resolverNamespace,
-            throwOnFieldError = throwOnFieldError,
+            throwOnFieldError = throwOnFieldError, composeImmutable = composeImmutable,
         )
+        val commonUnconditional = commonSpreads.filter { !it.conditional }
+        checkReservedPropNames(commonFields, commonUnconditional.isNotEmpty(), className)
+        if (commonFields.any { it.propName == "__typename" }) {
+            error(
+                "Field alias '__typename' in $className collides with the generated " +
+                    "polymorphic __typename property; alias the field differently",
+            )
+        }
+        val commonDirectKey = commonUnconditional.firstOrNull()?.name
+        val commonRefProps = refProps(commonFields, commonSpreads, directKeyName = commonDirectKey)
         val sb = StringBuilder()
-        sb.appendLine("sealed interface $className {")
+        val interfaceSupers = commonDirectKey?.let { " : ${it}_Key" } ?: ""
+
+        sb.appendLine("${immutablePrefix(composeImmutable)}sealed interface $className$interfaceSupers {")
         sb.appendLine("        val __typename: String")
         for (field in commonFields) {
             sb.appendLine("        ${field.prop}")
         }
-        for (inlineFrag in inlineFragments) {
-            val (subFields, _) = collectTypedFields(
-                className, inlineFrag.type,
-                inlineFrag.selections.filter { !it.isTypenameScalar() },
+        for (ref in commonRefProps) {
+            sb.appendLine("        ${refPropDeclaration(ref, override = false)}")
+        }
+        if (commonUnconditional.isNotEmpty()) {
+            sb.appendLine("        override val __id: DataID")
+            sb.appendLine("        override val __fragments: Map<String, Map<String, Any?>>")
+        }
+        for (branch in branches) {
+            val branchClassPrefix = "${className}_As${branch.type}"
+            val (branchFields, branchSpreads) = collectTypedFields(
+                branchClassPrefix, branch.type,
+                branch.selections.filter { !it.isTypenameScalar() },
                 rawVar = "raw",
                 nestedClasses = nestedClasses, schema = schema, resolverNamespace = resolverNamespace,
-                throwOnFieldError = throwOnFieldError,
+                throwOnFieldError = throwOnFieldError, composeImmutable = composeImmutable,
+            )
+            val mergedSpreads = mergeSpreadRefs(commonSpreads + branchSpreads)
+            val unconditional = mergedSpreads.filter { !it.conditional }
+            // Direct Key: the common one (via the interface) if any,
+            // else this branch's first unconditional spread.
+            val directKey = commonDirectKey ?: unconditional.firstOrNull()?.name
+            val branchDirectKey = if (commonDirectKey == null) directKey else null
+            val commonKeys = commonFields.map { it.responseKey }.toSet()
+            val ownFields = branchFields.filter { it.responseKey !in commonKeys }
+            checkReservedPropNames(ownFields, unconditional.isNotEmpty(), "$className.As${branch.type}")
+            if (ownFields.any { it.propName == "__typename" }) {
+                error(
+                    "Field alias '__typename' in $className.As${branch.type} collides with " +
+                        "the generated polymorphic __typename property; alias the field differently",
+                )
+            }
+            // Conditional refs: common ones override the interface
+            // property; branch-only ones are new subclass properties. A
+            // spread that is unconditional in the branch but conditional
+            // in common still overrides the nullable ref property.
+            val commonRefNames = commonRefProps.map { it.spread.name }.toSet()
+            val branchRefProps = refProps(
+                commonFields + ownFields, mergedSpreads,
+                directKeyName = directKey,
+                forcedNullableNames = commonSpreads.filter { it.conditional }
+                    .map { it.name }.toSet(),
             )
             val subProps = mutableListOf(
-                if (isAbstractInlineFragment(inlineFrag, schema)) {
+                if (isAbstractInlineFragment(branch, schema)) {
                     "override val __typename: String"
                 } else {
-                    "override val __typename: String = ${quote(inlineFrag.type)}"
+                    "override val __typename: String = ${quote(branch.type)}"
                 },
             )
             subProps.addAll(commonFields.map { "override ${it.prop}" })
-            val commonKeys = commonFields.map { it.responseKey }.toSet()
-            subProps.addAll(subFields.filter { it.responseKey !in commonKeys }.map { it.prop })
-            sb.appendLine("        data class As${inlineFrag.type}(${subProps.joinToString(", ")}) : $className")
+            subProps.addAll(ownFields.map { it.prop })
+            for (ref in branchRefProps) {
+                subProps.add(
+                    refPropDeclaration(ref, override = ref.spread.name in commonRefNames),
+                )
+            }
+            if (unconditional.isNotEmpty()) {
+                subProps.add("override val __id: DataID")
+                subProps.add("override val __fragments: Map<String, Map<String, Any?>>")
+            }
+            val supers = listOf(className) + listOfNotNull(branchDirectKey?.let { "${it}_Key" })
+            sb.appendLine(
+                "        ${immutablePrefix(composeImmutable)}data class As${branch.type}" +
+                    "(${subProps.joinToString(", ")}) : ${supers.joinToString(", ")}",
+            )
         }
         val unknownProps = mutableListOf("override val __typename: String")
         unknownProps.addAll(commonFields.map { "override ${it.prop}" })
-        sb.appendLine("        data class Unknown(${unknownProps.joinToString(", ")}) : $className")
+        for (ref in commonRefProps) {
+            unknownProps.add(refPropDeclaration(ref, override = true))
+        }
+        if (commonUnconditional.isNotEmpty()) {
+            unknownProps.add("override val __id: DataID")
+            unknownProps.add("override val __fragments: Map<String, Map<String, Any?>>")
+        }
+        sb.appendLine(
+            "        ${immutablePrefix(composeImmutable)}data class Unknown" +
+                "(${unknownProps.joinToString(", ")}) : $className",
+        )
         sb.append("    }")
         return sb.toString()
     }
@@ -1516,51 +2018,49 @@ public object KotlinCodeGenerator {
         resolverNamespace: String,
         throwOnFieldError: Boolean = false,
     ): String {
-        val inlineFragments = selections.filterIsInstance<ReaderSelection.InlineFragment>()
-        if (inlineFragments.isNotEmpty()) {
-            val commonSelections = selections.filter {
-                it !is ReaderSelection.InlineFragment && !it.isTypenameScalar()
-            }
-            val (commonFields, _) = collectTypedFields(
-                className, parentType, commonSelections, rawVar,
+        val (commonSelections, branches) = extractInlineBranches(selections)
+        if (branches.isNotEmpty()) {
+            val common = commonSelections.filter { !it.isTypenameScalar() }
+            val (commonFields, commonSpreads) = collectTypedFields(
+                className, parentType, common, rawVar,
                 nestedClasses = null, schema = schema, resolverNamespace = resolverNamespace,
                 throwOnFieldError = throwOnFieldError,
             )
             // Concrete inline fragments first so they win over abstract
             // fragments whose possible types include them.
-            val ordered = inlineFragments.sortedBy { isAbstractInlineFragment(it, schema) }
-            val branchFields = ordered.associateWith { inlineFrag ->
+            val ordered = branches.sortedBy { isAbstractInlineFragment(it, schema) }
+            val branchData = ordered.associateWith { branch ->
                 collectTypedFields(
-                    className, inlineFrag.type,
-                    inlineFrag.selections.filter { !it.isTypenameScalar() },
+                    "${className}_As${branch.type}", branch.type,
+                    branch.selections.filter { !it.isTypenameScalar() },
                     rawVar,
                     nestedClasses = null, schema = schema, resolverNamespace = resolverNamespace,
                     throwOnFieldError = throwOnFieldError,
-                ).first
+                )
             }
             val commonKeys = commonFields.map { it.responseKey }.toSet()
             return buildString {
                 append("when { ")
-                for (inlineFrag in ordered) {
-                    val subFields = branchFields.getValue(inlineFrag)
-                    val abstract = isAbstractInlineFragment(inlineFrag, schema)
-                    val possible = inlineFragmentPossibleTypes(inlineFrag, schema)
+                for (branch in ordered) {
+                    val (branchFields, branchSpreads) = branchData.getValue(branch)
+                    val abstract = isAbstractInlineFragment(branch, schema)
+                    val possible = inlineFragmentPossibleTypes(branch, schema)
                     val typenameCondition = when {
-                        !abstract -> "$rawVar[\"__typename\"] == ${quote(inlineFrag.type)}"
+                        !abstract -> "$rawVar[\"__typename\"] == ${quote(branch.type)}"
                         possible.isNotEmpty() ->
                             "$rawVar[\"__typename\"] in setOf(${possible.sorted().joinToString(", ") { quote(it) }})"
-                        inlineFrag.abstractKey != null ->
-                            "$rawVar[${quote(inlineFrag.abstractKey!!)}] != null"
+                        branch.abstractKey != null ->
+                            "$rawVar[${quote(branch.abstractKey!!)}] != null"
                         else -> "false"
                     }
                     // The reader only emits __typename when selected; when it
                     // is absent, a field selected by exactly one branch is
                     // still enough to dispatch to that branch.
-                    val otherKeys = branchFields.entries
-                        .filter { it.key !== inlineFrag }
-                        .flatMap { it.value.map { field -> field.responseKey } }
+                    val otherKeys = branchData.entries
+                        .filter { it.key !== branch }
+                        .flatMap { it.value.first.map { field -> field.responseKey } }
                         .toSet()
-                    val distinctiveKeys = subFields.map { it.responseKey }
+                    val distinctiveKeys = branchFields.map { it.responseKey }
                         .filter { it.isNotEmpty() && it !in commonKeys && it !in otherKeys }
                     val condition = if (distinctiveKeys.isEmpty()) {
                         typenameCondition
@@ -1570,43 +2070,74 @@ public object KotlinCodeGenerator {
                         }
                         "($typenameCondition) || ($rawVar[\"__typename\"] == null && ($presence))"
                     }
+                    val ownFields = branchFields.filter { it.responseKey !in commonKeys }
+                    val mergedSpreads = mergeSpreadRefs(commonSpreads + branchSpreads)
+                    val commonDirectKey = commonSpreads.firstOrNull { !it.conditional }?.name
+                    val directKey = commonDirectKey
+                        ?: mergedSpreads.firstOrNull { !it.conditional }?.name
                     val args = (
                         if (abstract) {
-                            listOf("__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"")
+                            listOf(
+                                "__typename = ($rawVar[\"__typename\"] as? String) " +
+                                    "?: error(${quote("Relay polymorphic data for $className is missing __typename")})",
+                            )
                         } else {
                             emptyList()
-                        } + (commonFields + subFields.filter { it.responseKey !in commonKeys })
-                            .map { it.parseArg }
+                        } + (commonFields + ownFields).map { it.parseArg } +
+                            refProps(
+                                commonFields + ownFields, mergedSpreads,
+                                directKeyName = directKey,
+                                forcedNullableNames = commonSpreads
+                                    .filter { it.conditional }.map { it.name }.toSet(),
+                            ).map { ref -> refPropParseArg(ref, rawVar) } +
+                            fragmentRefParseArgs(mergedSpreads, rawVar)
                         )
-                    append("$condition -> $className.As${inlineFrag.type}(${args.joinToString(", ")}); ")
+                    append("$condition -> $className.As${branch.type}(${args.joinToString(", ")}); ")
                 }
                 val unknownArgs = listOf(
-                    "__typename = ($rawVar[\"__typename\"] as? String) ?: \"\"",
-                ) + commonFields.map { it.parseArg }
+                    "__typename = ($rawVar[\"__typename\"] as? String) " +
+                        "?: error(${quote("Relay polymorphic data for $className is missing __typename")})",
+                ) + commonFields.map { it.parseArg } +
+                    refProps(
+                        commonFields, commonSpreads,
+                        directKeyName = commonSpreads.firstOrNull { !it.conditional }?.name,
+                    ).map { ref -> refPropParseArg(ref, rawVar) } +
+                    fragmentRefParseArgs(commonSpreads, rawVar)
                 append("else -> $className.Unknown(${unknownArgs.joinToString(", ")}) }")
             }
         }
 
-        val (fields, spreadNames) = collectTypedFields(
+        val (fields, spreads) = collectTypedFields(
             className, parentType, selections, rawVar,
             nestedClasses = null, schema = schema, resolverNamespace = resolverNamespace,
             throwOnFieldError = throwOnFieldError,
         )
-        val args = fields.map { it.parseArg }.toMutableList()
-        if (spreadNames.isNotEmpty()) {
-            args.add("__id = ($rawVar[\"__id\"] as? String) ?: \"\"")
-            args.add("__fragments = ($rawVar[\"__fragments\"] as? Map<String, Map<String, Any?>>) ?: emptyMap()")
-        }
+        val args = fields.map { it.parseArg } +
+            refProps(
+                fields, spreads,
+                directKeyName = spreads.firstOrNull { !it.conditional }?.name,
+            ).map { ref -> refPropParseArg(ref, rawVar) } +
+            fragmentRefParseArgs(spreads, rawVar)
         return "$className(${args.joinToString(", ")})"
     }
 
+
     /**
      * Scalar parse expression. [semanticLevels] (loop6 L6-4) makes a
-     * null at an annotated level throw instead of defaulting/staying
-     * null: level 0 is this value, level 1 list elements, etc. Only
-     * schema-nullable positions gain strictness; schema-non-null
-     * positions keep their existing defaulting behavior.
+     * null at an annotated level throw instead of staying null: level
+     * 0 is this value, level 1 list elements, etc. A null at any
+     * schema-non-null position is likewise an error (loop8) — never a
+     * fabricated `""`/`0`/`false`/`emptyList()`/UNKNOWN enum, which
+     * previously also defeated the semantic-null throw for fields that
+     * were both `@semanticNonNull` and schema-non-null.
      */
+    private fun nullFieldMessage(fieldLabel: String, typeName: String): String =
+        if (fieldLabel.isNotEmpty()) {
+            "Relay field '$fieldLabel' was null"
+        } else {
+            "Relay field of non-null type '$typeName' was null"
+        }
+
     private fun emitScalarParseExpr(
         rawAccess: String,
         typeRef: GraphQLTypeRef?,
@@ -1629,15 +2160,34 @@ public object KotlinCodeGenerator {
         }
         return when (typeRef) {
             is GraphQLTypeRef.Named -> when (typeRef.name) {
-                "ID", "String" -> if (typeRef.nonNull) "($rawAccess as? String) ?: \"\"" else "$rawAccess as? String"
-                "Int" -> if (typeRef.nonNull) "($rawAccess as? Number)?.toInt() ?: 0" else "($rawAccess as? Number)?.toInt()"
-                "Float" -> if (typeRef.nonNull) "($rawAccess as? Number)?.toDouble() ?: 0.0" else "($rawAccess as? Number)?.toDouble()"
-                "Boolean" -> if (typeRef.nonNull) "($rawAccess as? Boolean) ?: false" else "$rawAccess as? Boolean"
+                "ID", "String" -> if (typeRef.nonNull) {
+                    "($rawAccess as? String) ?: error(${quote(nullFieldMessage(fieldLabel, typeRef.name))})"
+                } else {
+                    "$rawAccess as? String"
+                }
+                "Int" -> if (typeRef.nonNull) {
+                    "($rawAccess as? Number)?.toInt() ?: error(${quote(nullFieldMessage(fieldLabel, typeRef.name))})"
+                } else {
+                    "($rawAccess as? Number)?.toInt()"
+                }
+                "Float" -> if (typeRef.nonNull) {
+                    "($rawAccess as? Number)?.toDouble() ?: error(${quote(nullFieldMessage(fieldLabel, typeRef.name))})"
+                } else {
+                    "($rawAccess as? Number)?.toDouble()"
+                }
+                "Boolean" -> if (typeRef.nonNull) {
+                    "($rawAccess as? Boolean) ?: error(${quote(nullFieldMessage(fieldLabel, typeRef.name))})"
+                } else {
+                    "$rawAccess as? Boolean"
+                }
                 else -> if (schema.enums.containsKey(typeRef.name)) {
                     // Nullable enum stays null; only a present-but-unknown
                     // value maps to the UNKNOWN__ fallback.
                     if (typeRef.nonNull) {
-                        "${kotlinIdentifier(typeRef.name)}.safeValueOf($rawAccess as? String)"
+                        // Present-but-unknown maps to UNKNOWN__; a null
+                        // for a non-null enum is an error, not UNKNOWN__.
+                        "($rawAccess as? String)?.let { ${kotlinIdentifier(typeRef.name)}.safeValueOf(it) } " +
+                            "?: error(${quote(nullFieldMessage(fieldLabel, typeRef.name))})"
                     } else {
                         "($rawAccess as? String)?.let { ${kotlinIdentifier(typeRef.name)}.safeValueOf(it) }"
                     }
@@ -1661,7 +2211,7 @@ public object KotlinCodeGenerator {
                     "item", typeRef.element, schema, semanticLevels, fieldLabel, depth + 1,
                 )
                 val mapped = "($rawAccess as? List<*>)?.map { item -> $elementExpr }"
-                if (typeRef.nonNull) "$mapped ?: emptyList()" else mapped
+                if (typeRef.nonNull) "$mapped ?: error(${quote(nullFieldMessage(fieldLabel, "list"))})" else mapped
             }
         }
     }
@@ -1891,6 +2441,23 @@ public object KotlinCodeGenerator {
     }
 
     /**
+     * Kotlin enum entry name for a GraphQL enum value (loop8): `name`,
+     * `ordinal`, and `entries` conflict with `Enum.name`/`ordinal`/
+     * `entries` and cannot be entry names, so they gain trailing
+     * underscores until unique; `safeValueOf`/`wireNameOf` map them
+     * back to the wire value.
+     */
+    private fun enumEntryName(values: List<String>, value: String): String {
+        if (value !in setOf("name", "ordinal", "entries")) return value
+        var candidate = "${value}_"
+        while (candidate in values) candidate += "_"
+        return candidate
+    }
+
+    private fun enumEntryIdentifier(values: List<String>, value: String): String =
+        kotlinIdentifier(enumEntryName(values, value))
+
+    /**
      * Converts a typed Kotlin value to its GraphQL wire form for a variables
      * map: enums to their name (the UNKNOWN__ fallback is not a valid wire
      * value and becomes null), input objects to nested maps, lists elementwise.
@@ -1904,12 +2471,20 @@ public object KotlinCodeGenerator {
         when (typeRef) {
             is GraphQLTypeRef.Named -> when {
                 schema.enums.containsKey(typeRef.name) -> {
-                    val fallback = unknownEnumValueName(schema.enums.getValue(typeRef.name))
+                    val values = schema.enums.getValue(typeRef.name)
+                    val fallback = unknownEnumValueName(values)
                     val enumName = kotlinIdentifier(typeRef.name)
-                    if (typeRef.nonNull) {
-                        "$expr.takeUnless { it == $enumName.$fallback }?.name"
+                    // Renamed entries (name/ordinal/entries) need the
+                    // generated wireNameOf mapping, not Enum.name.
+                    val wire = if (values.any { enumEntryName(values, it) != it }) {
+                        "$enumName.wireNameOf(it)"
                     } else {
-                        "$expr?.takeUnless { it == $enumName.$fallback }?.name"
+                        "it.name"
+                    }
+                    if (typeRef.nonNull) {
+                        "$expr.takeUnless { it == $enumName.$fallback }?.let { $wire }"
+                    } else {
+                        "$expr?.takeUnless { it == $enumName.$fallback }?.let { $wire }"
                     }
                 }
                 schema.inputs.containsKey(typeRef.name) ->
@@ -1943,13 +2518,11 @@ public object KotlinCodeGenerator {
             is GraphQLTypeRef.Named -> when {
                 schema != null && schema.enums.containsKey(typeRef.name) && value is String ->
                     "${kotlinIdentifier(typeRef.name)}." +
-                        kotlinIdentifier(
-                            if (value in schema.enums.getValue(typeRef.name)) {
-                                value
-                            } else {
-                                unknownEnumValueName(schema.enums.getValue(typeRef.name))
-                            },
-                        )
+                        if (value in schema.enums.getValue(typeRef.name)) {
+                            enumEntryIdentifier(schema.enums.getValue(typeRef.name), value)
+                        } else {
+                            unknownEnumValueName(schema.enums.getValue(typeRef.name))
+                        }
                 schema != null && schema.inputs.containsKey(typeRef.name) && value is Map<*, *> -> {
                     val fields = schema.inputs.getValue(typeRef.name)
                     val args = value.entries
@@ -2021,7 +2594,7 @@ public object KotlinCodeGenerator {
      * generated schema-types file in the same package); without a schema
      * they degrade to Any/Any?.
      */
-    private fun emitRequestVariables(request: ConcreteRequest, schema: GraphQLSchema?): String {
+    private fun emitRequestVariables(request: ConcreteRequest, schema: GraphQLSchema?, composeImmutable: Boolean = false): String {
         val argDefs = request.operation.argumentDefinitions
         val operationName = kotlinIdentifier(request.params.name)
         if (argDefs.isEmpty()) {
@@ -2057,16 +2630,19 @@ public object KotlinCodeGenerator {
             } else {
                 kotlinIdentifier(name)
             }
-            mapEntries.add("            ${quote(name)} to $converted,")
+            mapEntries.add("            ($converted)?.let { put(${quote(name)}, it) }")
         }
         return buildString {
             appendLine(
-                "    data class Variables(${params.joinToString(", ")})" +
+                "    ${immutablePrefix(composeImmutable)}data class Variables(${params.joinToString(", ")})" +
                     " : RelayVariables<$operationName> {",
             )
-            appendLine("        override fun toVariablesMap(): Map<String, Any?> = mapOf(")
+            // Null variables are omitted, not sent as explicit null
+            // (loop8): unset must not override operation/argument
+            // defaults. See input toVariablesMap.
+            appendLine("        override fun toVariablesMap(): Map<String, Any?> = buildMap {")
             for (entry in mapEntries) appendLine(entry)
-            appendLine("        )")
+            appendLine("        }")
             appendLine("    }")
         }.trimEnd()
     }
@@ -2082,7 +2658,7 @@ public object KotlinCodeGenerator {
      * `Variables` (nothing consumes fragment variables directly —
      * refetch/pagination take the refetch query's variables).
      */
-    private fun emitFragmentVariables(fragment: ReaderFragment): String? {
+    private fun emitFragmentVariables(fragment: ReaderFragment, composeImmutable: Boolean = false): String? {
         if (fragment.argumentDefinitions.isEmpty()) return null
         val params = mutableListOf<String>()
         val mapEntries = mutableListOf<String>()
@@ -2100,16 +2676,16 @@ public object KotlinCodeGenerator {
                 is ReaderArgumentDefinition.RootArgument ->
                     params.add("val ${kotlinIdentifier(def.name)}: Any?")
             }
-            mapEntries.add("            ${quote(def.name)} to ${kotlinIdentifier(def.name)},")
+            mapEntries.add("            (${kotlinIdentifier(def.name)})?.let { put(${quote(def.name)}, it) }")
         }
         return buildString {
             appendLine(
-                "    data class Variables(${params.joinToString(", ")})" +
+                "    ${immutablePrefix(composeImmutable)}data class Variables(${params.joinToString(", ")})" +
                     " : RelayVariables<${kotlinIdentifier(fragment.name)}> {",
             )
-            appendLine("        override fun toVariablesMap(): Map<String, Any?> = mapOf(")
+            appendLine("        override fun toVariablesMap(): Map<String, Any?> = buildMap {")
             for (entry in mapEntries) appendLine(entry)
-            appendLine("        )")
+            appendLine("        }")
             appendLine("    }")
         }.trimEnd()
     }

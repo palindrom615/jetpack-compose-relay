@@ -86,6 +86,9 @@ public object RelayStorePersistence {
     }
 
     public fun deserialize(jsonText: String, scalarCodecs: ScalarCodecRegistry? = null): RecordSource {
+        // Generous cap: snapshot encoding adds nesting per scalar
+        // level, so this only stops stack-overflow territory.
+        checkJsonNestingDepth(jsonText, maxDepth = 10_000)
         val root = try {
             json.parseToJsonElement(jsonText).jsonObject
         } catch (e: Exception) {
@@ -99,7 +102,10 @@ public object RelayStorePersistence {
             val version = (versionElement as? JsonPrimitive)?.intOrNull
                 ?: throw IllegalArgumentException("Relay store snapshot version is not an integer: $versionElement")
             if (version != CURRENT_VERSION) {
-                throw IllegalStateException(
+                // IllegalArgumentException, like every other malformed
+                // snapshot failure (loop8: was IllegalStateException,
+                // so callers catching the documented type missed it).
+                throw IllegalArgumentException(
                     "Unsupported Relay store snapshot version $version " +
                         "(this build reads version $CURRENT_VERSION and legacy unversioned snapshots)",
                 )
@@ -110,7 +116,17 @@ public object RelayStorePersistence {
         }
     }
 
-    private fun decodeRecords(records: JsonObject, legacy: Boolean, scalarCodecs: ScalarCodecRegistry?): RecordSource {
+    private fun decodeRecords(records: JsonObject, legacy: Boolean, scalarCodecs: ScalarCodecRegistry?): RecordSource =
+        try {
+            decodeRecordsInternal(records, legacy, scalarCodecs)
+        } catch (e: IllegalStateException) {
+            // kotlinx .jsonArray/.jsonPrimitive accessors throw
+            // IllegalStateException on shape mismatches; the documented
+            // malformed-snapshot type is IllegalArgumentException.
+            throw IllegalArgumentException("Malformed Relay store snapshot: ${e.message}", e)
+        }
+
+    private fun decodeRecordsInternal(records: JsonObject, legacy: Boolean, scalarCodecs: ScalarCodecRegistry?): RecordSource {
         val source = RecordSource()
         for ((id, el) in records) {
             if (el is JsonNull) {

@@ -485,6 +485,10 @@ private class SdlParser(sdl: String) {
                 } else {
                     fieldsWithRequiredArguments[name]?.remove(fieldName)
                 }
+            } else {
+                // Redeclared (extend) without arguments: a previous
+                // declaration's required-argument mark must not linger.
+                fieldsWithRequiredArguments[name]?.remove(fieldName)
             }
             expectPunct(':')
             fields[fieldName] = parseTypeRef()
@@ -546,6 +550,11 @@ private class SdlParser(sdl: String) {
             if (peekPunct('=')) {
                 next()
                 inputDefaults.getOrPut(name) { mutableMapOf() }[fieldName] = parseValue()
+            } else {
+                // Redeclared (extend input) without a default: the
+                // previous declaration's default must not linger and
+                // be sent over the server's (loop8).
+                inputDefaults[name]?.remove(fieldName)
             }
             skipDirectives()
         }

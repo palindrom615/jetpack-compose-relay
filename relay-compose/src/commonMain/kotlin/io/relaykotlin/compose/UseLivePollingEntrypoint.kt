@@ -102,7 +102,9 @@ public class EntryPointLoader<TProps>(
  * `useEntryPointLoader` equivalent (parity item 17): preloads a
  * [RelayEntryPoint]'s queries on demand (e.g. on navigation intent),
  * disposing the previous preload when loading again and the active preload
- * on unmount.
+ * on unmount. Environment swap disposes the old environment's preload
+ * and resets the loader (loop8, as in `useQueryLoader`); calling a
+ * captured load/dispose lambda after unmount or swap is a no-op.
  */
 @Composable
 public fun <TProps> useEntryPointLoader(
@@ -110,29 +112,46 @@ public fun <TProps> useEntryPointLoader(
 ): EntryPointLoader<TProps> {
     val environment = useRelayEnvironment()
     val scope = rememberCoroutineScope()
-    var preloaded by remember(entryPoint) {
+    var preloaded by remember(environment, entryPoint) {
         mutableStateOf<PreloadedEntryPoint<TProps>?>(null)
     }
-    val holder = remember(entryPoint) { object { var ref: PreloadedEntryPoint<TProps>? = null } }
-    DisposableEffect(entryPoint) {
-        onDispose { holder.ref?.dispose() }
+    val holder = remember(environment, entryPoint) {
+        LoaderHolder<PreloadedEntryPoint<TProps>>()
     }
-    val load: (TProps) -> Unit = remember(environment, entryPoint) {
-        { props ->
-            holder.ref?.dispose()
-            val next = preloadEntryPoint(environment, scope, entryPoint, props)
-            holder.ref = next
-            preloaded = next
-        }
-    }
-    val dispose: () -> Unit = remember(entryPoint) {
-        {
+    DisposableEffect(environment, entryPoint) {
+        holder.mounted = true
+        onDispose {
+            holder.mounted = false
             holder.ref?.dispose()
             holder.ref = null
-            preloaded = null
+        }
+    }
+    val load: (TProps) -> Unit = remember(environment, scope, entryPoint) {
+        { props ->
+            if (holder.mounted) {
+                holder.ref?.dispose()
+                val next = preloadEntryPoint(environment, scope, entryPoint, props)
+                holder.ref = next
+                preloaded = next
+            }
+        }
+    }
+    val dispose: () -> Unit = remember(environment, entryPoint) {
+        {
+            if (holder.mounted) {
+                holder.ref?.dispose()
+                holder.ref = null
+                preloaded = null
+            }
         }
     }
     return EntryPointLoader(preloaded, load, dispose)
+}
+
+/** Loader preload holder; [mounted] false after unmount/swap (loop8). */
+private class LoaderHolder<T> {
+    var ref: T? = null
+    var mounted: Boolean = true
 }
 
 /**
@@ -188,7 +207,8 @@ public class TypedEntryPointLoader<TProps, TQueries, TExtraProps>(
  * [TypedRelayEntryPoint]'s queries on demand, disposing the previous
  * preload when loading again and the active preload on unmount. The
  * preloaded queries/extra props keep their app-chosen types — no
- * string keys or unchecked casts at the render site.
+ * string keys or unchecked casts at the render site. Environment
+ * swap / stale-lambda semantics match [useEntryPointLoader] (loop8).
  */
 @Composable
 public fun <TProps, TQueries, TExtraProps> useTypedEntryPointLoader(
@@ -196,28 +216,37 @@ public fun <TProps, TQueries, TExtraProps> useTypedEntryPointLoader(
 ): TypedEntryPointLoader<TProps, TQueries, TExtraProps> {
     val environment = useRelayEnvironment()
     val scope = rememberCoroutineScope()
-    var preloaded by remember(entryPoint) {
+    var preloaded by remember(environment, entryPoint) {
         mutableStateOf<PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>?>(null)
     }
-    val holder = remember(entryPoint) {
-        object { var ref: PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>? = null }
+    val holder = remember(environment, entryPoint) {
+        LoaderHolder<PreloadedTypedEntryPoint<TProps, TQueries, TExtraProps>>()
     }
-    DisposableEffect(entryPoint) {
-        onDispose { holder.ref?.dispose() }
-    }
-    val load: (TProps) -> Unit = remember(environment, entryPoint) {
-        { props ->
-            holder.ref?.dispose()
-            val next = preloadTypedEntryPoint(environment, scope, entryPoint, props)
-            holder.ref = next
-            preloaded = next
-        }
-    }
-    val dispose: () -> Unit = remember(entryPoint) {
-        {
+    DisposableEffect(environment, entryPoint) {
+        holder.mounted = true
+        onDispose {
+            holder.mounted = false
             holder.ref?.dispose()
             holder.ref = null
-            preloaded = null
+        }
+    }
+    val load: (TProps) -> Unit = remember(environment, scope, entryPoint) {
+        { props ->
+            if (holder.mounted) {
+                holder.ref?.dispose()
+                val next = preloadTypedEntryPoint(environment, scope, entryPoint, props)
+                holder.ref = next
+                preloaded = next
+            }
+        }
+    }
+    val dispose: () -> Unit = remember(environment, entryPoint) {
+        {
+            if (holder.mounted) {
+                holder.ref?.dispose()
+                holder.ref = null
+                preloaded = null
+            }
         }
     }
     return TypedEntryPointLoader(preloaded, load, dispose)

@@ -207,6 +207,7 @@ public final class io/relaykotlin/compose/UseFragmentKt {
 
 public final class io/relaykotlin/compose/UseLazyLoadQueryKt {
 	public static final fun fold (Lio/relaykotlin/compose/QueryResult;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static final fun foldWithErrors (Lio/relaykotlin/compose/QueryResult;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
 	public static final fun useLazyLoadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Lio/relaykotlin/runtime/query/RelayVariables;Lio/relaykotlin/runtime/environment/FetchPolicy;Ljava/lang/Object;ZLkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
 	public static final fun useLazyLoadQuery (Lio/relaykotlin/runtime/query/RelayQuery;Ljava/util/Map;Lio/relaykotlin/runtime/environment/FetchPolicy;Ljava/lang/Object;ZLkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lio/relaykotlin/compose/QueryResult;
 }

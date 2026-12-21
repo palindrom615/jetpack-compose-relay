@@ -3,6 +3,7 @@
 package io.relaykotlin.runtime.store
 
 import io.relaykotlin.runtime.RelayInternalApi
+import io.relaykotlin.runtime.environment.RelayLogEvent
 import io.relaykotlin.runtime.environment.RelayLogger
 import io.relaykotlin.runtime.network.currentTimeMillis
 import io.relaykotlin.runtime.query.ConcreteRequest
@@ -166,7 +167,7 @@ public class RelayStore(
             val (snapshot, pending) = readLocked(selector)
             (snapshot to changeVersionCounter) to pending
         }
-        callbacks.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacks)
         return result
     }
     private var globalInvalidatedAt: Long = -1L
@@ -200,6 +201,31 @@ public class RelayStore(
 
     private fun emitStorePublish(recordCount: Int) {
         if (recordCount > 0) runCatching { onStorePublish?.invoke(recordCount) }
+    }
+
+    /**
+     * Surfaces an isolated store-callback failure (loop8). Subscriber
+     * re-reads/callbacks and the GC scheduler run user code; one
+     * throwing callback must not lose the merge that triggered it,
+     * block other subscribers, stall the publish queue, or (for
+     * `applyOptimisticUpdate`) prevent the [Disposable] from being
+     * returned and leak the optimistic layer. Failures are reported
+     * through the environment logger when one is wired and swallowed
+     * otherwise; the state change itself always stands.
+     */
+    private fun logStoreError(error: Throwable, context: String) {
+        runCatching { relayLogger?.log(RelayLogEvent.StoreError(error, context)) }
+    }
+
+    /** Fires subscriber callbacks outside the lock, isolating each one. */
+    private fun fireCallbacks(callbacks: List<Pair<(Snapshot) -> Unit, Snapshot>>) {
+        for ((callback, snapshot) in callbacks) {
+            try {
+                callback(snapshot)
+            } catch (t: Throwable) {
+                logStoreError(t, "subscriber-callback")
+            }
+        }
     }
 
     private class Subscription(
@@ -239,6 +265,22 @@ public class RelayStore(
             affected.addAll(optimisticUpdates[i].deltaKeys)
         }
         return affected
+    }
+
+    /**
+     * Refreshes optimistic delta keys before a layer removal. A layer
+     * whose updater now throws on rebuild (e.g. it depended on base
+     * data that changed) must not block its own removal — that would
+     * leak the layer and poison every later read (loop8). The failure
+     * is logged and removal proceeds with the last known delta keys.
+     */
+    private fun refreshOptimisticDeltaKeysLocked() {
+        try {
+            currentSource()
+        } catch (t: Throwable) {
+            logStoreError(t, "optimistic-rebuild")
+            invalidateOptimisticCacheLocked()
+        }
     }
 
     private fun removeOptimisticLayer(update: OptimisticUpdate): Boolean {
@@ -310,7 +352,7 @@ public class RelayStore(
             if (updatedIDs.isNotEmpty()) changeVersionCounter++
             if (updatedIDs.isNotEmpty()) collectNotificationsLocked(updatedIDs) else emptyList()
         }
-        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacksToFire)
         emitStorePublish(publishedCount)
         failure?.let { throw it }
     }
@@ -332,7 +374,7 @@ public class RelayStore(
         val callbacksToFire = lock.withLock {
             // Ensure delta keys are recorded before computing the
             // targeted notification set (parity item 24).
-            currentSource()
+            refreshOptimisticDeltaKeysLocked()
             val optimisticAffected = optimisticRemovalAffectedIDs(update)
             removeOptimisticLayer(update)
             val updatedIDs = mergeLocked(source)
@@ -343,7 +385,7 @@ public class RelayStore(
             // records only the optimistic layer touched.
             collectNotificationsLocked(updatedIDs + source.entries().keys + optimisticAffected)
         }
-        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacksToFire)
         emitStorePublish(publishedCount)
         runPendingGcIfDrained()
     }
@@ -359,7 +401,7 @@ public class RelayStore(
         publishQueue.run()
         var publishedCount = 0
         val callbacksToFire = lock.withLock {
-            currentSource()
+            refreshOptimisticDeltaKeysLocked()
             val optimisticAffected = optimisticRemovalAffectedIDs(update)
             removeOptimisticLayer(update)
             val overlay = OverlayRecordSource(baseSource)
@@ -370,7 +412,7 @@ public class RelayStore(
             changeVersionCounter++
             collectNotificationsLocked(updatedIDs + delta.keys + optimisticAffected)
         }
-        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacksToFire)
         emitStorePublish(publishedCount)
     }
 
@@ -416,28 +458,48 @@ public class RelayStore(
                         baseMutated = true
                     }
                     var changed = false
+                    // Typename change (loop8): a republished record whose
+                    // concrete type differs (interface member change, or
+                    // an "Unknown" placeholder learning its real type)
+                    // must not keep the stale typename — reader
+                    // __typename and inline-fragment matching key off
+                    // Record.typename, so ignoring it silently served
+                    // the old type. Replace the record, preserving
+                    // merged fields; an incoming "Unknown"/empty type
+                    // never downgrades a known one, and the query root
+                    // keeps its intrinsic type.
+                    var target = existing
+                    if (id != ROOT_ID &&
+                        incoming.typename.isNotEmpty() && incoming.typename != "Unknown" &&
+                        incoming.typename != existing.typename
+                    ) {
+                        target = Record(id, incoming.typename, existing.fields)
+                        target.setScalar("__typename", incoming.typename)
+                        baseSource.set(id, target)
+                        changed = true
+                    }
                     // Publish copy avoidance (parity item 25): compare
                     // against the incoming record directly and copy only
                     // field values that actually change; an unchanged
                     // record costs no copyDeep at all.
                     for ((fieldKey, fieldValue) in incoming.fields) {
                         if (clearInvalidated && fieldKey == INVALIDATED_AT_KEY) continue
-                        if (existing.fields[fieldKey] != fieldValue) {
-                            existing.fields[fieldKey] = fieldValue.copyForPublish()
+                        if (target.fields[fieldKey] != fieldValue) {
+                            target.fields[fieldKey] = fieldValue.copyForPublish()
                             changed = true
                         }
                         // A republished non-null field clears its stored
                         // field errors, mirroring RelayModernRecord.merge.
                         if (fieldKey != "__errors" && !fieldValue.isNullValue()) {
-                            val errors = existing.getScalar("__errors") as? Map<*, *>
+                            val errors = target.getScalar("__errors") as? Map<*, *>
                             if (errors != null && errors.containsKey(fieldKey)) {
                                 val nextErrors = errors.entries
                                     .filter { it.key.toString() != fieldKey }
                                     .associate { it.key.toString() to it.value }
                                 if (nextErrors.isEmpty()) {
-                                    existing.fields.remove("__errors")
+                                    target.fields.remove("__errors")
                                 } else {
-                                    existing.setScalar("__errors", nextErrors)
+                                    target.setScalar("__errors", nextErrors)
                                 }
                                 changed = true
                             }
@@ -482,7 +544,7 @@ public class RelayStore(
                 collectNotificationsLocked(updatedIDs)
             }
         }
-        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacksToFire)
         emitStorePublish(publishedCount)
         return applied
     }
@@ -523,7 +585,7 @@ public class RelayStore(
 
     public fun lookup(selector: SingularReaderSelector): Snapshot {
         val (snapshot, callbacks) = lock.withLock { readLocked(selector) }
-        callbacks.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacks)
         return snapshot
     }
 
@@ -630,7 +692,7 @@ public class RelayStore(
             }
             (availability to snapshot) to pending
         }
-        callbacks.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacks)
         return result
     }
 
@@ -679,11 +741,45 @@ public class RelayStore(
             subscribers.add(sub)
             indexSubscription(sub, snapshot.seenRecords)
         }
-        return Disposable {
-            lock.withLock {
-                if (subscribers.remove(sub)) {
-                    unindexSubscription(sub, sub.snapshot.seenRecords)
-                }
+        return subscriptionDisposable(sub)
+    }
+
+    /**
+     * Version-conditional atomic registration (loop8): registers
+     * [callback] for [snapshot] only if the store has not changed
+     * since [version] (the [changeVersion] the snapshot was read at,
+     * e.g. from [lookupWithVersion]), returning the subscription
+     * handle; returns `null` without registering when the store has
+     * changed in between, so the caller can re-read and retry. This
+     * closes the check-then-subscribe race in Compose hooks: a
+     * publish between the composition-time read and effect-time
+     * subscription registration is either observed by the re-read
+     * (version mismatch) or delivered to [callback] (registered
+     * first), never lost in between.
+     */
+    @RelayInternalApi
+    public fun subscribeIfUnchanged(
+        snapshot: Snapshot,
+        version: Long,
+        callback: (Snapshot) -> Unit,
+    ): Disposable? {
+        val sub = Subscription(snapshot, callback)
+        val registered = lock.withLock {
+            if (changeVersionCounter != version) {
+                false
+            } else {
+                subscribers.add(sub)
+                indexSubscription(sub, snapshot.seenRecords)
+                true
+            }
+        }
+        return if (registered) subscriptionDisposable(sub) else null
+    }
+
+    private fun subscriptionDisposable(sub: Subscription): Disposable = Disposable {
+        lock.withLock {
+            if (subscribers.remove(sub)) {
+                unindexSubscription(sub, sub.snapshot.seenRecords)
             }
         }
     }
@@ -808,9 +904,31 @@ public class RelayStore(
             }
         }
         if (!shouldSchedule) return
-        scheduler.schedule {
-            lock.withLock { gcScheduled = false }
-            gc()
+        try {
+            scheduler.schedule {
+                // Re-check holds at run time (loop8): holdGC() taken
+                // after scheduling must defer this run, not just future
+                // scheduleGC() calls. Manual gc() still runs immediately.
+                val deferred = lock.withLock {
+                    gcScheduled = false
+                    if (gcHoldCounter > 0 || optimisticUpdates.isNotEmpty()) {
+                        gcPending = true
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!deferred) gc()
+            }
+        } catch (t: Throwable) {
+            // A throwing scheduler must not stick gcScheduled forever:
+            // clear it and stay pending so the next scheduleGC() /
+            // hold release retries.
+            lock.withLock {
+                gcScheduled = false
+                gcPending = true
+            }
+            logStoreError(t, "gc-schedule")
         }
     }
 
@@ -839,7 +957,10 @@ public class RelayStore(
                 return@withLock null
             }
             gcPending = false
-            val reachable = mutableSetOf<DataID>()
+            // The query root is intrinsic (created in init); sweeping it
+            // would break every later root read/check until a publish
+            // recreates it (loop8).
+            val reachable = mutableSetOf<DataID>(ROOT_ID)
             val expiration = queryCacheExpirationTimeMillis
             val now = clock()
             val liveRetained = retainedOperations
@@ -866,6 +987,14 @@ public class RelayStore(
             val toRemove = baseSource.getRecordIDs().filter { it !in reachable }
             for (id in toRemove) {
                 baseSource.remove(id)
+            }
+            // Bound recordPublishedEpoch by the live record set: epochs
+            // for swept records can never be consulted again (a later
+            // republish re-stamps them), so retaining them leaked one
+            // entry per record ever published (loop8).
+            if (recordPublishedEpoch.isNotEmpty()) {
+                val liveIDs = baseSource.getRecordIDs()
+                recordPublishedEpoch.keys.retainAll(liveIDs)
             }
             if (toRemove.isNotEmpty()) {
                 invalidateOptimisticCacheLocked()
@@ -1227,11 +1356,17 @@ public class RelayStore(
 
     private fun markLinkedGraph(rootId: DataID, reachable: MutableSet<DataID>) {
         val queue = ArrayDeque<DataID>()
-        if (baseSource.has(rootId) && !baseSource.isDeleted(rootId) && reachable.add(rootId)) {
+        // Traverse even when rootId is already in reachable (GC seeds
+        // it with ROOT_ID): membership alone does not mean its linked
+        // graph was marked. A local visited set bounds the walk.
+        val visited = mutableSetOf<DataID>()
+        if (baseSource.has(rootId) && !baseSource.isDeleted(rootId)) {
+            reachable.add(rootId)
             queue.add(rootId)
         }
         while (queue.isNotEmpty()) {
             val id = queue.removeFirst()
+            if (!visited.add(id)) continue
             val record = baseSource.get(id) ?: continue
             for (value in record.fields.values) {
                 when (value) {
@@ -1289,7 +1424,7 @@ public class RelayStore(
             changeVersionCounter++
             collectNotificationsLocked(changedIDs)
         }
-        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacksToFire)
         var disposed = false
         return Disposable {
             val toFire = lock.withLock {
@@ -1300,14 +1435,14 @@ public class RelayStore(
                     // Record delta keys (rebuild once if a base write
                     // invalidated the cache since apply), then notify
                     // only the affected subscribers.
-                    currentSource()
+                    refreshOptimisticDeltaKeysLocked()
                     val affectedIDs = optimisticRemovalAffectedIDs(update)
                     removeOptimisticLayer(update)
                     changeVersionCounter++
                     collectNotificationsLocked(affectedIDs)
                 }
             }
-            toFire.forEach { (cb, snap) -> cb(snap) }
+            fireCallbacks(toFire)
             runPendingGcIfDrained()
         }
     }
@@ -1393,7 +1528,7 @@ public class RelayStore(
             }
             collectAllNotificationsLocked() to baseSource.size()
         }
-        callbacksToFire.forEach { (cb, snap) -> cb(snap) }
+        fireCallbacks(callbacksToFire)
         emitStorePublish(importedCount)
     }
 
@@ -1432,6 +1567,41 @@ public class RelayStore(
         is RecordValue.WeakLinkedRecordListRef -> false
     }
 
+    /**
+     * Re-reads one subscriber; caller holds [lock]. A throwing read
+     * (resolver, missing-field handler) is isolated (loop8): the
+     * subscriber keeps its previous snapshot/index and is retried on
+     * the next publish, other subscribers still notify, and the merge
+     * that triggered notification stands. Returns the callback to
+     * fire, or null when nothing observable changed / the read failed.
+     * The stored snapshot is always advanced to the fresh read — even
+     * when `data` is recycled-identical — so `seenRecords` /
+     * `missingClientEdges` never drift from the subscription index
+     * (a stale seen set leaked index entries on dispose and lost
+     * missing-client-edge transitions).
+     */
+    private fun rereadSubscriptionLocked(
+        sub: Subscription,
+        reader: RelayReader,
+    ): Pair<(Snapshot) -> Unit, Snapshot>? {
+        val next = try {
+            val rawNext = reader.read(sub.snapshot.selector)
+            @Suppress("UNCHECKED_CAST")
+            val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
+            rawNext.copy(data = recycledData)
+        } catch (t: Throwable) {
+            logStoreError(t, "subscriber-read")
+            return null
+        }
+        updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
+        val observableChange = next.data !== sub.snapshot.data ||
+            next.isMissingData != sub.snapshot.isMissingData ||
+            next.missingClientEdges != sub.snapshot.missingClientEdges ||
+            next.isMissingOnlyClientEdges != sub.snapshot.isMissingOnlyClientEdges
+        sub.snapshot = next
+        return if (observableChange) sub.callback to next else null
+    }
+
     private fun collectNotificationsLocked(updatedIDs: Set<DataID>): List<Pair<(Snapshot) -> Unit, Snapshot>> {
         if (updatedIDs.isEmpty() || subscribers.isEmpty()) return emptyList()
         val pending = linkedMapOf<Subscription, Snapshot>()
@@ -1452,14 +1622,8 @@ public class RelayStore(
             val materializedChanged = mutableSetOf<DataID>()
             val reader = readerLocked(currentSource(), materializedChanged)
             for (sub in affected) {
-                val rawNext = reader.read(sub.snapshot.selector)
-                @Suppress("UNCHECKED_CAST")
-                val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
-                val next = rawNext.copy(data = recycledData)
-                updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
-                if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
-                    sub.snapshot = next
-                    pending[sub] = next
+                rereadSubscriptionLocked(sub, reader)?.let { (_, snap) ->
+                    pending[sub] = snap
                 }
             }
             queue = materializedChanged
@@ -1473,15 +1637,7 @@ public class RelayStore(
         val reader = readerLocked(currentSource(), mutableSetOf())
         val pending = mutableListOf<Pair<(Snapshot) -> Unit, Snapshot>>()
         for (sub in subscribers.toList()) {
-            val rawNext = reader.read(sub.snapshot.selector)
-            @Suppress("UNCHECKED_CAST")
-            val recycledData = recycleNodesInto(sub.snapshot.data, rawNext.data) as? Map<String, Any?>
-            val next = rawNext.copy(data = recycledData)
-            updateSubscriptionIndex(sub, sub.snapshot.seenRecords, next.seenRecords)
-            if (next.data !== sub.snapshot.data || next.isMissingData != sub.snapshot.isMissingData) {
-                sub.snapshot = next
-                pending.add(sub.callback to next)
-            }
+            rereadSubscriptionLocked(sub, reader)?.let { pending.add(it) }
         }
         return pending
     }

@@ -126,7 +126,11 @@ Generated operations carry a typed `Variables` data class implementing
 binds the variables to their operation, so typed hook/imperative
 overloads reject another operation's variables at compile time) with
 `toVariablesMap()` / `toMap()` (enum/input/list values converted to
-wire form; the enum `UNKNOWN__` fallback becomes null). Operations
+wire form; null values — including the enum `UNKNOWN__` fallback — are
+omitted from the map rather than sent as explicit null, so unset
+variables/input fields do not override server-side defaults; Kotlin
+nullable cannot distinguish unset from explicit null, so omission is
+the Relay/JS `undefined` behavior). Operations
 without variables generate a `data object Variables :
 RelayVariables<Operation>` with an empty map, and fragments with
 `@argumentDefinitions` generate `Variables : RelayVariables<Fragment>`;
@@ -140,7 +144,25 @@ default values (`Any?` when there is none). Keyword-named GraphQL
 fields/aliases/enum values/input fields/variables are backticked,
 nullable enums parse to null (only unknown values map to `UNKNOWN__`),
 schema list/singular nullability is reflected in typed fields, and
-custom scalars are typed `Any`/`Any?` unless mapped (loop5 L5-7):
+custom scalars are typed `Any`/`Any?` unless mapped (loop5 L5-7).
+Generated data classes are not annotated `@Immutable` by default —
+that would force an `androidx.compose.runtime` dependency on every
+consumer of the generated sources and assert immutability the
+generator cannot prove for `List`/`Map`/`Any` properties; opt in with
+`relay.composeImmutable.set(true)` in the Gradle plugin (a declared
+`generateRelayKotlin` input, so toggling it re-runs codegen),
+`composeImmutable = true` on `KotlinCodeGenerator.generate` /
+`RelayCompilerRunner`, or `--compose-immutable` in the CLI when the
+generated package compiles with Compose. Fragment spreads: the first
+unconditional spread's `_Key` is implemented by the Data class (or
+sealed interface) directly; additional unconditional spreads and
+conditional (`@include`/`@skip`) spreads are exposed as
+`<Fragment>_ref` properties (nullable when conditional) to pass to
+the child fragment, because a class cannot implement two `_Key`
+interfaces. `@alias(as: ...)` conditional spreads
+(`AliasedInlineFragmentSpread` artifacts) are not supported — the
+runtime reader AST has no aliased-spread kind — and fail generation
+with an explicit error.
 `relay.scalarTypes.put("DateTime", "java.time.Instant")` in Gradle,
 `--scalar-type DateTime=java.time.Instant` in the CLI, or the
 `scalarTypes` parameter of `RelayCompilerRunner`/`KotlinCodeGenerator`

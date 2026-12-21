@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
@@ -44,6 +46,17 @@ public fun <TData> loadQuery(
 
 /**
  * Consumes a [PreloadedQuery] started by [loadQuery] and subscribes to store updates.
+ *
+ * Missing/deleted data surfaces as [QueryResult.Error] with a
+ * `MissingFragmentDataException` (loop8) instead of being ignored:
+ * if the preload settles without complete data, or a later store
+ * update deletes/makes-missing data that was rendered, the result
+ * becomes Error carrying the last rendered data as cached. While the
+ * preload is still in flight, missing data stays [QueryResult.Loading].
+ * DELIVER errors from the preload clear on the next store update, as
+ * in [useLazyLoadQuery]. A client edge that goes missing after the
+ * preload settled is fetched (bounded retry) like in
+ * [useLazyLoadQuery].
  */
 @Composable
 public fun <TData> usePreloadedQuery(
@@ -78,39 +91,140 @@ public fun <TData> usePreloadedQuery(
         }
         mutableStateOf(init)
     }
+    var missingEdgeKey by remember(preloadedQuery) {
+        mutableStateOf(env.store.lookup(op.root).missingClientEdgeKey())
+    }
+    var fetchSettled by remember(preloadedQuery) { mutableStateOf(false) }
+    val edgeFetchTracker = remember(preloadedQuery) {
+        object { var attemptedKey: String? = null }
+    }
+
+    fun cachedData(): TData? = (result as? QueryResult.Success)?.data
+        ?: (result as? QueryResult.Loading)?.data
+        ?: (result as? QueryResult.Error)?.data
+
+    // Loop8: missing/deleted is surfaced, not ignored. While the
+    // preload may still fill the data (not settled, nothing rendered
+    // yet) missing stays Loading; once data was rendered or the
+    // preload settled, missing/deleted becomes Error with cached.
+    fun applyStoreSnapshot(updated: io.relaykotlin.runtime.store.Snapshot) {
+        missingEdgeKey = updated.missingClientEdgeKey()
+        val updatedData = updated.data
+        if (!updated.isMissingData && updatedData != null) {
+            // DELIVER errors clear on store update (loop8), as in
+            // useLazyLoadQuery; awaitFetch re-applies the preload's
+            // own errors when it settles after this.
+            result = QueryResult.Success(parseCache.parse(updatedData))
+        } else if (updated.isMissingOnlyClientEdges) {
+            result = QueryResult.Loading(cachedData())
+        } else {
+            val cached = cachedData()
+            if (result is QueryResult.Success || cached != null || fetchSettled) {
+                result = QueryResult.Error(
+                    io.relaykotlin.runtime.store.MissingFragmentDataException(
+                        query.request.params.name,
+                        op.root.dataID,
+                    ),
+                    cached,
+                )
+            }
+        }
+    }
 
     DisposableEffect(preloadedQuery) {
-        val snap = env.store.lookup(op.root)
-        val sub = env.store.subscribe(snap) { updated ->
-            val updatedData = updated.data
-            if (!updated.isMissingData && updatedData != null) {
-                val currentErrors = (result as? QueryResult.Success)?.errors.orEmpty()
-                result = QueryResult.Success(parseCache.parse(updatedData), currentErrors)
-            }
+        // Loop8: atomic registration; a publish between composition
+        // and effect reconciles result instead of being lost.
+        val sub = env.store.subscribeCurrent(
+            selector = op.root,
+            initial = null,
+            onCurrent = { fresh, _ -> applyStoreSnapshot(fresh) },
+        ) { updated ->
+            applyStoreSnapshot(updated)
         }
         onDispose { sub.dispose() }
     }
 
     LaunchedEffect(preloadedQuery) {
-        run {
+        try {
+            val fetchErrors = preloadedQuery.awaitFetch()
+            fetchSettled = true
+            val snap = env.store.lookup(op.root)
+            missingEdgeKey = snap.missingClientEdgeKey()
+            edgeFetchTracker.attemptedKey = missingEdgeKey
+            val snapData = snap.data
+            if (!snap.isMissingData && snapData != null) {
+                result = QueryResult.Success(
+                    parseCache.parse(snapData),
+                    fetchErrors,
+                )
+            } else if (snap.isMissingOnlyClientEdges) {
+                // The preload already attempted the edge fetch; the
+                // target is still missing (e.g. node(id:) returned
+                // null): Error, not permanent Loading. A later store
+                // update changing the missing-edge set re-triggers
+                // the edge effect below.
+                result = QueryResult.Error(
+                    IllegalStateException(
+                        "Client edge target still missing for query " +
+                            query.request.params.name,
+                    ),
+                    cachedData(),
+                )
+            } else {
+                // Settled without complete data (missing fields or a
+                // deleted root): Error, not permanent Loading (loop8).
+                result = QueryResult.Error(
+                    io.relaykotlin.runtime.store.MissingFragmentDataException(
+                        query.request.params.name,
+                        op.root.dataID,
+                    ),
+                    cachedData(),
+                )
+            }
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            // Disposed/unmounted while fetching: not an error state.
+            if (!preloadedQuery.isDisposed) throw t
+        } catch (t: Throwable) {
+            fetchSettled = true
+            val partial = env.store.lookup(op.root).data
+                ?.let { runCatching { parseCache.parse(it) }.getOrNull() }
+            val cached = partial ?: cachedData()
+            result = QueryResult.Error(t, cached)
+        }
+    }
+
+    // Client edge missing after the preload settled (loop8): fetch
+    // just the edge, bounded retry, as in useLazyLoadQuery.
+    LaunchedEffect(preloadedQuery, missingEdgeKey, fetchSettled) {
+        if (fetchSettled &&
+            missingEdgeKey.isNotEmpty() &&
+            edgeFetchTracker.attemptedKey != missingEdgeKey &&
+            result !is QueryResult.Error
+        ) {
+            edgeFetchTracker.attemptedKey = missingEdgeKey
             try {
-                val fetchErrors = preloadedQuery.awaitFetch()
-                val snap = env.store.lookup(op.root)
+                var finalSnapshot: io.relaykotlin.runtime.store.Snapshot? = null
+                fetchClientEdgesWithRetry {
+                    finalSnapshot = env.fetchMissingClientEdges(op)
+                }
+                val snap = finalSnapshot ?: env.store.lookup(op.root)
+                missingEdgeKey = snap.missingClientEdgeKey()
                 val snapData = snap.data
-                if (snapData != null) {
-                    result = QueryResult.Success(
-                        parseCache.parse(snapData),
-                        fetchErrors,
+                if (!snap.isMissingData && snapData != null) {
+                    result = QueryResult.Success(parseCache.parse(snapData))
+                } else if (snap.isMissingOnlyClientEdges) {
+                    result = QueryResult.Error(
+                        IllegalStateException(
+                            "Client edge target still missing for query " +
+                                query.request.params.name,
+                        ),
+                        cachedData(),
                     )
                 }
             } catch (t: kotlinx.coroutines.CancellationException) {
-                // Disposed/unmounted while fetching: not an error state.
-                if (!preloadedQuery.isDisposed) throw t
+                throw t
             } catch (t: Throwable) {
-                val partial = env.store.lookup(op.root).data
-                    ?.let { runCatching { parseCache.parse(it) }.getOrNull() }
-                val cached = partial ?: (result as? QueryResult.Success)?.data
-                result = QueryResult.Error(t, cached)
+                result = QueryResult.Error(t, cachedData())
             }
         }
     }

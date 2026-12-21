@@ -384,6 +384,19 @@ public final class io/relaykotlin/runtime/environment/RelayLogEvent$QueryFetch :
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/relaykotlin/runtime/environment/RelayLogEvent$StoreError : io/relaykotlin/runtime/environment/RelayLogEvent {
+	public fun <init> (Ljava/lang/Throwable;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/Throwable;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/Throwable;Ljava/lang/String;)Lio/relaykotlin/runtime/environment/RelayLogEvent$StoreError;
+	public static synthetic fun copy$default (Lio/relaykotlin/runtime/environment/RelayLogEvent$StoreError;Ljava/lang/Throwable;Ljava/lang/String;ILjava/lang/Object;)Lio/relaykotlin/runtime/environment/RelayLogEvent$StoreError;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContext ()Ljava/lang/String;
+	public final fun getError ()Ljava/lang/Throwable;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/relaykotlin/runtime/environment/RelayLogEvent$StorePublish : io/relaykotlin/runtime/environment/RelayLogEvent {
 	public fun <init> (I)V
 	public final fun component1 ()I
@@ -761,7 +774,8 @@ public final class io/relaykotlin/runtime/network/MultipartIncrementalParser {
 public final class io/relaykotlin/runtime/network/MultipartIncrementalStreamParser {
 	public fun <init> ()V
 	public fun <init> (Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;I)V
+	public synthetic fun <init> (Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun feed ([B)Ljava/util/List;
 	public final fun finish ()Ljava/util/List;
 	public final fun getBufferedBytes ()I
@@ -2108,6 +2122,7 @@ public final class io/relaykotlin/runtime/store/RelayStore {
 	public final fun retainedOperationsSnapshot ()Ljava/util/List;
 	public final fun scheduleGC ()V
 	public final fun subscribe (Lio/relaykotlin/runtime/store/Snapshot;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
+	public final fun subscribeIfUnchanged (Lio/relaykotlin/runtime/store/Snapshot;JLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
 }
 
 public final class io/relaykotlin/runtime/store/RelayStore$Companion {

@@ -1,3 +1,5 @@
+@file:OptIn(io.relaykotlin.runtime.RelayInternalApi::class)
+
 package io.relaykotlin.compose
 
 import androidx.compose.runtime.Composable
@@ -7,6 +9,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import io.relaykotlin.runtime.environment.FetchPolicy
 import io.relaykotlin.runtime.environment.LoadMoreOptions
 import io.relaykotlin.runtime.environment.PaginationController
@@ -96,7 +100,7 @@ public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
     val baseVariables = fragmentRef?.__fragments?.get(fragment.fragment.name) ?: emptyMap()
 
     val controller = remember(environment, fragment, fragmentRef?.__id, baseVariables) {
-        fragmentRef?.let { PaginationController(environment, scope, fragment, it) }
+        fragmentRef?.let { PaginationController(environment, scope.supervisorChildScope(), fragment, it) }
     }
     DisposableEffect(controller) {
         onDispose { controller?.dispose() }
@@ -108,8 +112,32 @@ public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
     val isRefetching by (controller?.isRefetching ?: idle).collectAsState()
     val stateVersion by (controller?.stateVersion
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsState()
-    // Re-read store pagination state when data changes or an operation settles.
-    val state = remember(data, stateVersion, controller) {
+    // Loop8: hasNext/hasPrevious/cursors live on the connection's
+    // pageInfo record, which the fragment may not select — an
+    // external publish touching only pageInfo then neither notifies
+    // useFragment's subscription nor changes `data`, leaving hasNext
+    // stale. Subscribe to a synthetic selector over the connection
+    // path selecting pageInfo + edge cursors; any change bumps
+    // paginationTick and the state below is re-read from the store.
+    var paginationTick by remember(environment, fragment, fragmentRef?.__id, baseVariables) {
+        mutableIntStateOf(0)
+    }
+    DisposableEffect(environment, fragment, fragmentRef?.__id, baseVariables) {
+        val selector = fragmentRef?.let {
+            paginationStateSelector(fragment, it.__id, baseVariables)
+        }
+        val sub = selector?.let { sel ->
+            environment.store.subscribeCurrent(
+                selector = sel,
+                initial = null,
+                onCurrent = { _, _ -> paginationTick++ },
+            ) { paginationTick++ }
+        }
+        onDispose { sub?.dispose() }
+    }
+    // Re-read store pagination state when data changes, an operation
+    // settles, or the connection/pageInfo records change externally.
+    val state = remember(data, stateVersion, controller, paginationTick) {
         controller?.state()
             ?: io.relaykotlin.runtime.environment.PaginationState(false, false, null, null)
     }
@@ -117,21 +145,21 @@ public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
     val loadNextWithCallback: (Int, ((Throwable?) -> Unit)?) -> Disposable =
         remember(controller) {
             { count, onComplete ->
-                controller?.loadNext(count, LoadMoreOptions(onComplete))
+                controller?.loadNext(count, LoadMoreOptions(guardedOnComplete(onComplete)))
                     ?: run { onComplete?.invoke(null); Disposable { } }
             }
         }
     val loadPreviousWithCallback: (Int, ((Throwable?) -> Unit)?) -> Disposable =
         remember(controller) {
             { count, onComplete ->
-                controller?.loadPrevious(count, LoadMoreOptions(onComplete))
+                controller?.loadPrevious(count, LoadMoreOptions(guardedOnComplete(onComplete)))
                     ?: run { onComplete?.invoke(null); Disposable { } }
             }
         }
     val refetchWithCallback: (Map<String, Any?>, FetchPolicy, ((Throwable?) -> Unit)?) -> Disposable =
         remember(controller) {
             { vars, policy, onComplete ->
-                controller?.refetch(vars, RefetchOptions(fetchPolicy = policy, onComplete = onComplete))
+                controller?.refetch(vars, RefetchOptions(fetchPolicy = policy, onComplete = guardedOnComplete(onComplete)))
                     ?: run { onComplete?.invoke(null); Disposable { } }
             }
         }
@@ -169,3 +197,89 @@ public fun <TData> PaginationResult<TData>.refetch(
     variables: RelayVariables<*>,
     fetchPolicy: FetchPolicy = FetchPolicy.STORE_OR_NETWORK,
 ): Unit = refetch(variables.toVariablesMap(), fetchPolicy)
+
+/**
+ * Synthetic selector reading exactly what `PaginationController.state()`
+ * derives hasNext/hasPrevious/cursors from (loop8): the connection
+ * record at the end of `paginationMetadata.connectionPath`, its
+ * `pageInfo` scalars, and edge cursors. The connection field reuses
+ * the fragment's own reader selection when present (preserving the
+ * compiler-emitted handle name/args/storageKey, e.g.
+ * `__User_posts_connection`); otherwise the handle name is derived
+ * from the connection key. Filter-argument connection variants whose
+ * handle key carries `(filter:...)` are only matched when the
+ * fragment selection carries that storageKey.
+ */
+internal fun <TKey : FragmentRef<TData>, TData> paginationStateSelector(
+    fragment: RelayPaginationFragment<TKey, TData>,
+    dataID: io.relaykotlin.runtime.store.DataID,
+    variables: Map<String, Any?>,
+): io.relaykotlin.runtime.store.SingularReaderSelector {
+    val meta = fragment.paginationMetadata
+    val pageInfoAndEdges = listOf(
+        io.relaykotlin.runtime.query.ReaderSelection.LinkedField(
+            name = "pageInfo",
+            selections = listOf(
+                io.relaykotlin.runtime.query.ReaderSelection.ScalarField("hasNextPage"),
+                io.relaykotlin.runtime.query.ReaderSelection.ScalarField("hasPreviousPage"),
+                io.relaykotlin.runtime.query.ReaderSelection.ScalarField("startCursor"),
+                io.relaykotlin.runtime.query.ReaderSelection.ScalarField("endCursor"),
+            ),
+        ),
+        io.relaykotlin.runtime.query.ReaderSelection.LinkedField(
+            name = "edges",
+            plural = true,
+            selections = listOf(
+                io.relaykotlin.runtime.query.ReaderSelection.ScalarField("cursor"),
+            ),
+        ),
+    )
+    val handleName = "__${meta.connectionKey}_connection"
+    val fragmentConnectionField = findReaderLinkedField(fragment.fragment.selections, handleName)
+    var selections: List<io.relaykotlin.runtime.query.ReaderSelection> = pageInfoAndEdges
+    val path = meta.connectionPath.ifEmpty { listOf(handleName) }
+    for ((index, segment) in path.withIndex().reversed()) {
+        val isConnectionSegment = index == path.lastIndex
+        selections = listOf(
+            if (isConnectionSegment && fragmentConnectionField != null) {
+                fragmentConnectionField.copy(selections = selections)
+            } else {
+                io.relaykotlin.runtime.query.ReaderSelection.LinkedField(
+                    name = if (isConnectionSegment) handleName else segment,
+                    selections = selections,
+                )
+            },
+        )
+    }
+    return io.relaykotlin.runtime.store.SingularReaderSelector(
+        dataID = dataID,
+        node = io.relaykotlin.runtime.query.ReaderFragment(
+            name = "${fragment.fragment.name}__paginationState",
+            type = fragment.fragment.type,
+            selections = selections,
+        ),
+        variables = variables,
+    )
+}
+
+private fun findReaderLinkedField(
+    selections: List<io.relaykotlin.runtime.query.ReaderSelection>,
+    name: String,
+): io.relaykotlin.runtime.query.ReaderSelection.LinkedField? {
+    for (selection in selections) {
+        when (selection) {
+            is io.relaykotlin.runtime.query.ReaderSelection.LinkedField -> {
+                if (selection.name == name) return selection
+                findReaderLinkedField(selection.selections, name)?.let { return it }
+            }
+            is io.relaykotlin.runtime.query.ReaderSelection.InlineFragment ->
+                findReaderLinkedField(selection.selections, name)?.let { return it }
+            is io.relaykotlin.runtime.query.ReaderSelection.Condition ->
+                findReaderLinkedField(selection.selections, name)?.let { return it }
+            is io.relaykotlin.runtime.query.ReaderSelection.ClientExtension ->
+                findReaderLinkedField(selection.selections, name)?.let { return it }
+            else -> Unit
+        }
+    }
+    return null
+}

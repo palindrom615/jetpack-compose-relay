@@ -207,11 +207,16 @@ public open class RelayEnvironment(
         val fetched = mutableSetOf<Pair<String, DataID>>()
         var fetches = 0
         while (snapshot.missingClientEdges.isNotEmpty()) {
-            val pending = snapshot.missingClientEdges.filter { edge ->
-                val key = (edge.operation?.params?.name ?: edge.operationName ?: "") to
-                    edge.targetID
-                key !in fetched
-            }
+            val pending = snapshot.missingClientEdges
+                .distinctBy { edge ->
+                    (edge.operation?.params?.name ?: edge.operationName ?: "") to
+                        edge.targetID
+                }
+                .filter { edge ->
+                    val key = (edge.operation?.params?.name ?: edge.operationName ?: "") to
+                        edge.targetID
+                    key !in fetched
+                }
             if (pending.isEmpty()) break
             for (edge in pending) {
                 val operation = edge.operation ?: error(
@@ -252,6 +257,7 @@ public open class RelayEnvironment(
                 rootID = generateUniqueClientID(), state = IncrementalState(),
             )
             throwIfChunkErrors(outcome, response)
+            checkSingleResponseComplete(request, response)
             return mergedResponse(listOf(response), listOf(outcome))
         }
 
@@ -271,7 +277,7 @@ public open class RelayEnvironment(
         // the leader (or any awaiter) never cancels the fetch for the other
         // awaiters; each awaiter only cancels its own await. If every
         // awaiter cancels, the fetch still completes and publishes/caches.
-        val dedupKey = StorageKey.format(cacheID, variables)
+        val dedupKey = StorageKey.formatCacheKey(cacheID, variables)
         val (deferred, isLeader) = inFlightLock.withLock {
             val existing = inFlightQueries[dedupKey]
             if (existing != null) {
@@ -303,6 +309,7 @@ public open class RelayEnvironment(
                         applyChunk(request, variables, single, ROOT_ID, IncrementalState())
                     }
                     throwIfChunkErrors(outcome, single)
+                    checkSingleResponseComplete(request, single)
                     mergedResponse(listOf(single), listOf(outcome))
                 }
                 // Only error-free responses are cached (also under DELIVER).
@@ -357,11 +364,19 @@ public open class RelayEnvironment(
         val completeTracking = trackPending(operation)
         try {
             val state = IncrementalState()
+            var sawChunk = false
+            var lastHasNext = false
             network.executeStreamRequest(request, variables).collect { chunk ->
+                sawChunk = true
                 val outcome = applyChunk(request, variables, chunk, ROOT_ID, state)
+                // After applyChunk: with streaming normalization off it
+                // primes the tree envelope, so hasNext does not rescan
+                // raw text the streaming reader would reject.
+                lastHasNext = chunk.hasNext
                 emit(chunk)
                 throwIfChunkErrors(outcome, chunk)
             }
+            checkIncrementalStreamComplete(request, state, sawChunk, lastHasNext)
         } finally {
             completeTracking()
             inFlightRetain.dispose()
@@ -411,6 +426,23 @@ public open class RelayEnvironment(
         }
         val incrementalList = chunk.incremental.orEmpty()
         val effective = incrementalList.map { payload ->
+            // Unknown pending id (loop8): an entry addressed only by an
+            // id that was never announced (or already completed) has no
+            // known merge path; merging it at subPath/root would
+            // corrupt unrelated records. Fail fast instead. Entries
+            // carrying their own path remain valid without pending.
+            if (payload.id != null && payload.path.isEmpty() &&
+                payload.id !in state.pendingByID &&
+                (payload.data != null || payload.dataJson != null ||
+                    payload.itemValues != null || payload.itemsJson != null)
+            ) {
+                throw IllegalStateException(
+                    "Incremental payload references unknown pending id " +
+                        "'${payload.id}': the server never announced it in " +
+                        "`pending` (or it already completed), so its merge " +
+                        "path is unknown",
+                )
+            }
             payload to effectivePath(payload, state)
         }
         val incrementalErrors = incrementalList.flatMap { it.errors.orEmpty() }
@@ -534,7 +566,59 @@ public open class RelayEnvironment(
             outcomes.add(outcome)
             throwIfChunkErrors(outcome, chunk)
         }
+        checkIncrementalStreamComplete(
+            request, state,
+            sawChunk = chunks.isNotEmpty(),
+            lastHasNext = chunks.lastOrNull()?.hasNext ?: false,
+        )
         return mergedResponse(chunks, outcomes)
+    }
+
+    /**
+     * Incremental integrity (loop8): a stream that ends while the last
+     * chunk still says `hasNext`, with pending fragments never
+     * completed, or with no chunks at all delivered truncated data —
+     * succeeding would render partial data as complete. Chunks already
+     * published stay published (subscribers saw partial data, as with
+     * THROW error policy); the execution itself fails.
+     */
+    private fun checkIncrementalStreamComplete(
+        request: ConcreteRequest,
+        state: IncrementalState,
+        sawChunk: Boolean,
+        lastHasNext: Boolean,
+    ) {
+        if (!sawChunk) {
+            throw IllegalStateException(
+                "Incremental stream for '${request.params.name}' ended " +
+                    "without delivering any chunk",
+            )
+        }
+        if (lastHasNext) {
+            throw IllegalStateException(
+                "Incremental stream for '${request.params.name}' ended " +
+                    "while hasNext was still true: deferred/streamed " +
+                    "data is truncated",
+            )
+        }
+        if (state.pendingByID.isNotEmpty()) {
+            throw IllegalStateException(
+                "Incremental stream for '${request.params.name}' ended " +
+                    "with pending fragment(s) never completed: " +
+                    state.pendingByID.keys.joinToString(", "),
+            )
+        }
+    }
+
+    /** Single (non-streamed) terminal response must not promise more chunks. */
+    private fun checkSingleResponseComplete(request: ConcreteRequest, response: GraphQLResponse) {
+        if (response.hasNext) {
+            throw IllegalStateException(
+                "Response for '${request.params.name}' has hasNext=true " +
+                    "but was delivered as a single non-streamed response: " +
+                    "deferred/streamed data is truncated",
+            )
+        }
     }
 
     /**
@@ -612,23 +696,30 @@ public open class RelayEnvironment(
         path: List<Any>,
     ): MutableMap<String, Any?> {
         var current: Any = root
-        for (segment in path) {
+        for ((position, segment) in path.withIndex()) {
             current = when (segment) {
                 is String -> {
                     @Suppress("UNCHECKED_CAST")
                     val map = current as? MutableMap<String, Any?> ?: return root
                     val next = map[segment]
-                    if (next is MutableMap<*, *>) {
-                        next
-                    } else {
-                        mutableMapOf<String, Any?>().also { map[segment] = it }
+                    when {
+                        next is MutableMap<*, *> -> next
+                        // Keep an existing list when the next segment
+                        // indexes into it; replacing it with a map
+                        // destroyed the merged list (loop8).
+                        next is MutableList<*> &&
+                            path.getOrNull(position + 1) is Number -> next
+                        else -> mutableMapOf<String, Any?>().also { map[segment] = it }
                     }
                 }
                 is Number -> {
                     val list = current as? MutableList<*> ?: return root
                     @Suppress("UNCHECKED_CAST")
                     val mutable = list as MutableList<Any?>
+                    // A hostile/buggy path index (e.g. 1e9) must not
+                    // allocate a giant null-padded list (loop8).
                     val index = segment.toInt()
+                    if (index < 0 || index > MAX_INCREMENTAL_PATH_INDEX) return root
                     while (mutable.size <= index) mutable.add(null)
                     val next = mutable[index]
                     if (next is MutableMap<*, *>) {
@@ -752,6 +843,7 @@ public open class RelayEnvironment(
             )
             optimisticSettled = true
             throwIfChunkErrors(outcome, response)
+            checkSingleResponseComplete(request, response)
             mergedResponse(listOf(response), listOf(outcome))
         } catch (t: Throwable) {
             optimisticDisposable?.dispose()
@@ -1004,7 +1096,12 @@ public open class RelayEnvironment(
                 ?.toMutableMap()
                 ?: mutableMapOf()
             val fieldErrors = existing[errorsKey]?.toMutableList() ?: mutableListOf()
-            fieldErrors.add(mapOf("message" to error.message))
+            // The same error can be applied more than once (chunk
+            // re-delivery, top-level + incremental copies); storing it
+            // repeatedly accumulated duplicates in __errors (loop8).
+            if (fieldErrors.none { it["message"] == error.message }) {
+                fieldErrors.add(mapOf("message" to error.message))
+            }
             existing[errorsKey] = fieldErrors
             record.setScalar("__errors", existing)
         }
@@ -1053,13 +1150,25 @@ public open class RelayEnvironment(
     ) {
         for (payload in payloads) {
             val handler = handlerProvider.getHandler(payload.handle)
-            handler?.update(proxy, payload)
+                ?: throw IllegalStateException(
+                    "No handler registered for handle '${payload.handle}' " +
+                        "(field '${payload.fieldKey}' on record " +
+                        "'${payload.dataID}'): the declarative update " +
+                        "would be silently dropped. Register it via a " +
+                        "custom HandlerProvider, or use " +
+                        "RelayEnvironment.defaultHandlerProvider() extended " +
+                        "with your handlers.",
+                )
+            handler.update(proxy, payload)
         }
     }
 
     public companion object {
         /** Cap on client-edge waterfall fetches per [fetchMissingClientEdges] call. */
         public const val MAX_CLIENT_EDGE_FETCHES: Int = 100
+
+        /** Largest list index accepted in an incremental merge path. */
+        internal const val MAX_INCREMENTAL_PATH_INDEX: Int = 1_000_000
 
         public fun defaultHandlerProvider(): HandlerProvider = HandlerProvider { name ->
             when (name) {

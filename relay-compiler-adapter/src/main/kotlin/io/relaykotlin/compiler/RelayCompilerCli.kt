@@ -45,6 +45,9 @@ Options:
   --scalar-type <S=FQN>    Map a custom GraphQL scalar to a fully-qualified
                            Kotlin type, e.g. DateTime=java.time.Instant
                            (repeatable); unmapped scalars stay Any
+  --compose-immutable      Annotate generated data classes with
+                           @androidx.compose.runtime.Immutable (opt-in;
+                           generated code then requires Compose runtime)
   --run-compiler           Run the official relay-compiler before generating
   --working-dir <dir>      Compiler working directory (default: current dir;
                            only with --run-compiler)
@@ -71,6 +74,7 @@ Options:
         val resolverSources = mutableListOf<File>()
         val scalarTypes = mutableMapOf<String, String>()
         var runCompiler = false
+        var composeImmutable = false
         var workingDir: File? = null
         var config: File? = null
         var compilerCommand: List<String>? = null
@@ -107,6 +111,7 @@ Options:
                     scalarTypes[parts[0].trim()] = parts[1].trim()
                 }
                 "--run-compiler" -> runCompiler = true
+                "--compose-immutable" -> composeImmutable = true
                 "--working-dir" -> workingDir = value(arg)?.let(::File) ?: return 2
                 "--config" -> config = value(arg)?.let(::File) ?: return 2
                 "--compiler-command" -> {
@@ -180,6 +185,7 @@ Options:
                     clientSchemaFiles = clientSchemas,
                     resolverSourceFiles = resolverSources,
                     scalarTypes = scalarTypes,
+                    composeImmutable = composeImmutable,
                 )
             } else {
                 if (!artifacts!!.isDirectory) {
@@ -194,6 +200,7 @@ Options:
                     clientSchemaFiles = clientSchemas,
                     resolverSourceFiles = resolverSources,
                     scalarTypes = scalarTypes,
+                    composeImmutable = composeImmutable,
                 )
             }
             if (generated.isEmpty()) {

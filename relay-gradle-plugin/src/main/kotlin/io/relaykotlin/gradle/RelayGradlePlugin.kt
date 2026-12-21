@@ -68,6 +68,7 @@ public class RelayGradlePlugin : Plugin<Project> {
             task.clientSchemaFiles.from(extension.clientSchemaFiles)
             task.resolverSourceFiles.from(extension.resolverSourceFiles)
             task.scalarTypes.set(extension.scalarTypes)
+            task.composeImmutable.set(extension.composeImmutable)
         }
 
         // Wire the generated directory into Kotlin source sets:
@@ -212,30 +213,57 @@ public class RelayGradlePlugin : Plugin<Project> {
         sourceSetName: String,
         generateTask: TaskProvider<GenerateRelayKotlinTask>,
     ) {
-        val kotlinExt = project.extensions.findByName("kotlin") ?: return
+        // Failures here used to be swallowed silently (loop8): the
+        // build then compiled without the generated sources and the
+        // only symptom was unresolved references to generated types.
+        // Warn loudly with the manual wiring as the fallback.
+        fun warn(cause: Throwable?) {
+            project.logger.warn(
+                "Relay-Kotlin: could not add the generated sources to the " +
+                    "\"$sourceSetName\" Kotlin source set" +
+                    (cause?.let { " (${it.javaClass.simpleName}: ${it.message})" } ?: "") +
+                    "; generated Kotlin will not be compiled. Wire it manually, " +
+                    "e.g. kotlin.sourceSets.getByName(\"$sourceSetName\")" +
+                    ".kotlin.srcDir(tasks.named(\"generateRelayKotlin\")) " +
+                    "with the output directory of that task.",
+            )
+        }
+        val kotlinExt = project.extensions.findByName("kotlin")
+        if (kotlinExt == null) {
+            warn(null)
+            return
+        }
         runCatching {
             @Suppress("UNCHECKED_CAST")
             val sourceSets = kotlinExt.javaClass.getMethod("getSourceSets")
                 .invoke(kotlinExt) as NamedDomainObjectContainer<Any>
             val provider = sourceSets.named(sourceSetName)
-            configureProvider(provider) { sourceSet ->
-                val kotlinSrcDirSet = sourceSet.javaClass.getMethod("getKotlin")
-                    .invoke(sourceSet) as SourceDirectorySet
-                kotlinSrcDirSet.srcDir(generateTask.flatMap { it.outputDirectory })
+            val wired = configureProvider(provider) { sourceSet ->
+                runCatching {
+                    val kotlinSrcDirSet = sourceSet.javaClass.getMethod("getKotlin")
+                        .invoke(sourceSet) as SourceDirectorySet
+                    kotlinSrcDirSet.srcDir(generateTask.flatMap { it.outputDirectory })
+                }.onFailure { warn(it) }
             }
-        }
+            if (!wired) warn(null)
+        }.onFailure { warn(it) }
     }
 
     private fun configureProvider(
         provider: NamedDomainObjectProvider<Any>,
         action: (Any) -> Unit,
-    ) {
+    ): Boolean {
         // NamedDomainObjectProvider.configure(Action) via a dynamic proxy:
         // the provider's element type is a Kotlin-plugin class that is not
         // on this plugin's compile classpath.
+        // Select configure(Action) specifically: the provider
+        // implementation also has a Groovy configure(Closure) overload,
+        // and picking that one (reflection order is unspecified) made
+        // Proxy creation fail and silently skipped wiring (loop8).
         val configure = provider.javaClass.methods.firstOrNull {
-            it.name == "configure" && it.parameterCount == 1
-        } ?: return
+            it.name == "configure" && it.parameterCount == 1 &&
+                it.parameterTypes[0].name == "org.gradle.api.Action"
+        } ?: return false
         val actionType = configure.parameterTypes[0]
         val proxy = Proxy.newProxyInstance(
             javaClass.classLoader,
@@ -247,6 +275,7 @@ public class RelayGradlePlugin : Plugin<Project> {
             null
         }
         configure.invoke(provider, proxy)
+        return true
     }
 }
 

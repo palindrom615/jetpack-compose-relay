@@ -235,7 +235,8 @@ class StreamingJsonNormalizerTest {
         assertNull(nullResult.handlePayloads.single().fieldValue)
         assertNull(nullResult.recordSource.get(ROOT_ID)?.getLinkedRecordId("posts(first:1)"))
 
-        // Absent field: no handle payload at all, link written as null.
+        // Absent field (loop8): no handle payload, and the cached link
+        // is left intact — a partial payload must not wipe it.
         val missingResult = assertDifferential(
             connectionOperation(),
             variables,
@@ -243,7 +244,10 @@ class StreamingJsonNormalizerTest {
             existing = staleRoot,
         )
         assertTrue(missingResult.handlePayloads.isEmpty())
-        assertNull(missingResult.recordSource.get(ROOT_ID)?.getLinkedRecordId("posts(first:1)"))
+        assertEquals(
+            "stale-conn",
+            missingResult.recordSource.get(ROOT_ID)?.getLinkedRecordId("posts(first:1)"),
+        )
     }
 
     @Test
@@ -398,7 +402,8 @@ class StreamingJsonNormalizerTest {
         assertFalse(comment.recordSource.get("c1")!!.fields.containsKey("title"))
 
         // Payload __typename (not the existing record's typename) drives
-        // inline-fragment matching; the record typename itself is kept.
+        // inline-fragment matching, and the record typename follows the
+        // payload (loop8: previously the stale typename was kept).
         val existing = {
             RecordSource(
                 mapOf(
@@ -433,7 +438,7 @@ class StreamingJsonNormalizerTest {
             dataJson = """{"node":{"__typename":"Admin","id":"u1","role":"root","name":"Ada"}}""",
             existing = existing,
         )
-        assertEquals("User", result.recordSource.get("u1")?.typename)
+        assertEquals("Admin", result.recordSource.get("u1")?.typename)
         assertEquals("root", result.recordSource.get("u1")?.getScalar("role"))
         assertFalse(result.recordSource.get("u1")!!.fields.containsKey("name"))
     }
@@ -709,16 +714,18 @@ class StreamingJsonNormalizerTest {
                 ),
             ),
         )
+        // Absent fields are not written (loop8): no null/empty-list
+        // placeholders, so cached values survive and check() reports
+        // the fields missing. Explicit nulls (below) still clear.
         val partial = assertDifferential(operation, dataJson = """{"user":{"id":"u1"}}""")
         val root = partial.recordSource.get(ROOT_ID)!!
-        assertTrue(root.fields.containsKey("name"))
-        assertNull(root.getScalar("name"))
-        assertEquals(emptyList(), root.getLinkedRecordIds("posts"))
+        assertFalse(root.fields.containsKey("name"))
+        assertFalse(root.fields.containsKey("posts"))
         val user = partial.recordSource.get("u1")!!
         assertEquals("User", user.getScalar("__typename"))
-        assertNull(user.getScalar("name"))
-        assertEquals(emptyList(), user.getLinkedRecordIds("friends"))
-        assertNull(user.getLinkedRecordId("profile"))
+        assertFalse(user.fields.containsKey("name"))
+        assertFalse(user.fields.containsKey("friends"))
+        assertFalse(user.fields.containsKey("profile"))
         assertTrue(partial.handlePayloads.isEmpty())
 
         assertDifferential(operation, dataJson = """{}""")

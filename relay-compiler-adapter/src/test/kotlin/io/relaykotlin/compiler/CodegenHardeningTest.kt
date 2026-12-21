@@ -88,7 +88,7 @@ class CodegenHardeningTest {
         assertTrue(queryCode.contains("val status: PostStatus? = PostStatus.ARCHIVED"), queryCode)
         assertTrue(queryCode.contains("val maybeStatus: PostStatus? = null"), queryCode)
         assertTrue(queryCode.contains("val requiredTerm: String)"), queryCode)
-        assertTrue(queryCode.contains("\"status\" to status?.takeUnless"), queryCode)
+        assertTrue(queryCode.contains("status?.takeUnless"), queryCode)
 
         // Keyword fields/aliases, nullable enum, custom scalar, nullability.
         assertTrue(fragmentCode.contains("val `object`: String"), fragmentCode)
@@ -125,7 +125,7 @@ class CodegenHardeningTest {
             "generated Variables must implement RelayVariables",
         )
         assertEquals("required", wire["requiredTerm"])
-        assertEquals(null, wire["filter"])
+        assertTrue("filter" !in wire, "null variables are omitted, not explicit null: $wire")
 
         // Default-constructed Variables via the synthetic defaults constructor
         // is not reflectively stable; instead verify defaults through a
@@ -148,7 +148,7 @@ class CodegenHardeningTest {
         assertEquals("PUBLISHED", wireFilter["status"])
         assertEquals(listOf("x"), wireFilter["tags"])
         assertEquals("PUBLISHED", wire2["status"])
-        assertEquals(null, wire2["maybeStatus"])
+        assertTrue("maybeStatus" !in wire2, "null variables are omitted: $wire2")
 
         // parseData: nullable enum stays null, keyword enum value parses,
         // non-null custom scalar passes through, list nullability holds.

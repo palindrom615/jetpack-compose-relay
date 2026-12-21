@@ -14,6 +14,7 @@ import io.relaykotlin.runtime.store.RelayStore
 import io.relaykotlin.runtime.store.SingularReaderSelector
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
 
@@ -76,7 +77,9 @@ class RelayStoreStressTest {
 
             retain.dispose()
             store.gc()
-            assertEquals(0, store.getRecordSourceSnapshot().size())
+            // Only the intrinsic query root survives GC (loop8).
+            assertEquals(1, store.getRecordSourceSnapshot().size())
+            assertNotNull(store.getRecordSourceSnapshot().get(ROOT_ID))
         }
 
         assertTrue(elapsed.inWholeMilliseconds < 5_000, "10k-record cycle took ${elapsed.inWholeMilliseconds}ms (expected < 5000ms)")

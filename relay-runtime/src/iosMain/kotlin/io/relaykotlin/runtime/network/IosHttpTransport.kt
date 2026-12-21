@@ -8,6 +8,8 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -121,6 +123,19 @@ public class IosHttpTransport(
             streamingSession.invalidateAndCancel()
             throw e
         }
+        // Cancelled just as the head arrived (loop8): the
+        // invokeOnCancellation handler is disposed once the head
+        // resumes, so without this check the task would keep
+        // downloading into the chunk channel for a caller that is
+        // already gone (the Android/JDK/OkHttp initial-response
+        // guard, iOS form).
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (e: CancellationException) {
+            task.cancel()
+            streamingSession.invalidateAndCancel()
+            throw e
+        }
         val body: Flow<ByteArray> = flow {
             try {
                 for (chunk in delegate.chunks) emit(chunk)
@@ -135,6 +150,10 @@ public class IosHttpTransport(
             headers = head.second,
             body = body,
             close = {
+                // Referencing the delegate here also keeps it
+                // retained until close() is called, not only via
+                // the session (loop8 delegate-loss guard).
+                delegate.chunks.close()
                 task.cancel()
                 streamingSession.invalidateAndCancel()
             },
@@ -166,13 +185,28 @@ public class IosHttpTransport(
      * Callbacks arrive on the session's serial delegate queue.
      */
     private class StreamingDelegate : NSObject(), NSURLSessionDataDelegateProtocol {
-        val chunks = Channel<ByteArray>(Channel.UNLIMITED)
+        // Bounded (loop8): a consumer that stops collecting must not
+        // let the task buffer the whole body in memory; overflow
+        // fails the body flow and cancels the task.
+        val chunks = Channel<ByteArray>(256)
+
+        // Written on the caller's thread, read on the session's
+        // delegate queue (and vice versa for failure/headDelivered).
+        @kotlin.concurrent.Volatile
         var task: NSURLSessionDataTask? = null
+
+        @kotlin.concurrent.Volatile
         var onFinish: (() -> Unit)? = null
+
+        @kotlin.concurrent.Volatile
         var headContinuation: kotlinx.coroutines.CancellableContinuation<
             Pair<Int?, Map<String, List<String>>>,
             >? = null
+
+        @kotlin.concurrent.Volatile
         var failure: Throwable? = null
+
+        @kotlin.concurrent.Volatile
         private var headDelivered = false
 
         override fun URLSession(
@@ -191,7 +225,13 @@ public class IosHttpTransport(
             didReceiveData: NSData,
         ) {
             val bytes = didReceiveData.toByteArray()
-            if (bytes.isNotEmpty()) chunks.trySend(bytes)
+            if (bytes.isNotEmpty() && chunks.trySend(bytes).isFailure) {
+                failure = IllegalStateException(
+                    "Streaming response buffer full (slow consumer)",
+                )
+                chunks.close()
+                task?.cancel()
+            }
         }
 
         override fun URLSession(

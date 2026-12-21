@@ -31,6 +31,9 @@ public class FileRecordSourceStorage(
         this.scalarCodecs = scalarCodecs
     }
 
+    // Serialized (loop8): concurrent saves could rename an older
+    // snapshot over a newer one when the older export finished last.
+    @Synchronized
     public fun save(store: RelayStore) {
         val directory = file.absoluteFile.parentFile
         directory?.mkdirs()

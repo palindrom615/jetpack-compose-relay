@@ -122,7 +122,22 @@ public class RecordProxy(
 
     public fun copyFieldsFrom(other: RecordProxy) {
         val otherRecord = source.get(other.dataID) ?: return
-        record.fields.putAll(otherRecord.fields)
+        // Deep-copy field values (loop8): a shallow putAll aliased the
+        // source record's scalar containers and linked-record lists, so
+        // mutating the clone (e.g. a client connection's edges) mutated
+        // the server record it was cloned from.
+        for ((key, value) in otherRecord.fields) {
+            record.fields[key] = when (value) {
+                is RecordValue.ScalarValue ->
+                    RecordValue.ScalarValue(deepCopyScalarValue(value.value))
+                is RecordValue.LinkedRecordRef -> value
+                is RecordValue.LinkedRecordListRef ->
+                    RecordValue.LinkedRecordListRef(value.dataIds.toList())
+                is RecordValue.WeakLinkedRecordRef -> value
+                is RecordValue.WeakLinkedRecordListRef ->
+                    RecordValue.WeakLinkedRecordListRef(value.dataIds.toList())
+            }
+        }
     }
 
     /** Marks this record stale; see [Availability.STALE]. Data is retained. */
@@ -270,6 +285,12 @@ public class RelayResponseNormalizer(
         for (selection in selections) {
             when (selection) {
                 is NormalizationSelection.ScalarField -> {
+                    // Absent field (partial/@defer initial payload): do
+                    // not write (loop8, matching relay-runtime). Writing
+                    // null wiped previously cached values and made
+                    // check() report the field present, blocking refetch.
+                    // __typename is intrinsic and already written above.
+                    if (!data.has(selection.responseKey)) continue
                     val value = data.scalar(selection.responseKey)
                     val storageKey = selection.storageKey
                         ?: StorageKey.format(selection.name, resolveArgs(selection.args, variables))
@@ -283,6 +304,10 @@ public class RelayResponseNormalizer(
                 }
 
                 is NormalizationSelection.LinkedField -> {
+                    // Absent linked field: leave any cached link intact
+                    // (see ScalarField above); explicit null below still
+                    // clears it.
+                    if (!data.has(selection.responseKey)) continue
                     // Storage-key shortcut (parity item 25): when the
                     // compiler precomputed the key, argument resolution
                     // (map build + format) is skipped entirely.
@@ -292,7 +317,14 @@ public class RelayResponseNormalizer(
                     if (selection.plural) {
                         val list = data.childList(selection.responseKey)
                         if (list == null) {
-                            record.setLinkedRecordIds(storageKey, emptyList())
+                            if (data.scalar(selection.responseKey) == null) {
+                                // Explicit null plural reads back as null,
+                                // not as an empty list (relay-runtime).
+                                record.setScalar(storageKey, null)
+                            } else {
+                                // Malformed non-list plural value.
+                                record.setLinkedRecordIds(storageKey, emptyList())
+                            }
                         } else {
                             val ids = list.mapIndexed { index, item ->
                                 if (item == null) {
@@ -300,9 +332,7 @@ public class RelayResponseNormalizer(
                                 } else {
                                     val childId = resolveDataID(item, record.id, storageKey, index)
                                     val childType = (item.scalar("__typename") as? String) ?: selection.concreteType ?: "Unknown"
-                                    val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
-                                        recordSource.set(childId, it)
-                                    }
+                                    val childRecord = getOrCreateRecord(childId, childType)
                                     traverseSelections(selection.selections, childRecord, item, variables)
                                     childId
                                 }
@@ -316,9 +346,7 @@ public class RelayResponseNormalizer(
                         } else {
                             val childId = resolveDataID(item, record.id, storageKey)
                             val childType = (item.scalar("__typename") as? String) ?: selection.concreteType ?: "Unknown"
-                            val childRecord = recordSource.getForWrite(childId) ?: Record(childId, childType).also {
-                                recordSource.set(childId, it)
-                            }
+                            val childRecord = getOrCreateRecord(childId, childType)
                             traverseSelections(selection.selections, childRecord, item, variables)
                             record.setLinkedRecordId(storageKey, childId)
                         }
@@ -461,6 +489,24 @@ public class RelayResponseNormalizer(
                 }
             }
         }
+    }
+
+    /**
+     * Existing record for [dataID], created with [typename] when absent.
+     * A payload typename that differs from the stored one replaces the
+     * record (fields preserved) instead of being silently ignored
+     * (loop8); an unknown payload type never downgrades a known one.
+     */
+    private fun getOrCreateRecord(dataID: DataID, typename: String): Record {
+        val existing = recordSource.getForWrite(dataID)
+            ?: return Record(dataID, typename).also { recordSource.set(dataID, it) }
+        if (typename.isNotEmpty() && typename != "Unknown" && typename != existing.typename) {
+            val replaced = Record(dataID, typename, existing.fields)
+            replaced.setScalar("__typename", typename)
+            recordSource.set(dataID, replaced)
+            return replaced
+        }
+        return existing
     }
 
     private fun writeTypeRecord(typename: String, abstractKey: String, implementsInterface: Boolean) {

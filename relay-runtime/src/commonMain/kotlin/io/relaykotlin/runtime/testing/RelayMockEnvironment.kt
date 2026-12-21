@@ -141,7 +141,18 @@ public class MockFunctions {
     public fun resolveMostRecentOperation(resolver: (PendingOperation) -> GraphQLResponse) {
         val op = lock.withLock { pending.removeLastOrNull() }
             ?: error("No pending Relay operations to resolve.")
-        op.deferred.complete(resolver(op))
+        // A throwing resolver must not strand the awaiter (loop8):
+        // the op is already removed from pending, so completing the
+        // deferred exceptionally is the only way it ever wakes. The
+        // exception is rethrown so the test author also sees it at
+        // the resolve call site.
+        val payload = try {
+            resolver(op)
+        } catch (t: Throwable) {
+            op.deferred.completeExceptionally(t)
+            throw t
+        }
+        op.deferred.complete(payload)
     }
 
     public fun resolveOperation(operation: PendingOperation, payload: GraphQLResponse) {

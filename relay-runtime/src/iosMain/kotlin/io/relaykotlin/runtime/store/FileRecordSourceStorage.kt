@@ -49,11 +49,16 @@ public class FileRecordSourceStorage(
      */
     private var scalarCodecs: ScalarCodecRegistry? = null
 
+    /** Serializes [save] so an older snapshot cannot rename over a newer one. */
+    private val saveLock = StoreLock()
+
     public constructor(path: String, scalarCodecs: ScalarCodecRegistry) : this(path) {
         this.scalarCodecs = scalarCodecs
     }
 
-    public fun save(store: RelayStore) {
+    public fun save(store: RelayStore): Unit = saveLock.withLock { saveLocked(store) }
+
+    private fun saveLocked(store: RelayStore) {
         val parent = path.substringBeforeLast('/', missingDelimiterValue = "")
         if (parent.isNotEmpty()) {
             memScoped {

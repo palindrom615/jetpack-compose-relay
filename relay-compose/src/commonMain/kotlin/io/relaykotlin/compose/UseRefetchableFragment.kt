@@ -76,7 +76,7 @@ public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
     val baseVariables = fragmentRef?.__fragments?.get(fragment.fragment.name) ?: emptyMap()
 
     val controller = remember(environment, fragment, fragmentRef?.__id, baseVariables) {
-        fragmentRef?.let { RefetchController(environment, scope, fragment, it) }
+        fragmentRef?.let { RefetchController(environment, scope.supervisorChildScope(), fragment, it) }
     }
     DisposableEffect(controller) {
         onDispose { controller?.dispose() }
@@ -87,7 +87,7 @@ public fun <TKey : FragmentRef<TData>, TData> useRefetchableFragmentStateOrNull(
     val refetchWithCallback: (Map<String, Any?>, FetchPolicy, ((Throwable?) -> Unit)?) -> Disposable =
         remember(controller) {
             { vars, policy, onComplete ->
-                controller?.refetch(vars, RefetchOptions(fetchPolicy = policy, onComplete = onComplete))
+                controller?.refetch(vars, RefetchOptions(fetchPolicy = policy, onComplete = guardedOnComplete(onComplete)))
                     ?: run { onComplete?.invoke(null); Disposable { } }
             }
         }

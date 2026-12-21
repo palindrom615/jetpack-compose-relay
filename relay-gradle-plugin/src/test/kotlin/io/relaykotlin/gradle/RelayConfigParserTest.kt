@@ -316,4 +316,103 @@ class RelayConfigParserTest {
         assertEquals(listOf(1.0, -2500.0, true, null), parsed["b"])
         assertEquals(emptyList<Any?>(), (parsed["c"] as Map<*, *>)["d"])
     }
+
+    // ---- loop8: JS literal extraction hardening ------------------------
+
+    @Test
+    fun jsLiteralExtractionIgnoresCommentsAndStrings(@TempDir dir: File) {
+        val config = File(dir, "relay.config.js")
+        config.writeText(
+            """
+            // schema: './commented-out.graphql',
+            /* artifactDirectory: './commented-out-generated', */
+            module.exports = {
+              note: "schema: './inside-a-string.graphql'",
+              schema: './real.graphql',
+              artifactDirectory: './real-generated',
+            };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config)
+        assertEquals(File(dir, "real.graphql").canonicalPath, values.schemaPath)
+        assertEquals(
+            File(dir, "real-generated").canonicalPath,
+            values.artifactDirectoryPath,
+        )
+        assertTrue(values.warnings.isEmpty(), values.warnings.toString())
+    }
+
+    @Test
+    fun jsSpreadAndShorthandWarnInsteadOfSilentSkip(@TempDir dir: File) {
+        val config = File(dir, "relay.config.js")
+        config.writeText(
+            """
+            const base = require('./base.config');
+            const schema = './schema.graphql';
+            module.exports = {
+              ...base,
+              schema,
+              artifactDirectory: './__generated__',
+            };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config)
+        // Shorthand value is not guessed; the explicit literal still is.
+        assertNull(values.schemaPath)
+        assertEquals(
+            File(dir, "__generated__").canonicalPath,
+            values.artifactDirectoryPath,
+        )
+        assertTrue(
+            values.warnings.any { it.contains("spread") },
+            values.warnings.toString(),
+        )
+        assertTrue(
+            values.warnings.any { it.contains("\"schema\"") },
+            values.warnings.toString(),
+        )
+    }
+
+    @Test
+    fun jsComputedKeyAndDuplicateKeyWarn(@TempDir dir: File) {
+        val config = File(dir, "relay.config.js")
+        config.writeText(
+            """
+            module.exports = {
+              ['schema']: './computed.graphql',
+              artifactDirectory: './first-generated',
+              artifactDirectory: './second-generated',
+            };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config)
+        assertNull(values.schemaPath)
+        // Duplicate keys resolve last-wins, as JavaScript does.
+        assertEquals(
+            File(dir, "second-generated").canonicalPath,
+            values.artifactDirectoryPath,
+        )
+        assertTrue(
+            values.warnings.any { it.contains("\"schema\"") },
+            values.warnings.toString(),
+        )
+        assertTrue(
+            values.warnings.any { it.contains("declared 2 times") },
+            values.warnings.toString(),
+        )
+    }
+
+    @Test
+    fun jsProjectsInCommentDoesNotTriggerMultiProjectSkip(@TempDir dir: File) {
+        val config = File(dir, "relay.config.js")
+        config.writeText(
+            """
+            // projects: { app: { schema: './app.graphql' } }
+            module.exports = { schema: './schema.graphql' };
+            """.trimIndent(),
+        )
+        val values = RelayConfigParser.parse(config)
+        assertEquals(File(dir, "schema.graphql").canonicalPath, values.schemaPath)
+        assertTrue(values.warnings.isEmpty(), values.warnings.toString())
+    }
 }

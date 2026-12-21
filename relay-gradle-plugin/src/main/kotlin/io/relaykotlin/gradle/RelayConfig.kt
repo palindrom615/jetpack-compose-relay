@@ -418,9 +418,23 @@ internal object RelayConfigParser {
         process.stdout.write('\n__RELAY_KOTLIN_CONFIG__' + JSON.stringify(out) + '\n');
     """.trimIndent()
 
+    /**
+     * Literal extraction from JS config source (no evaluation). The
+     * source is first masked ([maskJsSource]): comments and regex
+     * literals are blanked so a `schema:` inside a comment can no
+     * longer be mistaken for the real key (loop8), and matches that
+     * start inside a string literal are ignored. Constructs literal
+     * extraction cannot see through — spread (`...base`), shorthand
+     * (`{ schema }`), computed keys (`['schema']: ...`), getters —
+     * produce warnings instead of being silently ignored, and a
+     * duplicated key resolves last-wins (JS semantics) with a warning
+     * instead of first-wins.
+     */
     private fun fromJsSource(text: String, configFile: File, baseDir: File): RelayConfigValues {
         val warnings = mutableListOf<String>()
-        if (Regex("""(?<![\w$'"])['"]?projects['"]?\s*:""").containsMatchIn(text)) {
+        val masked = maskJsSource(text)
+        val clean = masked.commentsBlanked
+        if (jsKeyPresent("projects", clean, masked.stringSpans)) {
             warnings += multiProjectWarning(configFile)
             return RelayConfigValues(
                 configFilePath = configFile.absolutePath,
@@ -433,8 +447,24 @@ internal object RelayConfigParser {
                 warnings = warnings,
             )
         }
+        if (hasObjectSpread(masked.structural)) {
+            warnings += "Relay-Kotlin: ${configFile.path} uses spread (...) in the " +
+                "relay config; literal extraction cannot see values coming from " +
+                "the spread object, and a spread after an explicit key would " +
+                "override it. Declare schemaFile/artifactDirectory/" +
+                "clientSchemaFiles in the relay {} Gradle DSL, or enable " +
+                "relay.evaluateJsRelayConfig so the config is evaluated with " +
+                "node like relay-compiler does."
+        }
         fun stringField(name: String): String? {
-            val match = jsKeyRegex(name).find(text) ?: return null
+            val matches = jsLiteralMatches(name, clean, masked.stringSpans)
+            if (matches.isEmpty()) return null
+            val values = matches.map { it.groupValues[2] }.distinct()
+            if (values.size > 1) {
+                warnings += "Relay-Kotlin: \"$name\" is declared ${matches.size} times " +
+                    "in ${configFile.path}; using the last value, as JavaScript does."
+            }
+            val match = matches.last()
             val value = match.groupValues[2]
             if (match.groupValues[1] == "`" && value.contains("\${")) {
                 warnings += dynamicWarning(name, configFile)
@@ -443,15 +473,16 @@ internal object RelayConfigParser {
             return unescapeJsString(value)
         }
         // A key that is present but not a plain string literal (variable,
-        // path.join(...), ...) is dynamic: warn instead of guessing.
+        // path.join(...), shorthand, computed key, getter, ...) is
+        // dynamic: warn instead of guessing or silently skipping.
         for (name in listOf("schema", "artifactDirectory", "src", "language")) {
-            if (jsKeyRegex(name).find(text) == null &&
-                Regex("""(?<![\w$'"])['"]?$name['"]?\s*:""").containsMatchIn(text)
+            if (jsLiteralMatches(name, clean, masked.stringSpans).isEmpty() &&
+                jsKeyPresentOrShorthand(name, clean, masked)
             ) {
                 warnings += dynamicWarning(name, configFile)
             }
         }
-        val schemaExtensions = jsStringArrayField(text, "schemaExtensions", configFile, warnings)
+        val schemaExtensions = jsStringArrayField(clean, masked, "schemaExtensions", configFile, warnings)
         return RelayConfigValues(
             configFilePath = configFile.absolutePath,
             fromPackageJson = false,
@@ -469,22 +500,265 @@ internal object RelayConfigParser {
         """(?<![\w$'"])['"]?$name['"]?\s*:\s*(['"`])((?:\\.|(?!\1).)*)\1""",
     )
 
+    /** Literal `name: 'value'` matches whose key is not inside a string. */
+    private fun jsLiteralMatches(
+        name: String,
+        clean: String,
+        stringSpans: List<IntRange>,
+    ): List<MatchResult> = jsKeyRegex(name).findAll(clean)
+        .filter { match -> !isInsideString(match.range.first, name, stringSpans) }
+        .toList()
+
+    private fun jsKeyPresent(
+        name: String,
+        clean: String,
+        stringSpans: List<IntRange>,
+    ): Boolean = Regex("""(?<![\w$'"])['"]?$name['"]?\s*:""")
+        .findAll(clean)
+        .any { match -> !isInsideString(match.range.first, name, stringSpans) }
+
+    /**
+     * True when [name] appears as a dynamic key form: `name: <expr>`,
+     * shorthand `{ name }` / `{ name, ... }`, computed `['name']: ...`,
+     * or a getter `get name() { ... }`.
+     */
+    private fun jsKeyPresentOrShorthand(
+        name: String,
+        clean: String,
+        masked: MaskedJsSource,
+    ): Boolean {
+        if (jsKeyPresent(name, clean, masked.stringSpans)) return true
+        // Shorthand and getters are structural: check the mask with
+        // string contents blanked so `"schema"` in a value cannot match.
+        if (Regex("""(?<![\w$.])$name\s*(?=[,}])""").containsMatchIn(masked.structural)) {
+            return true
+        }
+        if (Regex("""(?<![\w$.])get\s+$name\s*\(""").containsMatchIn(masked.structural)) {
+            return true
+        }
+        // Computed key with a literal name: ['schema']: ...
+        return Regex("""\[\s*(['"`])$name\1\s*]\s*:""")
+            .findAll(clean)
+            .any { match -> !isInsideString(match.range.first, name, masked.stringSpans) }
+    }
+
+    /**
+     * True when a spread (`...`) appears directly inside an object
+     * literal in the structural mask. Array/call spreads are not
+     * reported here: an array spread in `schemaExtensions` already
+     * produces that field's dynamic warning.
+     */
+    private fun hasObjectSpread(structural: String): Boolean {
+        val stack = ArrayDeque<Char>()
+        var i = 0
+        while (i < structural.length) {
+            when (structural[i]) {
+                '{', '[', '(' -> stack.addLast(structural[i])
+                '}', ']', ')' -> if (stack.isNotEmpty()) stack.removeLast()
+                '.' -> if (structural.startsWith("...", i) &&
+                    stack.lastOrNull() == '{'
+                ) {
+                    return true
+                }
+            }
+            i++
+        }
+        return false
+    }
+
+    private fun isInsideString(
+        index: Int,
+        name: String,
+        stringSpans: List<IntRange>,
+    ): Boolean = stringSpans.any { span ->
+        // A quoted key ("schema": ...) starts exactly at its span
+        // start and the span is exactly the quoted name; anything else
+        // starting at or inside a span is text inside another string
+        // (e.g. note: "schema: './x.graphql'").
+        index in span && !(index == span.first && span.last - span.first == name.length + 1)
+    }
+
+    private class MaskedJsSource(
+        /** Comments and regex-literal contents blanked; strings intact. */
+        val commentsBlanked: String,
+        /** Additionally string/template contents blanked (quotes kept). */
+        val structural: String,
+        /** Spans (inclusive) of string/template literals in the source. */
+        val stringSpans: List<IntRange>,
+    )
+
+    /**
+     * Blanks comments (and, for the structural mask, string contents)
+     * while preserving length and newlines, so regex offsets stay
+     * valid. Handles line/block comments, single/double-quoted
+     * strings, template literals with `${}` nesting, and regex
+     * literals (distinguished from division by the preceding
+     * significant character). This is a lexer for config files, not a
+     * full JS parser; anything it cannot see through is warned about
+     * by the caller rather than guessed.
+     */
+    private fun maskJsSource(text: String): MaskedJsSource {
+        val comments = StringBuilder(text)
+        val structural = StringBuilder(text)
+        val spans = mutableListOf<IntRange>()
+        fun blank(sb: StringBuilder, from: Int, until: Int) {
+            for (i in from until until) {
+                if (sb[i] != '\n') sb[i] = ' '
+            }
+        }
+        var i = 0
+        var prevSignificant = ' '
+        // Brace depth at which each open template literal resumes.
+        val templateDepths = ArrayDeque<Int>()
+        var braceDepth = 0
+        while (i < text.length) {
+            val c = text[i]
+            val next = text.getOrNull(i + 1)
+            when {
+                c == '/' && next == '/' -> {
+                    var j = i
+                    while (j < text.length && text[j] != '\n') j++
+                    blank(comments, i, j)
+                    blank(structural, i, j)
+                    i = j
+                }
+                c == '/' && next == '*' -> {
+                    var j = i + 2
+                    while (j + 1 < text.length && !(text[j] == '*' && text[j + 1] == '/')) j++
+                    j = minOf(j + 2, text.length)
+                    blank(comments, i, j)
+                    blank(structural, i, j)
+                    i = j
+                }
+                c == '/' && prevSignificant in "(,=:[!&|?{};+-*%<>^~" -> {
+                    // Regex literal: blank its contents so a `//` or a
+                    // quote inside it cannot confuse the masks.
+                    var j = i + 1
+                    var inClass = false
+                    while (j < text.length && text[j] != '\n') {
+                        when {
+                            text[j] == '\\' -> j++
+                            text[j] == '[' -> inClass = true
+                            text[j] == ']' -> inClass = false
+                            text[j] == '/' && !inClass -> break
+                        }
+                        j++
+                    }
+                    blank(comments, i + 1, j)
+                    blank(structural, i + 1, j)
+                    i = minOf(j + 1, text.length)
+                    prevSignificant = '/'
+                }
+                c == '\'' || c == '"' -> {
+                    var j = i + 1
+                    while (j < text.length && text[j] != c && text[j] != '\n') {
+                        if (text[j] == '\\') j++
+                        j++
+                    }
+                    val end = minOf(j, text.length - 1)
+                    spans.add(i..end)
+                    blank(structural, i + 1, j)
+                    i = minOf(j + 1, text.length)
+                    prevSignificant = c
+                }
+                c == '`' -> {
+                    val start = i
+                    var j = i + 1
+                    var closed = false
+                    while (j < text.length) {
+                        when {
+                            text[j] == '\\' -> j += 2
+                            text[j] == '`' -> {
+                                closed = true
+                                break
+                            }
+                            text[j] == '$' && text.getOrNull(j + 1) == '{' -> {
+                                // Interpolation: scan as code until the
+                                // matching brace, then resume the template.
+                                templateDepths.addLast(braceDepth)
+                                braceDepth++
+                                blank(structural, start + 1, j)
+                                i = j + 2
+                                prevSignificant = '{'
+                                break
+                            }
+                            else -> j++
+                        }
+                    }
+                    if (closed) {
+                        spans.add(start..j)
+                        blank(structural, start + 1, j)
+                        i = j + 1
+                        prevSignificant = '`'
+                    } else if (j >= text.length) {
+                        spans.add(start until text.length)
+                        blank(structural, start + 1, text.length)
+                        i = text.length
+                    }
+                    // else: interpolation opened; i already advanced.
+                }
+                c == '{' -> {
+                    braceDepth++
+                    prevSignificant = c
+                    i++
+                }
+                c == '}' -> {
+                    braceDepth--
+                    prevSignificant = c
+                    i++
+                    if (templateDepths.isNotEmpty() &&
+                        braceDepth == templateDepths.last()
+                    ) {
+                        // Resume the template literal after `${...}`:
+                        // rescan from here as template text. The span
+                        // recorded for the whole literal is approximate
+                        // (interpolated code included), which only makes
+                        // the inside-string check more conservative.
+                        templateDepths.removeLast()
+                        val start = i - 1
+                        var j = i
+                        while (j < text.length && text[j] != '`') {
+                            if (text[j] == '\\') j++
+                            j++
+                        }
+                        spans.add(start..minOf(j, text.length - 1))
+                        blank(structural, i, j)
+                        i = minOf(j + 1, text.length)
+                        prevSignificant = '`'
+                    }
+                }
+                else -> {
+                    if (!c.isWhitespace()) prevSignificant = c
+                    i++
+                }
+            }
+        }
+        return MaskedJsSource(comments.toString(), structural.toString(), spans)
+    }
+
     private fun jsStringArrayField(
-        text: String,
+        clean: String,
+        masked: MaskedJsSource,
         name: String,
         configFile: File,
         warnings: MutableList<String>,
     ): List<String> {
-        val arrayMatch = Regex(
+        val arrayMatches = Regex(
             """(?<![\w$'"])['"]?$name['"]?\s*:\s*\[([^\]]*)\]""",
-        ).find(text)
-        if (arrayMatch == null) {
-            if (Regex("""(?<![\w$'"])['"]?$name['"]?\s*:""").containsMatchIn(text)) {
+        ).findAll(clean)
+            .filter { match -> !isInsideString(match.range.first, name, masked.stringSpans) }
+            .toList()
+        if (arrayMatches.isEmpty()) {
+            if (jsKeyPresentOrShorthand(name, clean, masked)) {
                 warnings += dynamicWarning(name, configFile)
             }
             return emptyList()
         }
-        val body = arrayMatch.groupValues[1]
+        if (arrayMatches.size > 1) {
+            warnings += "Relay-Kotlin: \"$name\" is declared ${arrayMatches.size} times " +
+                "in ${configFile.path}; using the last value, as JavaScript does."
+        }
+        val body = arrayMatches.last().groupValues[1]
         val strings = Regex("""(['"`])((?:\\.|(?!\1).)*)\1""")
             .findAll(body)
             .map { unescapeJsString(it.groupValues[2]) }

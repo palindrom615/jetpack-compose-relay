@@ -122,6 +122,10 @@ public enum class MutationUnmountPolicy {
  * once. Under opt-in THROW, GraphQL errors go to
  * [MutationConfig.onError] and [MutationConfig.onCompleted] fires
  * only on error-free success. Neither fires on cancellation/disposal.
+ * An exception thrown by [MutationConfig.onCompleted] /
+ * [MutationConfig.onCompletedWithErrors] themselves is not routed
+ * to [MutationConfig.onError] (loop8): both callbacks still run,
+ * then the first exception propagates as uncaught.
  */
 @Composable
 public fun <TData> useMutation(
@@ -177,29 +181,50 @@ public fun <TData> useMutationState(
                         handle?.let { cancellableCommits.remove(it) }
                     }
                 }
+                // Loop8: both completion callbacks are invoked from
+                // the single onCompletedWithErrors slot so an
+                // exception in onCompleted neither skips
+                // onCompletedWithErrors nor is routed to onError by
+                // the runtime's catch block; the guard makes the
+                // error wrapper rethrow the callback's own failure.
+                val callbackGuard = CallbackGuard()
                 val disposable = commitMutationDisposable(
                     environment = environment,
                     scope = if (policyAtCommit == MutationUnmountPolicy.CONTINUE_ON_UNMOUNT) {
                         detachedScope
                     } else {
-                        scope
+                        // Supervisor child: unmount still cancels the
+                        // commit, callback exceptions go to the
+                        // exception handler (loop8).
+                        scope.supervisorChildScope()
                     },
                     mutation = mutation,
                     variables = config.variables,
                     optimisticResponse = config.optimisticResponse,
                     optimisticUpdater = config.optimisticUpdater,
                     updater = config.updater,
-                    onCompleted = { data ->
-                        settle()
-                        config.onCompleted?.invoke(data)
-                    },
+                    onCompleted = null,
                     onError = { error ->
+                        if (callbackGuard.isOwnFailure(error)) throw error
                         settle()
                         config.onError?.invoke(error)
                     },
                     onCompletedWithErrors = { data, errors ->
                         settle()
-                        config.onCompletedWithErrors?.invoke(data, errors)
+                        var failure: Throwable? = null
+                        try {
+                            callbackGuard.invoke { config.onCompleted?.invoke(data) }
+                        } catch (t: Throwable) {
+                            failure = t
+                        }
+                        try {
+                            callbackGuard.invoke {
+                                config.onCompletedWithErrors?.invoke(data, errors)
+                            }
+                        } catch (t: Throwable) {
+                            if (failure == null) failure = t
+                        }
+                        failure?.let { throw it }
                     },
                 )
                 val commitHandle = Disposable {

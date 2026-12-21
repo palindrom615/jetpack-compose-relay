@@ -19,10 +19,30 @@ dependencies {
 
 ## 2. Apply the Gradle Plugin
 
+The plugin is published to Maven Central (not the Gradle Plugin
+Portal), so `settings.gradle.kts` must include `mavenCentral()` in
+`pluginManagement` for `id("io.relaykotlin")` to resolve:
+
 ```kotlin
+// settings.gradle.kts
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+```
+
+```kotlin
+// build.gradle.kts
 plugins {
     id("io.relaykotlin") version "0.2.0"
 }
+```
+
+Requirements: Gradle 9.x running on JDK 17 or newer (the plugin and
+compiler adapter target JVM 17, like the runtime modules), and
+Node.js for the default `npx --yes relay-compiler@21.0.1` invocation.
 
 relay {
     packageName.set("com.example.graphql.generated")
@@ -40,6 +60,9 @@ relay {
     // Requires Node.js + relay.config.json. Set runRelayCompiler.set(false)
     // only when artifacts are pre-generated/committed, or compilerCommand
     // to listOf("./node_modules/.bin/relay-compiler") for a project-local pin.
+    // composeImmutable.set(true) annotates generated data classes with
+    // @androidx.compose.runtime.Immutable (Compose stability opt-in;
+    // default false so generated sources need no Compose dependency).
 }
 ```
 
@@ -126,7 +149,7 @@ unchanged.
 
 Built-in iOS transport and file persistence (phase 2, loop7):
 `IosRelayNetwork.create(url, wsUrl)` is the 1-line factory (the iOS
-counterpart of `AndroidOkHttpRelayNetwork.create`), backed by
+counterpart of `OkHttpRelayNetwork.create`), backed by
 `IosHttpTransport` (`NSURLSession` data tasks, including
 `multipart/mixed` streaming via a delegate-backed session) and
 `IosWebSocketConnector` (`NSURLSessionWebSocketTask`, iOS 13+;

@@ -488,6 +488,75 @@ class RelayGradlePluginTest {
     }
 
     /**
+     * Loop8 integration: `relay.composeImmutable` (default false) threads
+     * through the generate task (as a declared @Input, so toggling it
+     * re-runs codegen) into `RelayCompilerRunner`'s `composeImmutable`
+     * parameter. Opt-in only: the annotation would otherwise force an
+     * `androidx.compose.runtime` dependency on every consumer of the
+     * generated sources.
+     */
+    @Test
+    fun composeImmutableExtensionAnnotatesGeneratedDataClasses(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"immutable-app\"")
+        fun buildFile(extraRelayDsl: String) = File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins { id("io.relaykotlin") }
+            relay {
+                packageName.set("com.immutable.relay")
+                runRelayCompiler.set(false)
+                $extraRelayDsl
+            }
+            """.trimIndent(),
+        )
+        val generatedDir = File(projectDir, "__generated__").apply { mkdirs() }
+        File(generatedDir, "UserRow_user.graphql.js").writeText(
+            """
+            "use strict";
+            var node = {"kind": "Fragment", "name": "UserRow_user", "type": "User",
+              "argumentDefinitions": [], "selections": [
+              {"kind": "ScalarField", "name": "id", "alias": null, "args": null, "storageKey": null},
+              {"kind": "ScalarField", "name": "name", "alias": null, "args": null, "storageKey": null}]};
+            module.exports = node;
+            """.trimIndent(),
+        )
+        fun build() = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin", "--stacktrace")
+            .build()
+        val outFile = File(
+            projectDir,
+            "build/generated/source/relay/kotlin/com/immutable/relay/UserRow_user.kt",
+        )
+
+        // Default (unset): no Compose annotation on generated data.
+        buildFile("")
+        assertEquals(TaskOutcome.SUCCESS, build().task(":generateRelayKotlin")?.outcome)
+        assertFalse(outFile.readText().contains("Immutable"), outFile.readText())
+        assertEquals(TaskOutcome.UP_TO_DATE, build().task(":generateRelayKotlin")?.outcome)
+
+        // Opt-in: generated data classes carry @Immutable, and toggling
+        // the property re-runs codegen (declared @Input).
+        buildFile("composeImmutable.set(true)")
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            build().task(":generateRelayKotlin")?.outcome,
+            "enabling composeImmutable must re-run codegen (declared @Input)",
+        )
+        assertTrue(
+            outFile.readText().contains(
+                "@androidx.compose.runtime.Immutable data class UserRow_user_Data",
+            ),
+            outFile.readText(),
+        )
+
+        // Explicitly disabling removes the annotation again.
+        buildFile("composeImmutable.set(false)")
+        assertEquals(TaskOutcome.SUCCESS, build().task(":generateRelayKotlin")?.outcome)
+        assertFalse(outFile.readText().contains("Immutable"), outFile.readText())
+    }
+
+    /**
      * Loop5 L5-9: both plugin tasks are configuration-cache compatible —
      * no Project access at execution time (compiler working directory is
      * a convention, not a `project.projectDir` fallback), the onlyIf
@@ -859,5 +928,247 @@ class RelayGradlePluginTest {
         assertEquals(TaskOutcome.SUCCESS, evaluatedResult.task(":generateRelayKotlin")?.outcome)
         assertTrue(marker.exists(), "relay.config.js not executed after opt-in")
         assertTrue(generated.readText().contains("val status: Status"))
+    }
+
+    // ---- loop8 regressions ---------------------------------------------
+
+    private fun writeMinimalArtifact(projectDir: File) {
+        val generatedDir = File(projectDir, "__generated__").apply { mkdirs() }
+        File(generatedDir, "UserRow_user.graphql.js").writeText(
+            """
+            "use strict";
+            var node = {
+              "kind": "Fragment",
+              "name": "UserRow_user",
+              "type": "User",
+              "argumentDefinitions": [],
+              "selections": [
+                { "kind": "ScalarField", "name": "id", "alias": null, "args": null, "storageKey": null }
+              ]
+            };
+            module.exports = node;
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun missingConfiguredSchemaFailsFast(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "schema-app"""")
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins { id("io.relaykotlin") }
+            relay {
+                packageName.set("com.schema.relay")
+                schemaFile.set(layout.projectDirectory.file("typo-schema.graphql"))
+                runRelayCompiler.set(false)
+            }
+            """.trimIndent(),
+        )
+        writeMinimalArtifact(projectDir)
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin")
+            .buildAndFail()
+        assertTrue(result.output.contains("relay.schemaFile does not exist"), result.output)
+        assertTrue(result.output.contains("typo-schema.graphql"), result.output)
+    }
+
+    @Test
+    fun invalidPackageNameFailsFast(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "pkg-app"""")
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins { id("io.relaykotlin") }
+            relay {
+                packageName.set("../outside")
+                runRelayCompiler.set(false)
+            }
+            """.trimIndent(),
+        )
+        writeMinimalArtifact(projectDir)
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin")
+            .buildAndFail()
+        assertTrue(
+            result.output.contains("not a valid Kotlin package name"),
+            result.output,
+        )
+        assertFalse(File(projectDir, "outside").exists())
+    }
+
+    @Test
+    fun compilerFailurePreservesCommittedArtifacts(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "preserve-app"""")
+        writeMinimalArtifact(projectDir)
+        val committed = File(projectDir, "__generated__/UserRow_user.graphql.js")
+        val committedText = committed.readText()
+        // Fake compiler that writes a partial artifact and then fails.
+        val fakeCompiler = File(projectDir, "fake-relay-compiler.sh")
+        fakeCompiler.writeText(
+            "#!/bin/sh\n" +
+                "mkdir -p __generated__\n" +
+                "echo partial > __generated__/Partial_query.graphql.js\n" +
+                "echo 'relay-compiler exploded' >&2\n" +
+                "exit 1\n",
+        )
+        fakeCompiler.setExecutable(true)
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins { id("io.relaykotlin") }
+            relay {
+                packageName.set("com.preserve.relay")
+                compilerCommand.set(listOf("./fake-relay-compiler.sh"))
+            }
+            """.trimIndent(),
+        )
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin")
+            .buildAndFail()
+        assertTrue(result.output.contains("relay-compiler exploded"), result.output)
+        // Previous artifacts restored exactly; partial output removed.
+        assertEquals(committedText, committed.readText())
+        assertFalse(File(projectDir, "__generated__/Partial_query.graphql.js").exists())
+    }
+
+    @Test
+    fun scalarTypesTypoWarns(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "scalar-app"""")
+        File(projectDir, "schema.graphql").writeText(
+            "scalar DateTime\ntype User { id: ID! createdAt: DateTime }\n",
+        )
+        File(projectDir, "build.gradle.kts").writeText(
+            """
+            plugins { id("io.relaykotlin") }
+            relay {
+                packageName.set("com.scalar.relay")
+                schemaFile.set(layout.projectDirectory.file("schema.graphql"))
+                scalarTypes.put("DateTiem", "java.time.Instant")
+                runRelayCompiler.set(false)
+            }
+            """.trimIndent(),
+        )
+        writeMinimalArtifact(projectDir)
+        val result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("generateRelayKotlin")
+            .build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":generateRelayKotlin")?.outcome)
+        assertTrue(result.output.contains("DateTiem"), result.output)
+        assertTrue(result.output.contains("Check for a typo"), result.output)
+    }
+
+    /**
+     * Source-set wiring (loop8): the plugin has no compile dependency
+     * on the Kotlin Gradle plugin, so wiring is reflective. A fake
+     * `org.jetbrains.kotlin.jvm` plugin (buildSrc) stands in for KGP:
+     * it registers a `kotlin` extension whose `main` source set has a
+     * `kotlin` SourceDirectorySet, exactly the reflective surface the
+     * plugin uses. Verifies both the happy path (generated dir wired)
+     * and the failure path (missing source set warns instead of being
+     * silently swallowed).
+     */
+    @Test
+    fun kotlinSourceSetWiringAndFailureWarning(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "wiring-app"""")
+        val buildSrc = File(projectDir, "buildSrc").apply { mkdirs() }
+        File(buildSrc, "build.gradle").writeText(
+            """
+            plugins { id 'groovy' }
+            dependencies { implementation gradleApi() }
+            """.trimIndent(),
+        )
+        val groovyDir = File(buildSrc, "src/main/groovy/fake").apply { mkdirs() }
+        File(groovyDir, "FakeKotlinPlugin.groovy").writeText(
+            """
+            package fake
+            import org.gradle.api.NamedDomainObjectContainer
+            import org.gradle.api.Plugin
+            import org.gradle.api.Project
+            import org.gradle.api.file.SourceDirectorySet
+
+            class FakeSourceSet {
+                String name
+                SourceDirectorySet kotlin
+                FakeSourceSet(String name, SourceDirectorySet kotlin) {
+                    this.name = name
+                    this.kotlin = kotlin
+                }
+            }
+
+            class FakeKotlinExtension {
+                NamedDomainObjectContainer<FakeSourceSet> sourceSets
+                FakeKotlinExtension(NamedDomainObjectContainer<FakeSourceSet> sourceSets) {
+                    this.sourceSets = sourceSets
+                }
+            }
+
+            class FakeKotlinPlugin implements Plugin<Project> {
+                void apply(Project project) {
+                    def container = project.container(FakeSourceSet) { String name ->
+                        new FakeSourceSet(name, project.objects.sourceDirectorySet(name, name))
+                    }
+                    if (!project.hasProperty('fakeNoMain')) {
+                        container.create('main')
+                    }
+                    project.extensions.add('kotlin', new FakeKotlinExtension(container))
+                }
+            }
+            """.trimIndent(),
+        )
+        val descriptorDir = File(
+            buildSrc, "src/main/resources/META-INF/gradle-plugins",
+        ).apply { mkdirs() }
+        File(descriptorDir, "org.jetbrains.kotlin.jvm.properties").writeText(
+            "implementation-class=fake.FakeKotlinPlugin\n",
+        )
+        File(projectDir, "build.gradle").writeText(
+            """
+            plugins {
+                id 'io.relaykotlin'
+                id 'org.jetbrains.kotlin.jvm'
+            }
+            relay {
+                packageName.set('com.wiring.relay')
+                runRelayCompiler.set(false)
+            }
+            tasks.register('printSrcDirs') {
+                doLast {
+                    println 'SRCDIRS=' + extensions.getByName('kotlin')
+                        .sourceSets.getByName('main').kotlin.srcDirs
+                }
+            }
+            """.trimIndent(),
+        )
+        writeMinimalArtifact(projectDir)
+
+        val wired = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("printSrcDirs")
+            .build()
+        assertTrue(
+            wired.output.contains("generated/source/relay/kotlin"),
+            wired.output,
+        )
+        assertFalse(
+            wired.output.contains("could not add the generated sources"),
+            wired.output,
+        )
+
+        val broken = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("help", "-PfakeNoMain")
+            .build()
+        assertTrue(
+            broken.output.contains("could not add the generated sources"),
+            broken.output,
+        )
     }
 }

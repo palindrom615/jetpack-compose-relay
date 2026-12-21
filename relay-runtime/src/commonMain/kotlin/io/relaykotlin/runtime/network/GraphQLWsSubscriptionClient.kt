@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -28,8 +29,32 @@ import kotlin.random.Random
 
 public interface WebSocketSession {
     public val incoming: Flow<String>
+
+    /**
+     * Sends one text frame. [GraphQLWsSubscriptionClient] serializes
+     * its own sends per socket (loop8), so implementations never see
+     * concurrent `send` calls from the client; direct users sharing a
+     * session between coroutines must serialize themselves unless the
+     * implementation documents otherwise (the JDK connector does).
+     * [close] may race a `send`.
+     */
     public suspend fun send(text: String)
     public suspend fun close()
+}
+
+/**
+ * Per-socket send serializer (loop8): subscribe frames (collector
+ * coroutines), `complete` frames (unregister), `pong` replies and
+ * APQ re-subscribes (collect loop), and keep-alive `ping`s otherwise
+ * race into the connector — `java.net.http.WebSocket.sendText`
+ * throws IllegalStateException on a concurrent send, which killed
+ * the socket. Every client send goes through one of these.
+ */
+private class SerializedSender(val session: WebSocketSession) {
+    private val mutex = Mutex()
+    suspend fun send(text: String) {
+        mutex.withLock { session.send(text) }
+    }
 }
 
 public fun interface WebSocketConnector {
@@ -162,6 +187,9 @@ public class GraphQLWsSubscriptionClient(
         val channel = Channel<GraphQLResponse>(Channel.UNLIMITED)
         var subscribedOnSocket = false
 
+        /** A `next` frame was delivered; an APQ miss after data must not re-subscribe. */
+        var receivedNext = false
+
         /** APQ: this socket's subscribe already carries the query text. */
         var apqSentWithText = false
     }
@@ -171,6 +199,7 @@ public class GraphQLWsSubscriptionClient(
     private var nextOpId = 1
     private var connectionJob: Job? = null
     private var session: WebSocketSession? = null
+    private var sessionSender: SerializedSender? = null
     private var acked = false
     private var closed = false
 
@@ -207,6 +236,7 @@ public class GraphQLWsSubscriptionClient(
             ops.clear()
             connectionJob = null
             session = null
+            sessionSender = null
             acked = false
             snapshot
         }
@@ -222,38 +252,43 @@ public class GraphQLWsSubscriptionClient(
     }
 
     private suspend fun subscribeIfAcked(op: Op) {
-        val sess = mutex.withLock {
+        val sender = mutex.withLock {
             if (acked && !op.subscribedOnSocket && ops.containsKey(op.id)) {
                 op.subscribedOnSocket = true
-                session
+                sessionSender
             } else {
                 null
             }
         } ?: return
-        runCatching { sess.send(subscribeFrame(op)) }
+        runCatching { sender.send(subscribeFrame(op)) }
             .onFailure {
                 // Socket is dying; the loop will reconnect and resubscribe.
-                mutex.withLock { op.subscribedOnSocket = false }
+                // Only clear the flag if this socket is still current: a
+                // reconnect may already have re-subscribed the op.
+                mutex.withLock {
+                    if (sessionSender === sender) op.subscribedOnSocket = false
+                }
             }
     }
 
     private suspend fun unregister(op: Op) {
-        var sessToComplete: WebSocketSession? = null
+        var senderToComplete: SerializedSender? = null
         var sessToClose: WebSocketSession? = null
         var jobToCancel: Job? = null
         mutex.withLock {
             val removed = ops.remove(op.id) != null
-            if (removed && op.subscribedOnSocket && acked) sessToComplete = session
+            if (removed && op.subscribedOnSocket && acked) senderToComplete = sessionSender
             if (ops.isEmpty()) {
                 sessToClose = session
                 jobToCancel = connectionJob
                 session = null
+                sessionSender = null
                 connectionJob = null
                 acked = false
             }
         }
-        if (sessToComplete != null && sessToClose == null) {
-            runCatching { sessToComplete!!.send("""{"id":"${op.id}","type":"complete"}""") }
+        if (senderToComplete != null && sessToClose == null) {
+            runCatching { senderToComplete!!.send("""{"id":"${op.id}","type":"complete"}""") }
         }
         if (sessToClose != null) {
             jobToCancel?.cancel()
@@ -272,57 +307,91 @@ public class GraphQLWsSubscriptionClient(
     }
 
     /**
-     * True when an operation `error` frame payload is an APQ
-     * `PersistedQueryNotFound` miss (message or extensions code in
-     * the raw payload slice).
+     * True when an operation `error` frame payload is exactly an APQ
+     * `PersistedQueryNotFound` miss (loop8): every error in the array
+     * has that exact message or the `PERSISTED_QUERY_NOT_FOUND`
+     * extensions code. A substring match (previous behavior) also
+     * fired on unrelated errors merely mentioning the string, and
+     * re-subscribing then could re-execute an operation that had
+     * already run. Callers additionally require that no `next` frame
+     * was delivered for the operation.
      */
-    private fun isApqMiss(payloadJson: String?): Boolean =
-        payloadJson != null &&
-            (payloadJson.contains("PersistedQueryNotFound") ||
-                payloadJson.contains("PERSISTED_QUERY_NOT_FOUND"))
+    private fun isApqMiss(payloadJson: String?): Boolean {
+        if (payloadJson == null) return false
+        val errors = runCatching {
+            GraphQLJsonCodec.decodeResponse("{\"errors\":$payloadJson}").errors
+        }.getOrNull() ?: return false
+        return errors.isNotEmpty() && errors.all { error ->
+            error.message == "PersistedQueryNotFound" ||
+                error.extensions?.get("code") == "PERSISTED_QUERY_NOT_FOUND"
+        }
+    }
 
     /** Per-socket health signals for the reconnect-reset rule (L5-12). */
     private class SocketOutcome {
         var ackedAtMs: Long? = null
         var receivedOperationFrame: Boolean = false
+        var session: WebSocketSession? = null
     }
 
     private suspend fun connectionLoop() {
+        val selfJob = currentCoroutineContext()[Job]
         var attempt = 0
         while (true) {
-            if (mutex.withLock { ops.isEmpty() || closed }) return
+            // Loop-exit decisions and clearing connectionJob happen in
+            // the same mutex section (loop8): subscribe() registers and
+            // calls ensureConnectionLocked() under the same mutex, so a
+            // subscription either lands before the decision (and is
+            // seen in ops) or after it (and sees connectionJob == null,
+            // starting a fresh loop). Previously an op registered just
+            // after the exit check saw the still-active job, started
+            // nothing, and hung forever when this loop returned.
+            val shouldRun = mutex.withLock {
+                if (ops.isEmpty() || closed) {
+                    if (connectionJob === selfJob) connectionJob = null
+                    session = null
+                    sessionSender = null
+                    acked = false
+                    false
+                } else {
+                    true
+                }
+            }
+            if (!shouldRun) return
             var failure: Throwable? = null
             val outcome = SocketOutcome()
             try {
                 runSocket(outcome)
             } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    mutex.withLock {
+                        if (connectionJob === selfJob) {
+                            connectionJob = null
+                            session = null
+                            sessionSender = null
+                            acked = false
+                        }
+                    }
+                }
                 throw e
             } catch (e: Throwable) {
                 failure = e
             }
-            // Socket ended (cleanly or not). Nothing left to serve -> done.
+            // Socket ended (cleanly or not). Nothing left to serve -> done,
+            // decided atomically with clearing connectionJob (see above).
             val remaining = mutex.withLock {
-                session = null
+                if (session === outcome.session) {
+                    session = null
+                    sessionSender = null
+                }
                 acked = false
                 ops.values.forEach { it.subscribedOnSocket = false; it.apqSentWithText = false }
-                if (closed) emptyList() else ops.values.toList()
+                val rest = if (closed) emptyList() else ops.values.toList()
+                if (rest.isEmpty() && connectionJob === selfJob) connectionJob = null
+                rest
             }
             if (remaining.isEmpty()) return
             val closeCode = (failure as? WebSocketClosedException)?.code
-            if (closeCode != null && closeCode in fatalCloseCodes) {
-                // 4401/4403: retrying with the same credentials cannot
-                // succeed; fail fast instead of burning reconnects.
-                val error = GraphQLWsConnectionException(
-                    "GraphQL-WS connection closed by peer with fatal code $closeCode" +
-                        ((failure as WebSocketClosedException).reason?.let { ": $it" } ?: "") +
-                        "; not reconnecting",
-                    failure,
-                    closeCode,
-                )
-                mutex.withLock { ops.clear() }
-                remaining.forEach { it.channel.close(error) }
-                return
-            }
             // Reset the attempt counter only for a healthy connection:
             // acked and (lived long enough or delivered a frame). An
             // ack-then-immediate-drop loop therefore still exhausts
@@ -333,16 +402,41 @@ public class GraphQLWsSubscriptionClient(
                     currentTimeMillis() - ackedAtMs >= minConnectionLifetimeMs)
             if (healthy) attempt = 0
             attempt++
-            if (attempt > maxReconnectAttempts) {
-                val error = GraphQLWsConnectionException(
-                    "GraphQL-WS connection lost and reconnect attempts exhausted " +
-                        "($maxReconnectAttempts)",
-                    failure,
-                    closeCode,
-                )
-                mutex.withLock { ops.clear() }
-                remaining.forEach { it.channel.close(error) }
-                return
+            val terminalError: GraphQLWsConnectionException? = when {
+                closeCode != null && closeCode in fatalCloseCodes ->
+                    // 4401/4403: retrying with the same credentials cannot
+                    // succeed; fail fast instead of burning reconnects.
+                    GraphQLWsConnectionException(
+                        "GraphQL-WS connection closed by peer with fatal code $closeCode" +
+                            ((failure as WebSocketClosedException).reason?.let { ": $it" } ?: "") +
+                            "; not reconnecting",
+                        failure,
+                        closeCode,
+                    )
+                attempt > maxReconnectAttempts ->
+                    GraphQLWsConnectionException(
+                        "GraphQL-WS connection lost and reconnect attempts exhausted " +
+                            "($maxReconnectAttempts)",
+                        failure,
+                        closeCode,
+                    )
+                else -> null
+            }
+            if (terminalError != null) {
+                // Fail only the ops that were active on the dead socket.
+                // An op registered after the snapshot is a fresh request:
+                // it gets a fresh loop (attempt reset) instead of being
+                // cleared with the old ops and hanging / failing unseen.
+                val exit = mutex.withLock {
+                    remaining.forEach { ops.remove(it.id) }
+                    val done = ops.isEmpty() || closed
+                    if (done && connectionJob === selfJob) connectionJob = null
+                    done
+                }
+                remaining.forEach { it.channel.close(terminalError) }
+                if (exit) return
+                attempt = 0
+                continue
             }
             delay(backoffMs(attempt))
         }
@@ -365,7 +459,24 @@ public class GraphQLWsSubscriptionClient(
             mapOf("Sec-WebSocket-Protocol" to "graphql-transport-ws") + headers +
                 (headerProvider?.invoke() ?: emptyMap()),
         )
-        mutex.withLock { session = sess; acked = false }
+        outcome.session = sess
+        val sender = SerializedSender(sess)
+        val publish = mutex.withLock {
+            if (closed || ops.isEmpty()) {
+                false
+            } else {
+                session = sess
+                sessionSender = sender
+                acked = false
+                true
+            }
+        }
+        if (!publish) {
+            // Last op unregistered (or client closed) while connecting:
+            // do not publish a socket nobody owns.
+            runCatching { sess.close() }
+            return
+        }
         try {
             val params = connectionParams + (connectionParamsProvider?.invoke() ?: emptyMap())
             val initFrame = if (params.isEmpty()) {
@@ -377,7 +488,7 @@ public class GraphQLWsSubscriptionClient(
                 )
                 """{"type":"connection_init","payload":$payload}"""
             }
-            sess.send(initFrame)
+            sender.send(initFrame)
 
             var ackSeen = false
             val ackSignal = CompletableDeferred<Unit>()
@@ -404,13 +515,13 @@ public class GraphQLWsSubscriptionClient(
                                             ops.values.filter { !it.subscribedOnSocket }
                                                 .onEach { it.subscribedOnSocket = true }
                                         }
-                                        pending.forEach { sess.send(subscribeFrame(it)) }
+                                        pending.forEach { sender.send(subscribeFrame(it)) }
                                         ackSignal.complete(Unit)
                                     }
                                 }
                                 "ping" -> {
                                     val payload = parsed.payloadJson
-                                    sess.send(
+                                    sender.send(
                                         if (payload != null) {
                                             """{"type":"pong","payload":$payload}"""
                                         } else {
@@ -426,6 +537,7 @@ public class GraphQLWsSubscriptionClient(
                                     if (op != null && payloadJson != null &&
                                         payloadJson.startsWith("{")
                                     ) {
+                                        op.receivedNext = true
                                         op.channel.trySend(
                                             GraphQLResponse(rawJson = payloadJson),
                                         )
@@ -443,7 +555,7 @@ public class GraphQLWsSubscriptionClient(
                                         // instead of failing the op.
                                         val apqRetry = mutex.withLock {
                                             if (persistedQueryMode == PersistedQueryMode.APQ &&
-                                                !op.apqSentWithText &&
+                                                !op.apqSentWithText && !op.receivedNext &&
                                                 op.params.text != null &&
                                                 isApqMiss(parsed.payloadJson) &&
                                                 ops.containsKey(op.id)
@@ -455,7 +567,7 @@ public class GraphQLWsSubscriptionClient(
                                             }
                                         }
                                         if (apqRetry) {
-                                            sess.send(subscribeFrame(op))
+                                            sender.send(subscribeFrame(op))
                                         } else {
                                             mutex.withLock { ops.remove(op.id) }
                                             op.channel.close(
@@ -526,7 +638,7 @@ public class GraphQLWsSubscriptionClient(
                             delay(keepAlivePingIntervalMs)
                             val signal = CompletableDeferred<Unit>()
                             pongSignal.current = signal
-                            sess.send("""{"type":"ping"}""")
+                            sender.send("""{"type":"ping"}""")
                             if (pongTimeoutMs > 0) {
                                 val ponged = withTimeoutOrNull(pongTimeoutMs) {
                                     signal.await()

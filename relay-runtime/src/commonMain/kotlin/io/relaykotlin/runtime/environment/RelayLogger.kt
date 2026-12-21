@@ -49,6 +49,17 @@ public sealed interface RelayLogEvent {
 
     /** `@required(action: LOG)` null field; [fieldPath] is response-key path from the fragment root. */
     public data class MissingRequiredField(val fieldPath: String, val owner: String) : RelayLogEvent
+
+    /**
+     * A store-internal callback failed and was isolated so it could not
+     * break publishing or other subscribers (loop8): a subscriber
+     * re-read/callback throwing during notification, or a GC scheduler
+     * throwing when handed a task. [context] names the failing stage
+     * (`"subscriber-read"`, `"subscriber-callback"`, `"gc-schedule"`).
+     * The store state change itself was still applied; without a logger
+     * these failures are swallowed after isolation.
+     */
+    public data class StoreError(val error: Throwable, val context: String) : RelayLogEvent
 }
 
 public fun interface RelayLogger {

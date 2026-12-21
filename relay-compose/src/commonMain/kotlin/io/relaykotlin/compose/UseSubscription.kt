@@ -27,6 +27,10 @@ import kotlinx.coroutines.launch
  * under opt-in [GraphQLErrorPolicy.THROW] it terminates via [onError]
  * instead (partial data is still published to the store first).
  * Errors without data terminate via [onError] either way.
+ * An exception thrown by [updater]/[onNext] themselves is a
+ * programming error, not a subscription failure (loop8): it is not
+ * routed to [onError] (and [onCompleted] does not fire); it
+ * propagates as uncaught and terminates the subscription.
  */
 @Composable
 public fun <TData> useSubscription(
@@ -45,17 +49,20 @@ public fun <TData> useSubscription(
     val currentOnCompleted by rememberUpdatedState(onCompleted)
 
     DisposableEffect(environment, subscription, variables) {
-        val job = scope.launch {
+        val job = scope.supervisorChildScope().launch {
             var failed = false
+            // Loop8: user-callback exceptions must not pollute the
+            // onError channel (see KDoc).
+            val callbackGuard = CallbackGuard()
             try {
                 environment.executeSubscription(
                     request = subscription.request,
                     variables = variables,
                     updater = { proxy, raw ->
-                        currentUpdater?.invoke(
-                            proxy,
-                            raw?.let { subscription.parseData(it) },
-                        )
+                        val parsed = raw?.let { subscription.parseData(it) }
+                        callbackGuard.invoke {
+                            currentUpdater?.invoke(proxy, parsed)
+                        }
                     },
                 ).collect { response ->
                     val data = response.data
@@ -68,12 +75,16 @@ public fun <TData> useSubscription(
                         (response.errors.isNullOrEmpty() ||
                             environment.graphQLErrorPolicy == GraphQLErrorPolicy.DELIVER)
                     ) {
-                        currentOnNext?.invoke(subscription.parseData(data))
+                        val parsed = subscription.parseData(data)
+                        callbackGuard.invoke {
+                            currentOnNext?.invoke(parsed)
+                        }
                     }
                 }
             } catch (t: kotlinx.coroutines.CancellationException) {
                 throw t
             } catch (t: Throwable) {
+                if (callbackGuard.isOwnFailure(t)) throw t
                 failed = true
                 currentOnError?.invoke(t)
             }

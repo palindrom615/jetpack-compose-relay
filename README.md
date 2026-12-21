@@ -26,7 +26,7 @@ flowchart LR
 | `:relay-compiler-adapter` | Invokes the official Meta `relay-compiler` (pinned 21.0.1), parses its JS/TS/JSON artifacts + GraphQL SDL schemas, and generates type-safe Kotlin models with compile-time Data Masking (`FragmentRef`) |
 | `:relay-gradle-plugin` | Gradle plugin (`id("io.relaykotlin")`) with `@CacheableTask` (`generateRelayKotlin`) and automatic Kotlin source-set wiring |
 | `:relay-network-okhttp` | OkHttp-backed `HttpTransport` for JVM/Android |
-| `:sample-app` | Executable JVM Compose sample demonstrating `useLazyLoadQuery`, `useFragment`, and optimistic `useMutation` (no Android target yet) |
+| `:sample-app` | Executable Compose sample (JVM + Android targets) demonstrating `useLazyLoadQuery`, `useFragment`, and optimistic `useMutation` |
 | `:benchmarks` | JVM benchmark suite compared against Node `relay-runtime` (not published; see `benchmarks/results.md`) |
 
 Seven modules are included by default (`settings.gradle.kts`); an eighth, `:android-benchmark`, is opt-in via `RELAY_ANDROID_BENCHMARK=1` and needs an Android SDK/device.
@@ -37,9 +37,14 @@ Seven modules are included by default (`settings.gradle.kts`); an eighth, `:andr
 
 ### 1. Apply the Gradle Plugin
 
+The plugin is published to Maven Central, so `settings.gradle.kts`
+needs `mavenCentral()` in `pluginManagement` repositories (see
+[Getting Started](docs/getting-started.md)). Requires Gradle 9.x on
+JDK 17+.
+
 ```kotlin
 plugins {
-    id("io.relaykotlin")
+    id("io.relaykotlin") version "0.2.0"
 }
 
 relay {
@@ -55,6 +60,8 @@ relay {
     // Set runRelayCompiler.set(false) only for pre-generated artifacts,
     // and compilerCommand to a project-local binary when you pin
     // relay-compiler in your own package.json.
+    // composeImmutable.set(true) annotates generated data classes with
+    // @androidx.compose.runtime.Immutable (opt-in; default false).
 }
 ```
 
@@ -173,7 +180,7 @@ Measured numbers (dedicated Mac OS X aarch64 hardware, OpenJDK 27 vs Node v24.22
 - **Streaming JSON normalization (production default)**: raw response text from the built-in HTTP/multipart/batch/graphql-ws paths is carried undecoded (`GraphQLResponse.rawJson`) and streamed by `StreamingJsonNormalizer` directly into `RecordSource`, bypassing kotlinx.serialization's intermediate `JsonObject`/`JsonArray` tree (1,000-record decode+normalize allocation 3.19 MiB vs 5.02 MiB for the tree path in the pre-L4-1 recording in `benchmarks/results.md`; see its measurement-point note — post-L4-1 dedicated re-measurement pending). Envelope fields (`errors`/`incremental`/`hasNext`/`extensions`) and the `data` Map materialize lazily; `RelayEnvironment(useStreamingJsonNormalization = false)` falls back to tree decoding, and already-decoded Map/JsonElement payloads from custom networks keep their existing paths.
 - **Sparse-delta `OverlayRecordSource`**: optimistic updates, `commitUpdate`, and incoming normalizations write only changed records into a delta overlay instead of copying the whole store. This avoids full-store copies; it is not literally zero-copy (changed records and delta maps are allocated, and commits merge deltas back).
 - **Inverted-index notifications**: `RelayStore` indexes subscriptions by `seenRecords`, so notification work scales with the subscriptions affected by changed records rather than all subscribers. Lookup is hash-indexed, not a guaranteed O(1) bound.
-- **Structural sharing (`recycleNodesInto`) + Compose `@Immutable`/`@Stable`**: unchanged subtrees preserve reference identity (`===`), enabling Compose to skip recomposing untouched child Composables.
+- **Structural sharing (`recycleNodesInto`) + Compose stability**: unchanged subtrees preserve reference identity (`===`), and the Compose result types (`QueryResult`, `PaginationResult`, `MutationResult`, `QueryLoader`, `RefetchableResult`) are `@Immutable`/`@Stable`, enabling Compose to skip recomposing untouched child Composables. Generated operation/fragment `Data` classes are annotated `@Immutable` only on opt-in (`relay.composeImmutable.set(true)` in Gradle, `--compose-immutable` in the adapter CLI; default off so generated sources carry no Compose dependency), so without it a child taking generated data directly is skippable only via structural-sharing identity, not by type stability.
 - **Background normalization**: response normalization runs on `Dispatchers.Default`. `RelayStore` mutations/lookups are guarded by a reentrant `StoreLock`; this makes store operations safe to call concurrently, but user callbacks (updaters, handlers, logger) still run under the documented threading rules and must not block.
 
 ## Known deviations from React Relay
@@ -186,13 +193,14 @@ Deliberate or platform-driven differences from React Relay v21.0.1 (see `docs/pa
 - **Custom scalars**: `ScalarCodecRegistry` supports typed runtime decode and persistence round-tripping; codegen maps custom scalars to `Any` unless configured via `relay.scalarTypes` (e.g. `DateTime` -> `java.time.Instant`, also CLI `--scalar-type`), which types generated fields/variables/inputs with String-wire decoding for well-known types and `toString()` variable encoding. See docs/relay-compiler.md.
 - **Semantic nullability / `@required`**: `@semanticNonNull` SDL levels are honored only under a query/fragment `@throwOnFieldError`, like relay-compiler typegen; a semantic null with no field error throws in generated `parseData` instead of passing through as a null in a non-null-typed property (Kotlin cannot hold it). `@required(action: LOG)` logs `RelayLogEvent.MissingRequiredField` through the environment logger and nulls the parent; with no logger it nulls silently (no relay-runtime dev-mode configuration error). A field definition annotated `@throwOnFieldError` in SDL — ignored by relay-compiler, which defines the directive only on queries/fragments — is preserved as a Kotlin-side extension so the field throws on a stored error. See docs/relay-compiler.md.
 - **Android benchmarks**: `:sample-app` includes an Android target (`io.relaykotlin.sample`) verified for install/launch on an API 35 emulator, and `:android-benchmark` is wired in `.github/workflows/android-emulator.yml`; physical-device micro/macrobenchmark numbers are not yet recorded.
-- **Client edges**: object-returning Relay Resolvers (`ClientEdgeToServerObject` / `ClientEdgeToClientObject`, weak `@weak` and strong client types) traverse sub-selections and fragment spreads; missing server-edge targets surface as `Snapshot.missingClientEdges` and are fetched by `fetchQuery`/`loadQuery`/`useLazyLoadQuery`/fragment hooks or `RelayEnvironment.fetchMissingClientEdges` (`execute` does not fetch them, matching relay-runtime). Fragment hooks render partial data while an edge query is in flight instead of suspending, a fragment-only subscription on a weak record updates when its parent selection re-reads (no live-resolver memo record), and generated `ResolverData` model classes are limited to the fields each artifact selects on the model type (weak: selected docblock fields; strong: `id` + selected; server-edge target: the `{id}` reference). See [`docs/client-extensions-and-resolvers.md`](./docs/client-extensions-and-resolvers.md).
+- **Client edges**: object-returning Relay Resolvers (`ClientEdgeToServerObject` / `ClientEdgeToClientObject`, weak `@weak` and strong client types) traverse sub-selections and fragment spreads; missing server-edge targets surface as `Snapshot.missingClientEdges` and are fetched by `fetchQuery`/`loadQuery`/`useLazyLoadQuery`/fragment hooks or `RelayEnvironment.fetchMissingClientEdges` (`execute` does not fetch them, matching relay-runtime). In `useLazyLoadQuery`, a query missing only a client edge fetches just the edge query (no whole-query refetch under `STORE_OR_NETWORK`; `STORE_ONLY` fetches the edge but never the query itself, rendering `Loading` until it lands). Fragment hooks render partial data while an edge query is in flight instead of suspending, and a failed edge fetch retries a bounded number of times before throwing, clearing on the next trigger (ref/environment/missing-edge change or remount) instead of throwing permanently, a fragment-only subscription on a weak record updates when its parent selection re-reads (no live-resolver memo record), and generated `ResolverData` model classes are limited to the fields each artifact selects on the model type (weak: selected docblock fields; strong: `id` + selected; server-edge target: the `{id}` reference). See [`docs/client-extensions-and-resolvers.md`](./docs/client-extensions-and-resolvers.md).
 - **`explicitApi()`**: all 5 published modules (`relay-runtime`, `relay-compose`, `relay-compiler-adapter`, `relay-gradle-plugin`, `relay-network-okhttp`) enforce `explicitApi()` strict mode, and are additionally guarded by `kotlinx.validation` (`apiCheck`) and `docs/api-surface.txt` diff checks in CI.
 
 ## Versioning & Release Policy
 
 - Follows [Semantic Versioning](https://semver.org/). While in `0.x` (currently `0.2.0`), minor versions may include breaking API changes; public binary APIs across all 5 published modules (`relay-runtime`, `relay-compose`, `relay-compiler-adapter`, `relay-gradle-plugin`, `relay-network-okhttp`) are tracked via `apiCheck` (`.api` files) in CI.
-- Releases are published to Maven Central via `com.vanniktech.maven.publish` (`SonatypeHost.CENTRAL_PORTAL`) and `.github/workflows/release.yml`, with `publishToMavenLocal` dry-run verified on every CI build.
+- Releases are published to Maven Central via `com.vanniktech.maven.publish` (`SonatypeHost.CENTRAL_PORTAL`) and `.github/workflows/release.yml`, with `publishToMavenLocal` dry-run verified on every CI build, including the Gradle plugin marker artifact (`io.relaykotlin:io.relaykotlin.gradle.plugin`, checked by `tools/verify-plugin-marker.sh`).
+- Binary-compatibility-validator dumps cover the JVM and Android variants only; the iOS (klib) API surface is not yet dump-checked (`explicitApi()` still applies to the iOS sources). Enabling klib validation requires generating the dumps on macOS.
 
 ## Specifications
 

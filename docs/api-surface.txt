@@ -73,7 +73,7 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNe
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public data class HttpRetryPolicy(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/HttpGraphQLNetwork.kt:public object HttpGraphQLNetwork {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:public object MultipartIncrementalParser {
-relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:public class MultipartIncrementalStreamParser(boundary: String = "-") {
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/MultipartIncrementalParser.kt:public class MultipartIncrementalStreamParser(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public data class GraphQLError(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public data class IncrementalPending(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/network/Network.kt:public data class IncrementalCompleted(

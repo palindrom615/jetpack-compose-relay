@@ -264,6 +264,11 @@ public object GraphQLJsonCodec {
      * kotlinx.serialization path, including its exception type and
      * duplicate-key last-wins behavior.
      */
+    // NOTE: no nesting-depth pre-check here. The tree fallback is the
+    // documented escape hatch for payloads deeper than the streaming
+    // reader's limit (useStreamingJsonNormalization = false); capping
+    // it would remove that leniency. Snapshot restore, which has no
+    // such contract, is depth-checked in RelayStorePersistence.
     internal fun decodeResponseTree(jsonText: String): GraphQLResponse =
         decodeResponse(json.parseToJsonElement(jsonText).jsonObject)
 
@@ -585,7 +590,12 @@ public data class HttpRequestData(
         other is HttpRequestData && method == other.method && url == other.url &&
             headers == other.headers && body == other.body &&
             multipartContentType == other.multipartContentType &&
-            (multipartBody?.contentEquals(other.multipartBody ?: ByteArray(0)) ?: (other.multipartBody == null))
+            // Strict null-vs-empty (loop8): treating null as empty on
+            // one side only made equals asymmetric (empty == null but
+            // null != empty) with a mismatched hashCode.
+            ((multipartBody == null && other.multipartBody == null) ||
+                (multipartBody != null && other.multipartBody != null &&
+                    multipartBody.contentEquals(other.multipartBody)))
 
     override fun hashCode(): Int {
         var result = method.hashCode()
@@ -660,15 +670,29 @@ public fun interface HttpTransport {
     public suspend fun executeStreaming(request: HttpRequestData): HttpStreamingResponse? = null
 
     public suspend fun execute(request: HttpRequestData): HttpResponseData {
+        // Fail fast on methods this dispatch cannot honor (loop8):
+        // a PUT/DELETE was silently sent as POST before.
         val body = when {
-            request.method == "GET" -> get(request.url, request.headers)
-            request.multipartBody != null -> postMultipart(
-                request.url,
-                request.headers,
-                request.multipartContentType ?: "multipart/form-data",
-                request.multipartBody,
+            request.method.equals("GET", ignoreCase = true) ->
+                get(request.url, request.headers)
+            request.multipartBody != null -> {
+                require(request.method.equals("POST", ignoreCase = true)) {
+                    "Multipart upload requires POST, was ${request.method}; " +
+                        "override execute() for other methods"
+                }
+                postMultipart(
+                    request.url,
+                    request.headers,
+                    request.multipartContentType ?: "multipart/form-data",
+                    request.multipartBody,
+                )
+            }
+            request.method.equals("POST", ignoreCase = true) ->
+                post(request.url, request.headers, request.body.orEmpty())
+            else -> throw UnsupportedOperationException(
+                "This HttpTransport does not support ${request.method}; " +
+                    "override execute() to send it",
             )
-            else -> post(request.url, request.headers, request.body.orEmpty())
         }
         return HttpResponseData(status = null, headers = emptyMap(), body = body)
     }
@@ -747,7 +771,13 @@ public data class HttpRetryPolicy(
             .firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }
             ?.value?.firstOrNull()?.trim() ?: return null
         value.toLongOrNull()?.let { seconds ->
-            return if (seconds <= 0) 0 else seconds * 1_000
+            // Saturate instead of overflowing (loop8): a huge
+            // Retry-After wrapped to a negative delay before.
+            return when {
+                seconds <= 0 -> 0
+                seconds > Long.MAX_VALUE / 1_000 -> Long.MAX_VALUE
+                else -> seconds * 1_000
+            }
         }
         // IMF-fixdate, e.g. "Wed, 21 Oct 2015 07:28:00 GMT".
         val epochMs = parseHttpDateMs(value) ?: return null
@@ -955,9 +985,31 @@ private class HttpExecutor(
     private suspend fun mergedHeaders(
         extra: Map<String, String> = emptyMap(),
         providerOverride: Map<String, String>? = null,
-    ): Map<String, String> =
-        mapOf("Content-Type" to "application/json") + staticHeaders + extra +
-            (providerOverride ?: headerProvider?.invoke() ?: emptyMap())
+    ): Map<String, String> {
+        // Case-insensitive merge, later source wins (loop8): plain map
+        // `+` kept both "Content-Type" and a user's "content-type",
+        // and transports then picked one unpredictably (breaking
+        // multipart boundaries and Accept negotiation).
+        val merged = LinkedHashMap<String, String>()
+        fun putAll(source: Map<String, String>) {
+            for ((name, value) in source) {
+                val existing = merged.keys.firstOrNull { it.equals(name, ignoreCase = true) }
+                if (existing != null && existing != name) merged.remove(existing)
+                merged[name] = value
+            }
+        }
+        putAll(mapOf("Content-Type" to "application/json"))
+        putAll(staticHeaders)
+        putAll(extra)
+        putAll(providerOverride ?: headerProvider?.invoke() ?: emptyMap())
+        return merged
+    }
+
+    /** [headers] without [name], under any casing. */
+    private fun withoutHeader(
+        headers: Map<String, String>,
+        name: String,
+    ): Map<String, String> = headers.filterKeys { !it.equals(name, ignoreCase = true) }
 
     suspend fun execute(
         params: RequestParameters,
@@ -1046,14 +1098,22 @@ private class HttpExecutor(
                     persistedQueryMode,
                     includeQueryText,
                 )
-                val mapJson = uploads.mapIndexed { index, (path, _) ->
-                    "\"$index\":[\"$path\"]"
-                }.joinToString(",", "{", "}")
+                // Proper JSON encoding (loop8): variable names in the
+                // path may contain quotes/backslashes, which raw string
+                // assembly emitted unescaped, corrupting the map part.
+                val mapJson = Json.encodeToString(
+                    JsonObject.serializer(),
+                    JsonObject(
+                        uploads.mapIndexed { index, (path, _) ->
+                            index.toString() to JsonArray(listOf(JsonPrimitive(path)))
+                        }.toMap(),
+                    ),
+                )
                 val boundary = "----RelayKotlinBoundary${Random.nextLong().toString(16)}"
                 HttpRequestData(
                     method = "POST",
                     url = url,
-                    headers = headers - "Content-Type",
+                    headers = withoutHeader(headers, "Content-Type"),
                     multipartContentType = "multipart/form-data; boundary=$boundary",
                     multipartBody = buildMultipartBody(boundary, operations, mapJson, uploads.map { it.second }),
                 )
@@ -1068,7 +1128,7 @@ private class HttpExecutor(
                         persistedQueryMode,
                         includeQueryText,
                     ),
-                    headers = headers - "Content-Type",
+                    headers = withoutHeader(headers, "Content-Type"),
                 )
             }
             else -> HttpRequestData(
@@ -1362,14 +1422,23 @@ private class HttpExecutor(
             .withHttpMetadata(raw.status, raw.headers)
     }
 
-    private fun isPersistedQueryNotFound(response: GraphQLResponse): Boolean =
-        // A payload the streaming envelope scan rejects (duplicate
-        // "data", over-deep nesting) is not an APQ miss; leave it for
-        // the environment, whose streaming/tree-fallback policy decides.
-        runCatching { response.errors }.getOrNull()?.any { error ->
-            error.message.contains("PersistedQueryNotFound") ||
+    private fun isPersistedQueryNotFound(response: GraphQLResponse): Boolean {
+        // Exact APQ miss only (loop8): every error is the
+        // PersistedQueryNotFound error (exact message or extensions
+        // code) and no data came back. A substring match, or a miss
+        // alongside partial data / other errors, means the operation
+        // may already have executed — re-sending it (a mutation above
+        // all) could execute it twice. A payload the streaming
+        // envelope scan rejects (duplicate "data", over-deep nesting)
+        // is not an APQ miss; leave it for the environment, whose
+        // streaming/tree-fallback policy decides.
+        if (runCatching { response.hasData }.getOrDefault(true)) return false
+        val errors = runCatching { response.errors }.getOrNull() ?: return false
+        return errors.isNotEmpty() && errors.all { error ->
+            error.message == "PersistedQueryNotFound" ||
                 error.extensions?.get("code") == "PERSISTED_QUERY_NOT_FOUND"
-        } ?: false
+        }
+    }
 
     /** Returns [value] with uploads replaced by null; records their variable paths. */
     private fun extractUploads(
@@ -1472,7 +1541,12 @@ private class QueryBatcher(
                 }
             }
         }
-        flushNow?.let { flush(it) }
+        // Flush in the batcher's supervisor scope, never in a caller's
+        // coroutine (loop8): the caller that happened to fill the
+        // batch previously ran the whole flush, so cancelling that
+        // one caller cancelled the batch request and failed every
+        // other caller with its CancellationException.
+        flushNow?.let { batch -> scope.launch { flush(batch) } }
         return deferred.await()
     }
 
@@ -1483,7 +1557,16 @@ private class QueryBatcher(
                 pending.result.complete(response)
             }
         } catch (e: Throwable) {
-            batch.forEach { it.result.completeExceptionally(e) }
+            // The flush runs in the batcher scope, so a
+            // CancellationException here did not come from any
+            // caller; delivering it as-is would cancel every
+            // awaiting caller's job. Surface it as a failure.
+            val failure = if (e is kotlinx.coroutines.CancellationException) {
+                IllegalStateException("Batched request was cancelled", e)
+            } else {
+                e
+            }
+            batch.forEach { it.result.completeExceptionally(failure) }
         }
     }
 }

@@ -65,25 +65,20 @@ internal fun <TKey : FragmentRef<TData>, TData> usePluralFragmentInternal(
     val snapshots = snapshotsState.map { it?.first }
 
     DisposableEffect(environment, selectors) {
-        val current = selectors.mapIndexed { index, sel ->
+        // Loop8: per-item atomic registration (subscribeCurrent);
+        // a publish between composition and effect reconciles that
+        // item's state from the re-read instead of being lost.
+        val disposables = selectors.mapIndexedNotNull { index, sel ->
             sel?.let {
-                val (initial, version) = snapshotsState[index]
-                    ?: environment.store.lookupWithVersion(it)
-                if (environment.store.changeVersion == version) {
-                    initial
-                } else {
-                    environment.store.lookupWithVersion(it).first
-                }
-            }
-        }
-        if (current != snapshots) {
-            snapshotsState = current.map { snap ->
-                snap?.let { it to environment.store.changeVersion }
-            }
-        }
-        val disposables = current.mapIndexedNotNull { index, snap ->
-            snap?.let {
-                environment.store.subscribe(it) { next ->
+                environment.store.subscribeCurrent(
+                    selector = it,
+                    initial = snapshotsState[index],
+                    onCurrent = { fresh, version ->
+                        snapshotsState = snapshotsState.toMutableList().also { list ->
+                            list[index] = fresh to version
+                        }
+                    },
+                ) { next ->
                     snapshotsState = snapshotsState.toMutableList().also { list ->
                         list[index] = next to environment.store.changeVersion
                     }
@@ -101,28 +96,37 @@ internal fun <TKey : FragmentRef<TData>, TData> usePluralFragmentInternal(
         mutableStateOf<Throwable?>(null)
     }
     val missingEdgeKey = snapshots.joinToString(";") { snap ->
-        snap?.missingClientEdges
-            ?.joinToString(",") { "${it.operationName}:${it.targetID}" }
-            ?: ""
+        snap?.missingClientEdgeKey() ?: ""
     }
     LaunchedEffect(environment, selectors, missingEdgeKey) {
         if (missingEdgeKey.isNotBlank()) {
+            // Loop8: clear the previous failure on a new trigger and
+            // retry transient failures a bounded number of times, as
+            // in useFragment — never a permanent throw.
+            clientEdgeError = null
             try {
-                for ((index, sel) in selectors.withIndex()) {
-                    if (sel != null &&
-                        snapshots.getOrNull(index)?.missingClientEdges?.isNotEmpty() == true
-                    ) {
-                        environment.fetchMissingClientEdges(sel)
+                fetchClientEdgesWithRetry {
+                    for ((index, sel) in selectors.withIndex()) {
+                        if (sel != null &&
+                            snapshots.getOrNull(index)?.missingClientEdges?.isNotEmpty() == true
+                        ) {
+                            environment.fetchMissingClientEdges(sel)
+                        }
                     }
                 }
+                clientEdgeError = null
             } catch (t: kotlinx.coroutines.CancellationException) {
                 throw t
             } catch (t: Throwable) {
                 clientEdgeError = t
             }
+        } else {
+            clientEdgeError = null
         }
     }
-    clientEdgeError?.let { throw it }
+    if (missingEdgeKey.isNotBlank()) {
+        clientEdgeError?.let { throw it }
+    }
 
     val parseCaches = remember(fragment) {
         mutableMapOf<String, ParsedDataCache<TData>>()

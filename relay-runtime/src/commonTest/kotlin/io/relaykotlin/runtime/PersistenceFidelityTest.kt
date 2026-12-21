@@ -92,7 +92,7 @@ class PersistenceFidelityTest {
 
     @Test
     fun unknownVersionAndMalformedInputFailFast() {
-        assertFailsWith<IllegalStateException> {
+        assertFailsWith<IllegalArgumentException> {
             RelayStorePersistence.deserialize("""{"version":99,"records":{}}""")
         }
         assertFailsWith<IllegalArgumentException> {
@@ -189,7 +189,7 @@ class PersistenceFidelityTest {
                 ),
             ),
         )
-        assertFailsWith<IllegalStateException> {
+        assertFailsWith<IllegalArgumentException> {
             store.importSnapshot("""{"version":99,"records":{}}""")
         }
         assertEquals("keep me", store.getRecordSourceSnapshot().get("p1")?.getScalar("title"))

@@ -155,4 +155,22 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
      */
     public val scalarTypes: MapProperty<String, String> =
         objects.mapProperty(String::class.java, String::class.java)
+
+    /**
+     * Annotate generated data classes (fragment/operation `Data`,
+     * nested selection classes, `Variables`, input objects, and
+     * schema types) with `@androidx.compose.runtime.Immutable` so
+     * Compose treats them as stable and can skip recomposing
+     * composables that take them directly (loop8). Opt-in, default
+     * false: the annotation forces an `androidx.compose.runtime`
+     * dependency on every consumer of the generated sources and
+     * asserts an immutability the generator cannot prove for
+     * `List`/`Map`/`Any` properties, so enable it only when the
+     * generated package compiles with Compose and that assertion
+     * holds for your data. Equivalent to `--compose-immutable` in
+     * the adapter CLI / `composeImmutable = true` on
+     * `RelayCompilerRunner`/`KotlinCodeGenerator.generate`.
+     */
+    public val composeImmutable: Property<Boolean> = objects.property(Boolean::class.java)
+        .convention(false)
 }

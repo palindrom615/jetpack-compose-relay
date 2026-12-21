@@ -303,18 +303,29 @@ class TypedResolverReturnTest {
         assertSame(instance, ((prop(typed, "badgeGrid") as List<*>)[0] as List<*>)[0])
         assertEquals(null, prop(typed, "maybeBadges"))
 
-        // Null/missing outer values: nullable stays null, non-null list
-        // defaults to empty.
+        // Null/missing outer values: nullable stays null; a null
+        // non-null list is an error, not a fabricated emptyList()
+        // (loop8).
         val nulls = parseData(
             loader,
             "com.example.generated.Grid_user",
-            mapOf("id" to "u1", "badge" to null, "maybeBadges" to null, "badgeGrid" to null),
+            mapOf(
+                "id" to "u1", "badge" to null, "maybeBadges" to null, "badgeGrid" to null,
+                "badges" to emptyList<Any>(), "badgeGridNN" to emptyList<Any>(),
+            ),
         )
         assertEquals(null, prop(nulls, "badge"))
         assertEquals(null, prop(nulls, "maybeBadges"))
         assertEquals(null, prop(nulls, "badgeGrid"))
         assertEquals(emptyList<Any>(), prop(nulls, "badges"))
         assertEquals(emptyList<Any>(), prop(nulls, "badgeGridNN"))
+        assertFailsWith<InvocationTargetException> {
+            parseData(
+                loader,
+                "com.example.generated.Grid_user",
+                mapOf("id" to "u1", "badge" to null, "maybeBadges" to null, "badgeGrid" to null),
+            )
+        }
 
         // Null in a non-null element position is an error, at any depth.
         assertFailsWith<InvocationTargetException> {

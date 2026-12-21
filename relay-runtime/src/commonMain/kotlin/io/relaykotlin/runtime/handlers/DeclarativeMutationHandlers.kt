@@ -107,6 +107,15 @@ public object AppendNodeHandler : Handler {
         val edgeType = (payload.args["edgeTypeName"] as? String) ?: "${node.typename}Edge"
         for (connID in connectionIDs) {
             val connection = store.get(connID) ?: continue
+            // Skip nodes already in the connection (loop8, matching
+            // @appendEdge): re-delivered mutations must not duplicate
+            // the edge.
+            val alreadyPresent = connection.getLinkedRecordIds("edges").orEmpty()
+                .any { edgeID ->
+                    edgeID != null &&
+                        connection.childLinkedRecordId(edgeID, "node") == node.dataID
+                }
+            if (alreadyPresent) continue
             val edge = ConnectionHandler.createEdge(store, connection, node, edgeType)
             ConnectionHandler.insertEdgeAfter(connection, edge)
         }
@@ -128,6 +137,12 @@ public object PrependNodeHandler : Handler {
         val edgeType = (payload.args["edgeTypeName"] as? String) ?: "${node.typename}Edge"
         for (connID in connectionIDs) {
             val connection = store.get(connID) ?: continue
+            val alreadyPresent = connection.getLinkedRecordIds("edges").orEmpty()
+                .any { edgeID ->
+                    edgeID != null &&
+                        connection.childLinkedRecordId(edgeID, "node") == node.dataID
+                }
+            if (alreadyPresent) continue
             val edge = ConnectionHandler.createEdge(store, connection, node, edgeType)
             ConnectionHandler.insertEdgeBefore(connection, edge)
         }

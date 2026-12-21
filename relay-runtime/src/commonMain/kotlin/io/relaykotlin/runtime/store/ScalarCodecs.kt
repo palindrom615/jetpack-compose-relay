@@ -26,12 +26,17 @@ public class ScalarCodec<T : Any>(
     public fun matches(value: Any?): Boolean = value != null && matchesFn(value)
 }
 
-/** Registry of [ScalarCodec]s keyed by GraphQL scalar type name. */
+/**
+ * Registry of [ScalarCodec]s keyed by GraphQL scalar type name.
+ * Thread-safe (loop8): registration and lookup may race normalization
+ * on other threads, so all access is serialized on an internal lock.
+ */
 public class ScalarCodecRegistry {
+    private val lock = StoreLock()
     private val byType = mutableMapOf<String, ScalarCodec<*>>()
 
     public fun register(codec: ScalarCodec<*>): ScalarCodecRegistry {
-        byType[codec.typeName] = codec
+        lock.withLock { byType[codec.typeName] = codec }
         return this
     }
 
@@ -44,16 +49,19 @@ public class ScalarCodecRegistry {
     )
 
     public fun registerAll(other: ScalarCodecRegistry): ScalarCodecRegistry {
-        byType.putAll(other.byType)
+        val snapshot = other.lock.withLock { other.byType.toMap() }
+        lock.withLock { byType.putAll(snapshot) }
         return this
     }
 
     public fun codecFor(typeName: String?): ScalarCodec<*>? =
-        typeName?.let { byType[it] }
+        typeName?.let { lock.withLock { byType[it] } }
 
     /** Codec whose typed value [value] is an instance of, if any. */
-    public fun codecForValue(value: Any?): ScalarCodec<*>? =
-        byType.values.firstOrNull { it.matches(value) }
+    public fun codecForValue(value: Any?): ScalarCodec<*>? {
+        val codecs = lock.withLock { byType.values.toList() }
+        return codecs.firstOrNull { it.matches(value) }
+    }
 
-    public fun isEmpty(): Boolean = byType.isEmpty()
+    public fun isEmpty(): Boolean = lock.withLock { byType.isEmpty() }
 }

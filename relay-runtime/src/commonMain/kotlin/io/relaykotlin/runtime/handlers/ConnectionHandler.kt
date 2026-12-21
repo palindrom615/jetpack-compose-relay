@@ -85,28 +85,18 @@ public object ConnectionHandler : Handler {
         if (clientConnectionField == null) {
             record.setLinkedRecordByStorageKey(clientConnection, payload.handleKey)
         }
-        // Parity item 26: merge at ID level. Previous edges are read as
-        // raw IDs (no RecordProxy per edge, no copy-on-write copy of
-        // every accumulated edge record into the publish delta — that
-        // made page N cost O(N) copies). Server edges are still cloned
-        // via buildConnectionEdge exactly as relay-runtime does
-        // (including edge-index allocation for later-deduped edges).
-        val serverEdgeIDs = serverConnection.getLinkedRecords(EDGES)
-            ?.map { edge -> edge?.let { buildConnectionEdge(store, clientConnection, it).dataID } }
         val prevEdgeIDs = clientConnection.getLinkedRecordIds(EDGES)
         val prevPageInfo = clientConnection.getLinkedRecord(PAGE_INFO)
-        clientConnection.copyFieldsFrom(serverConnection)
-        if (prevEdgeIDs != null) {
-            clientConnection.setLinkedRecordIds(prevEdgeIDs, EDGES)
-        }
-        if (prevPageInfo != null) {
-            clientConnection.setLinkedRecord(prevPageInfo, PAGE_INFO)
-        }
-
         val after = payload.args["after"] as? String
         val before = payload.args["before"] as? String
-        var nextEdgeIDs: List<DataID?>? = null
-        if (prevEdgeIDs != null && serverEdgeIDs != null) {
+        val serverHasEdges = serverConnection.getLinkedRecordIds(EDGES) != null
+
+        // Validate the cursor BEFORE cloning edges or copying fields
+        // (loop8): the rejection path previously cloned server edges
+        // (orphan records + consumed edge-index counter) and copied
+        // server fields onto the client connection, then returned —
+        // a partial apply of a dropped update.
+        if (prevEdgeIDs != null && serverHasEdges) {
             when {
                 after != null -> {
                     val clientEndCursor = clientPageInfo?.getValue(END_CURSOR) as? String
@@ -115,30 +105,72 @@ public object ConnectionHandler : Handler {
                         clientPageInfo != null && after == clientEndCursor
                     val isFillingOutCurrentPage =
                         clientPageInfo != null && clientEndCursor == serverEndCursor
-                    if (isAddingEdgesAfterCurrentPage || isFillingOutCurrentPage) {
-                        val nodeIDs = mutableSetOf<DataID>()
-                        val merged = mutableListOf<DataID?>()
-                        mergeEdgeIDs(clientConnection, prevEdgeIDs, merged, nodeIDs)
-                        mergeEdgeIDs(clientConnection, serverEdgeIDs, merged, nodeIDs)
-                        nextEdgeIDs = merged
-                    } else {
-                        // relay-runtime warns: edges must be fetched from the
-                        // end of the list. The update is dropped.
+                    if (!isAddingEdgesAfterCurrentPage && !isFillingOutCurrentPage) {
+                        // relay-runtime warns: edges must be fetched from
+                        // the end of the list. The update is dropped,
+                        // leaving the client connection untouched.
                         return
                     }
                 }
                 before != null -> {
-                    if (clientPageInfo != null &&
-                        before == (clientPageInfo.getValue(START_CURSOR) as? String)
+                    if (clientPageInfo == null ||
+                        before != (clientPageInfo.getValue(START_CURSOR) as? String)
                     ) {
-                        val nodeIDs = mutableSetOf<DataID>()
-                        val merged = mutableListOf<DataID?>()
-                        mergeEdgeIDs(clientConnection, serverEdgeIDs, merged, nodeIDs)
-                        mergeEdgeIDs(clientConnection, prevEdgeIDs, merged, nodeIDs)
-                        nextEdgeIDs = merged
-                    } else {
                         return
                     }
+                }
+                else -> Unit
+            }
+        }
+
+        // Parity item 26: merge at ID level. Previous edges are read as
+        // raw IDs (no RecordProxy per edge, no copy-on-write copy of
+        // every accumulated edge record into the publish delta — that
+        // made page N cost O(N) copies). Server edges are still cloned
+        // via buildConnectionEdge exactly as relay-runtime does
+        // (including edge-index allocation for later-deduped edges).
+        val serverEdgeIDs = serverConnection.getLinkedRecords(EDGES)
+            ?.map { edge -> edge?.let { buildConnectionEdge(store, clientConnection, it).dataID } }
+        clientConnection.copyFieldsFrom(serverConnection)
+        if (prevEdgeIDs != null) {
+            clientConnection.setLinkedRecordIds(prevEdgeIDs, EDGES)
+        }
+        if (prevPageInfo != null) {
+            clientConnection.setLinkedRecord(prevPageInfo, PAGE_INFO)
+        } else if (serverPageInfo != null) {
+            // No client pageInfo yet: clone the server's instead of
+            // aliasing it (copyFieldsFrom above linked the server
+            // record directly), so later server payloads cannot mutate
+            // the client connection's cursors in place.
+            val clonedPageInfo = store.create(
+                generateClientID(clientConnection.dataID, PAGE_INFO),
+                PAGE_INFO_TYPE,
+            )
+            clonedPageInfo.setValue(false, HAS_NEXT_PAGE)
+            clonedPageInfo.setValue(false, HAS_PREV_PAGE)
+            clonedPageInfo.setValue(null, END_CURSOR)
+            clonedPageInfo.setValue(null, START_CURSOR)
+            clonedPageInfo.copyFieldsFrom(serverPageInfo)
+            clientConnection.setLinkedRecord(clonedPageInfo, PAGE_INFO)
+            clientPageInfo = clonedPageInfo
+        }
+
+        var nextEdgeIDs: List<DataID?>? = null
+        if (prevEdgeIDs != null && serverEdgeIDs != null) {
+            when {
+                after != null -> {
+                    val nodeIDs = mutableSetOf<DataID>()
+                    val merged = mutableListOf<DataID?>()
+                    mergeEdgeIDs(clientConnection, prevEdgeIDs, merged, nodeIDs)
+                    mergeEdgeIDs(clientConnection, serverEdgeIDs, merged, nodeIDs)
+                    nextEdgeIDs = merged
+                }
+                before != null -> {
+                    val nodeIDs = mutableSetOf<DataID>()
+                    val merged = mutableListOf<DataID?>()
+                    mergeEdgeIDs(clientConnection, serverEdgeIDs, merged, nodeIDs)
+                    mergeEdgeIDs(clientConnection, prevEdgeIDs, merged, nodeIDs)
+                    nextEdgeIDs = merged
                 }
                 else -> nextEdgeIDs = serverEdgeIDs
             }
@@ -267,6 +299,9 @@ public object ConnectionHandler : Handler {
             connection.setLinkedRecordIds(listOf(newEdge.dataID), EDGES)
             return
         }
+        // Inserting the same edge record twice is never correct
+        // (@appendNode re-delivery created duplicate entries, loop8).
+        if (newEdge.dataID in edgeIDs) return
         if (cursor == null) {
             connection.setLinkedRecordIds(edgeIDs + newEdge.dataID, EDGES)
             return
@@ -296,6 +331,7 @@ public object ConnectionHandler : Handler {
             connection.setLinkedRecordIds(listOf(newEdge.dataID), EDGES)
             return
         }
+        if (newEdge.dataID in edgeIDs) return
         if (cursor == null) {
             connection.setLinkedRecordIds(listOf(newEdge.dataID) + edgeIDs, EDGES)
             return

@@ -59,6 +59,14 @@ public class OperationTracker {
             for (owner in owners) {
                 val flow = pendingByOwner[owner] ?: continue
                 flow.value = flow.value - pendingOperation
+                // Bound the owner map (loop8): an owner with nothing
+                // pending and no collectors would otherwise be retained
+                // forever, one entry per operation ever tracked.
+                // Observed flows stay, so existing collectors keep
+                // receiving updates through the same StateFlow.
+                if (flow.value.isEmpty() && flow.subscriptionCount.value == 0) {
+                    pendingByOwner.remove(owner)
+                }
             }
         }
     }

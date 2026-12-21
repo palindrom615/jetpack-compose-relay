@@ -53,57 +53,106 @@ public object RelayResolverDocblocks {
 
     private val docblockRegex = Regex("""/\*\*(.*?)\*/""", RegexOption.DOT_MATCHES_ALL)
     private val relayFieldRegex = Regex(
-        """@relayField\s+([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*(\([^)]*\))?\s*:\s*([^\s*]+)""",
+        """@relayField\s+([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*(\((?:[^()]|\([^()]*\))*\))?\s*:\s*(\[[^\]]*\]!?|[A-Za-z_][A-Za-z0-9_]*!?)""",
     )
     private val rootFragmentRegex = Regex("""@rootFragment\s+([A-Za-z_][A-Za-z0-9_]*)""")
     private val relayTypeRegex = Regex("""@relayType\s+([A-Za-z_][A-Za-z0-9_]*)""")
     private val weakRegex = Regex("""@weak\b""")
 
+    /**
+     * `@relayField`/`@relayType` outside a `/** ... */` docblock (line
+     * comments, single-star block comments) is silently ignored by
+     * relay-compiler; fail fast instead of degrading fields to `Any?`
+     * (loop8).
+     */
+    private fun checkNoStrayDefinitions(sourceText: String) {
+        val withoutDocblocks = docblockRegex.replace(sourceText, "")
+        val stray = Regex("""(?m)(?://|/\*(?!\*))[^\n]*@(relayField|relayType)\b""")
+            .find(withoutDocblocks)
+        if (stray != null) {
+            error(
+                "Malformed @${stray.groupValues[1]} definition outside a /** ... */ " +
+                    "docblock; relay-compiler only reads docblocks, so this definition " +
+                    "would be silently ignored",
+            )
+        }
+    }
+
     public fun parse(sourceText: String): List<RelayResolverFieldDef> {
+        checkNoStrayDefinitions(sourceText)
         val defs = mutableListOf<RelayResolverFieldDef>()
         for (block in docblockRegex.findAll(sourceText)) {
             val body = block.groupValues[1]
             if (!body.contains("@relayField")) continue
-            val match = relayFieldRegex.find(body)
-                ?: error(
+            // Every @relayField in the block must parse (loop8: only the
+            // first used to be taken, the rest silently dropped).
+            val matches = relayFieldRegex.findAll(body).toList()
+            val declared = Regex("""@relayField\b""").findAll(body).count()
+            if (matches.size != declared) {
+                error(
                     "Malformed @relayField docblock (expected " +
                         "'@relayField Type.field: ReturnType'): ${body.trim().take(200)}",
                 )
-            defs.add(
-                RelayResolverFieldDef(
-                    parentType = match.groupValues[1],
-                    fieldName = match.groupValues[2],
-                    returnType = parseTypeRef(match.groupValues[4]),
-                    rootFragment = rootFragmentRegex.find(body)?.groupValues?.get(1),
-                ),
-            )
+            }
+            val rootFragments = rootFragmentRegex.findAll(body).toList()
+            if (body.contains("@rootFragment") && rootFragments.size != 1) {
+                error(
+                    "Malformed @rootFragment in @relayField docblock (expected exactly " +
+                        "one '@rootFragment Name'): ${body.trim().take(200)}",
+                )
+            }
+            for (match in matches) {
+                defs.add(
+                    RelayResolverFieldDef(
+                        parentType = match.groupValues[1],
+                        fieldName = match.groupValues[2],
+                        returnType = parseTypeRef(match.groupValues[4]),
+                        rootFragment = rootFragments.firstOrNull()?.groupValues?.get(1),
+                    ),
+                )
+            }
         }
         return defs
     }
 
     /** Extracts `@relayType` client type definitions (strong and `@weak`). */
     public fun parseTypes(sourceText: String): List<RelayResolverTypeDef> {
+        checkNoStrayDefinitions(sourceText)
         val defs = mutableListOf<RelayResolverTypeDef>()
         for (block in docblockRegex.findAll(sourceText)) {
             val body = block.groupValues[1]
-            if (!body.contains("@relayType")) continue
-            val match = relayTypeRegex.find(body)
-                ?: error(
+            if (!body.contains("@relayType")) {
+                if (weakRegex.containsMatchIn(body)) {
+                    error(
+                        "@weak docblock without @relayType would be silently ignored: " +
+                            body.trim().take(200),
+                    )
+                }
+                continue
+            }
+            val matches = relayTypeRegex.findAll(body).toList()
+            val declared = Regex("""@relayType\b""").findAll(body).count()
+            if (matches.size != declared) {
+                error(
                     "Malformed @relayType docblock (expected '@relayType TypeName'): " +
                         body.trim().take(200),
                 )
-            defs.add(
-                RelayResolverTypeDef(
-                    typeName = match.groupValues[1],
-                    weak = weakRegex.containsMatchIn(body),
-                ),
-            )
+            }
+            for (match in matches) {
+                defs.add(
+                    RelayResolverTypeDef(
+                        typeName = match.groupValues[1],
+                        weak = weakRegex.containsMatchIn(body),
+                    ),
+                )
+            }
         }
         return defs
     }
 
     /** Parses a GraphQL type reference string: `String`, `[String!]!`, … */
     public fun parseTypeRef(text: String): GraphQLTypeRef {
+        val text = text.filter { !it.isWhitespace() }
         var pos = 0
         fun parseInner(): GraphQLTypeRef {
             val base: GraphQLTypeRef = if (pos < text.length && text[pos] == '[') {
@@ -157,8 +206,30 @@ public fun GraphQLSchema.withResolverFields(
 ): GraphQLSchema {
     if (defs.isEmpty() && typeDefs.isEmpty()) return this
     val merged = types.mapValues { it.value.toMutableMap() }.toMutableMap()
+    // Conflicting duplicate definitions fail fast instead of last-wins
+    // silently changing a field's type (loop8); identical duplicates
+    // (same docblock scanned twice) are fine.
+    val seenDefs = mutableMapOf<Pair<String, String>, GraphQLTypeRef>()
     for (def in defs) {
+        val key = def.parentType to def.fieldName
+        val previous = seenDefs.put(key, def.returnType)
+        if (previous != null && previous != def.returnType) {
+            error(
+                "Conflicting @relayField definitions for ${def.parentType}.${def.fieldName}: " +
+                    "$previous vs ${def.returnType}",
+            )
+        }
         merged.getOrPut(def.parentType) { mutableMapOf() }[def.fieldName] = def.returnType
+    }
+    val seenTypes = mutableMapOf<String, Boolean>()
+    for (typeDef in typeDefs) {
+        val previousWeak = seenTypes.put(typeDef.typeName, typeDef.weak)
+        if (previousWeak != null && previousWeak != typeDef.weak) {
+            error(
+                "Conflicting @relayType definitions for ${typeDef.typeName}: " +
+                    "@weak vs strong",
+            )
+        }
     }
     for (typeDef in typeDefs) {
         val fields = merged.getOrPut(typeDef.typeName) { mutableMapOf() }

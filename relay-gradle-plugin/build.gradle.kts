@@ -3,15 +3,20 @@ plugins {
     `java-gradle-plugin`
 }
 
+// JVM 17 target (loop8): the plugin/adapter run inside the Gradle
+// daemon, and Gradle 9 requires a JDK 17+ daemon — a 21 target made
+// the plugin unloadable (UnsupportedClassVersionError) on the
+// still-common JDK 17 daemon. No Java 18+ APIs are used, and the
+// other published modules already target 17.
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
 }
 
 kotlin {
     explicitApi()
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
 }
