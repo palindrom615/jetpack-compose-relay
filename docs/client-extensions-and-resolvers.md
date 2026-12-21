@@ -1,8 +1,9 @@
 # Client extensions, Relay Resolvers, `@inline`, `useClientQuery`
 
-Parity item 16. The official relay-compiler 21.0.1 remains the source of
-truth for validation and transforms; this document describes the Kotlin
-model for the three client-only features and its limits.
+Parity item 16. The Relay compiler fork (v21.0.1 + Kotlin target)
+remains the source of truth for validation and transforms; this
+document describes the Kotlin model for the three client-only
+features and its limits.
 
 ## Client schema extensions
 
@@ -23,10 +24,10 @@ strips them from the operation text. Runtime semantics:
   them); write them with `commitLocalUpdate`.
 - Unwritten client fields read as `null` and never make a snapshot
   missing data.
-- For typed generated fields, pass the same SDL to codegen:
-  `--client-schema clientSchema.graphql` (CLI, repeatable),
-  `clientSchemaFiles` (runner/Gradle `relay.clientSchemaFiles`). It is
-  merged with the server schema before codegen.
+- For typed generated fields, declare the same SDL in
+  `schemaExtensions` in relay.config (the plugin auto-reads it into
+  `relay.clientSchemaFiles` for input tracking); the compiler types
+  client-extension fields from it directly.
 
 ## Relay Resolvers
 
@@ -50,77 +51,48 @@ called from Kotlin, so implementations are registered explicitly in a
 
 ```kotlin
 val registry = RelayResolverRegistry()
-FixturesClientUser_user.registerGreetingResolver(registry) { dep, args ->
-    dep?.name?.let { "Hello, $it" }
+registry.register("User", "greeting") { dep, args ->
+    (dep?.get("name") as? String)?.let { "Hello, $it" }
 }
 val environment = RelayEnvironment(network, RelayStore(relayResolvers = registry))
 ```
 
-The generated `register<Field>Resolver` helper (emitted on every generated
-fragment/query object that selects the resolver) types the dep argument as
-the root fragment's generated `Data` and the return type from the
-`@relayField` docblock. Without the helper, register directly by
+The fork compiler does not yet emit typed `register<Field>Resolver`
+helpers or `ResolverData` model classes (the removed Kotlin codegen
+did; loop9 gap, see docs/relay-compiler.md). Register directly by
 parent type + field name, or by resolver-module string
 (`registry.registerModule("FixturesClient.greeting") { dep, args -> ... }`,
 dep is then the root fragment's raw snapshot map). Reading an unregistered
 resolver throws `MissingRelayResolverException` with registration guidance
 — there is no silent null stub.
 
-For typed fields/helpers, codegen needs the docblock return types (artifacts
-do not carry them): pass the JS/TS sources via `--resolver-sources <path>`
-(CLI, repeatable; files or directories), `resolverSourceFiles`
-(runner/Gradle `relay.resolverSourceFiles`). `RelayResolverDocblocks`
-extracts `@relayField Type.field(args): ReturnType` + `@rootFragment` from
-the same docblocks the compiler validated; malformed docblocks fail fast.
+Resolver docblocks (`@relayField Type.field(args): ReturnType` +
+`@rootFragment`) are read by the compiler from the document sources
+themselves; there is no separate resolver-sources input anymore
+(the old CLI `--resolver-sources` / Gradle `relay.resolverSourceFiles`
+went away with the adapter).
 
 Differences from JS, by design:
 
-- The dep argument is the root fragment's typed `Data` (or raw map),
-  not an opaque fragment ref + `readFragment`.
+- The dep argument is the root fragment's raw snapshot map (typed
+  `Data` dep arguments went away with the generated register
+  helpers), not an opaque fragment ref + `readFragment`.
 - Resolver values are computed at read time; there is no live-resolver
   memo record (`__RELAY_RESOLVER__`) in the store. Subscribers are
   notified through the root fragment's seen records.
-- Object (output-type) resolver return types generate a typed
-  `<Artifact>_<Type>_ResolverData` data class (with `fromMap`) per
-  artifact — namespaced by artifact so two artifacts in one package
-  returning the same GraphQL type do not redeclare it, at the cost of
-  the types not being identical across artifacts (same as fragment
-  `Data` classes). The `register<Field>Resolver` helper return type and
-  the generated `Data` property/`parseData` resolve to that same class;
-  typed instances pass through, maps convert via `fromMap`, and lists
-  nest recursively (`[[Badge]]` included) with per-level nullability.
-  Nested object fields are typed recursively, including recursive types
-  (`Node { child: Node }` references its own ResolverData class).
-  For client-edge returns (next section) the ResolverData model class
-  is limited to the fields the artifact actually selects on the model
-  type: a weak model's class carries only the selected docblock fields
-  (fragment spreads inside the edge sub-selection are resolved across
-  the artifact set), a strong model's class carries `id` plus the
-  selected fields, and a server-edge target's class is just the `{id}`
-  reference the backing resolver returns (its sub-selection is store
-  data, fetched via the waterfall query — not model fields). Nested
-  model types reachable only through unselected fields are not
-  emitted. Because each artifact's class is selection-limited, a field
-  resolver that needs a model property must select that field in the
-  artifact whose helper registers it (or use the raw-map registry
-  form, which still receives the full model map). Limits: a plain
-  object-returning resolver carries no sub-selection in the artifact —
-  the whole returned object is the selection — so its ResolverData
-  exposes all schema fields of the type (merged over inherited
-  interface fields); the same all-fields fallback applies when a
-  spread inside an edge sub-selection cannot be resolved (direct
-  `KotlinCodeGenerator.generate` without `fragmentDefinitions`; the
-  runner/Gradle path always supplies them). Fields declaring a
-  required argument are excluded (a static data class cannot satisfy
-  them; fields whose arguments are all optional/defaulted are kept);
-  interface return types expose `__typename` plus common interface
-  fields only — concrete-only fields are not modeled and extra map
-  keys are dropped by `fromMap`; union return types (and types whose
-  fields all require arguments) expose `__typename` (abstract types
-  only) plus the retained raw map.
-- Generated reader ASTs reference the root fragment's generated object
-  (`UserGreeting_user.fragment`), so artifacts must be generated as a set
-  into one package (the runner/Gradle path does this).
+- Object (output-type) resolver return types are **not yet** typed by
+  the fork: no `<Artifact>_<Type>_ResolverData` data class is
+  generated (the removed Kotlin codegen emitted one per artifact,
+  with `fromMap`, recursive nesting, and selection-limited model
+  classes for client-edge returns). Generated `Data` properties for
+  such fields carry the raw value; register resolvers returning maps
+  or your own model types. Closing this gap is fork work, tracked in
+  docs/parity-fix-loop.md Loop 9. For client-edge returns (next
+  section) the model instance is carried as a custom scalar decoded
+  via `ScalarCodec`.
+- Generated artifacts reference each other by name through
+  `nodeJson` markers, so artifacts must be generated as a set into
+  one package (the compiler does this).
 
 ## Client edges (object-returning resolvers)
 
@@ -133,9 +105,8 @@ with real relay-compiler 21.0.1 artifacts (fixture:
 `tools/relay-compiler-fixtures/src/FixturesClientEdges.js`):
 
 - **Edge to a server type**: `@relayField User.bestFriend: User`; the
-  resolver returns `{id: 'u2'}` (Kotlin raw registry: `mapOf("id" to
-  "u2")`, a bare id string, or a fragment ref; the generated helper may
-  return the typed `ResolverData`, converted to its id). Consuming
+  resolver returns `{id: 'u2'}` (Kotlin registry: `mapOf("id" to
+  "u2")`, a bare id string, or a fragment ref). Consuming
   selections need `@waterfall` (compiler-enforced). If the target record
   is not in the store, the field is *omitted* from the snapshot (not
   null), the snapshot is missing data, and `Snapshot.missingClientEdges`
@@ -143,8 +114,8 @@ with real relay-compiler 21.0.1 artifacts (fixture:
   the same shape relay-runtime produces. An explicit null return reads
   as null and is not missing.
 - **Weak client type**: `@relayType LocalProfile` + `@weak` in the
-  resolver sources; the edge resolver returns the model itself (a map,
-  or the typed `ResolverData` via the generated helper), and each field
+  resolver sources; the edge resolver returns the model itself (a map
+  or your own model type), and each field
   of the type is its own `@relayField LocalProfile.displayName: String`
   resolver receiving the model. The reader materializes a weak record
   `client:LocalProfile:client:<parentId>:$r:<field>` (plural: `...:<index>`)
@@ -158,9 +129,8 @@ with real relay-compiler 21.0.1 artifacts (fixture:
 - **Strong client type**: `@relayType SavedFilter` with a model
   resolver `SavedFilter(id)`; the edge returns `{id: 'f1'}` and the
   reader materializes `client:SavedFilter:f1`. Register the model
-  resolver with the generated `registerSavedFilterModelResolver(registry)
-  { id -> ... }` helper (raw form: registry key
-  `("SavedFilter", "__relay_model_instance")`, dep `mapOf("id" to id)`).
+  resolver under registry key
+  `("SavedFilter", "__relay_model_instance")` (dep `mapOf("id" to id)`).
   Without a model resolver, a backing return carrying fields beyond
   `id` is used as the model; an id-only return fails fast with
   `MissingRelayResolverException`. Null elements of a plural strong edge
@@ -192,8 +162,7 @@ model by itself when the backing field's dependencies change — it
 updates when the parent selection is re-read (the usual mounted-parent
 case), because there is no live-resolver memo record. Raw-registry
 field resolvers on client types receive dep
-`mapOf("__relay_model_instance" to model)`; generated helpers unwrap it
-to the typed model `ResolverData`. Query-root resolvers register under
+`mapOf("__relay_model_instance" to model)`. Query-root resolvers register under
 parent type `Query` (the root record's `__Root` typename is mapped).
 
 ## `@inline` fragments

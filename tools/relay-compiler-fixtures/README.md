@@ -1,10 +1,13 @@
-# Official relay-compiler fixtures
+# Relay compiler fixtures
 
 This directory pins the **official Meta `relay-compiler` 21.0.1** (matching the
 React Relay v21.0.1 parity baseline) and holds the real artifacts it generates
-for a representative schema + document set. The Kotlin adapter
-(`relay-compiler-adapter`) consumes these committed artifacts in tests instead
-of hand-crafted imitations of the artifact shape.
+for a representative schema + document set, plus the same documents compiled
+to Kotlin by the **Relay compiler fork** (`language: "kotlin"`, loop9).
+Tests consume these committed artifacts instead of hand-crafted imitations of
+the artifact shape: the JS artifacts feed the golden-trace harness
+(relay-runtime JS executes them), the Kotlin artifacts are compile-checked
+against relay-runtime in preflight and executed by runtime tests.
 
 ## Layout
 
@@ -21,6 +24,9 @@ of hand-crafted imitations of the artifact shape.
 - `relay.config.json` — `src: ./src`, `schema: ./schema.graphql`,
   `schemaExtensions: [./clientSchema.graphql]`,
   `language: javascript`, `artifactDirectory: ./__generated__`.
+- `relay.config.kotlin.json` — same inputs with `language: kotlin`,
+  `kotlinPackage: io.relaykotlin.fixtures.generated`,
+  `artifactDirectory: ./__generated_kotlin__`.
 - `src/*.js` — GraphQL documents as `graphql` literals (relay-compiler does
   not accept bare `.graphql` documents; those are schema/extensions only).
   Coverage: query/fragment/mutation/subscription, `@connection`, `@refetchable`,
@@ -30,8 +36,9 @@ of hand-crafted imitations of the artifact shape.
   (loop6 L6-4/L6-5, `FixturesSemantic.js`) `@throwOnFieldError` on a
   query and a fragment (lowers to fragment
   `metadata: {throwOnFieldError: true}`; `@semanticNonNull` SDL levels
-  on `User.nickname`/`labels`/`semanticBestFriend` carry no artifact metadata
-  and are preserved by the Kotlin adapter from `schema.graphql`), and
+  on `User.nickname`/`labels`/`semanticBestFriend` carry no JS artifact
+  metadata; the fork enriches Kotlin nodeJson with field-level
+  `throwOnFieldError` and abstract `possibleTypes` instead), and
   `@required` LOG/NONE/`DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD`
   (the last lowers to plain `THROW` in the artifact), and
   (parity item 11, `FixturesHardening.js`) keyword fields/aliases/enum
@@ -55,12 +62,19 @@ of hand-crafted imitations of the artifact shape.
   `FixturesLocalProfile.js` is the
   `@relayType ... @weak` type definition the compiler scans; it is not
   executable JS and must never be required at runtime.
-- `__generated__/*.graphql.js` — **actual compiler output**, committed.
-  Includes SignedSource tokens, `node.hash`, `params.cacheID`, shared `vN`
-  IIFE variables with `(vN/*:: as any*/)` casts, and
+- `__generated__/*.graphql.js` — **actual official compiler output**,
+  committed. Includes SignedSource tokens, `node.hash`, `params.cacheID`,
+  shared `vN` IIFE variables with `(vN/*:: as any*/)` casts, and
   `metadata.refetch.operation = require('./…PaginationQuery.graphql')`.
-- `regenerate.sh` — provenance: `npm ci` then
-  `./node_modules/.bin/relay-compiler` in this directory.
+- `__generated_kotlin__/*.graphql.kt` + `RelaySchemaTypes.kt` — **actual
+  fork compiler output** for the same documents (45 artifacts +
+  RelaySchemaTypes), committed. Top-level `<Name>_Data` /
+  `<Name>_Variables` types, artifact objects implementing the runtime
+  contracts with embedded `nodeJson`.
+- `regenerate.sh` — provenance: `npm ci` + official compiler for the JS
+  artifacts, then the fork (`$RELAY_COMPILER_BINARY` or
+  `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`) with
+  `relay.config.kotlin.json` for the Kotlin artifacts.
 
 ## Regenerating
 
@@ -68,5 +82,7 @@ of hand-crafted imitations of the artifact shape.
 tools/relay-compiler-fixtures/regenerate.sh
 ```
 
-Requires Node.js + npm and network access to the npm registry for `npm ci`.
-Re-running with unchanged inputs produces byte-identical artifacts.
+Requires Node.js + npm and network access to the npm registry for `npm ci`
+(and for the fork package unless `RELAY_COMPILER_BINARY` points at a locally
+built fork binary). Re-running with unchanged inputs produces byte-identical
+artifacts in both directories.

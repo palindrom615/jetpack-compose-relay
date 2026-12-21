@@ -25,7 +25,8 @@ class RelayConfigParserTest {
               "schema": "./graphql/schema.graphql",
               "artifactDirectory": "./src/__generated__",
               "schemaExtensions": ["./graphql/client.graphql", "./graphql/local.graphql"],
-              "language": "typescript",
+              "language": "kotlin",
+              "kotlinPackage": "com.example.generated",
               "eagerEsModules": true,
               "customScalarTypes": { "DateTime": "string" },
               "exclude": ["**/node_modules/**"]
@@ -43,7 +44,9 @@ class RelayConfigParserTest {
             values.schemaExtensionPaths,
         )
         assertEquals(File(dir, "src").canonicalPath, values.srcPath)
-        assertEquals("typescript", values.language)
+        assertEquals("kotlin", values.language)
+        assertEquals("com.example.generated", values.kotlinPackage)
+        assertEquals(false, values.multiProject)
         assertTrue(values.warnings.isEmpty(), values.warnings.toString())
     }
 
@@ -61,11 +64,12 @@ class RelayConfigParserTest {
     }
 
     @Test
-    fun invalidJsonFailsFastWithOptOutGuidance(@TempDir dir: File) {
+    fun invalidJsonFailsFast(@TempDir dir: File) {
         val config = File(dir, "relay.config.json")
         config.writeText("{ not json")
         val error = assertFailsWith<GradleException> { RelayConfigParser.parse(config) }
-        assertTrue(error.message!!.contains("readRelayConfig"), error.message)
+        assertTrue(error.message!!.contains("could not parse"), error.message)
+        assertTrue(error.message!!.contains("kotlinPackage"), error.message)
     }
 
     @Test
@@ -76,6 +80,7 @@ class RelayConfigParserTest {
         )
         val values = RelayConfigParser.parse(config)
         assertNull(values.schemaPath)
+        assertTrue(values.multiProject)
         assertTrue(values.warnings.single().contains("multi-project"), values.warnings.toString())
     }
 
@@ -93,7 +98,8 @@ class RelayConfigParserTest {
                 './graphql/client.graphql',
                 "./graphql/local.graphql",
               ],
-              language: 'javascript',
+              language: 'kotlin',
+              kotlinPackage: 'com.example.generated',
               eagerEsModules: false,
             };
             """.trimIndent(),
@@ -102,7 +108,8 @@ class RelayConfigParserTest {
         assertEquals(File(dir, "graphql/schema.graphql").canonicalPath, values.schemaPath)
         assertEquals(File(dir, "src/__generated__").canonicalPath, values.artifactDirectoryPath)
         assertEquals(2, values.schemaExtensionPaths.size)
-        assertEquals("javascript", values.language)
+        assertEquals("kotlin", values.language)
+        assertEquals("com.example.generated", values.kotlinPackage)
         assertTrue(values.warnings.isEmpty(), values.warnings.toString())
     }
 
@@ -144,7 +151,7 @@ class RelayConfigParserTest {
         config.writeText(
             """
             const path = require('path');
-            const base = { src: './src', language: 'typescript' };
+            const base = { src: './src', language: 'kotlin', kotlinPackage: 'com.example.generated' };
             const schemaIn = (name) => path.join(__dirname, 'graphql', name);
             const sharedExtensions = ['./graphql/client.graphql'];
             module.exports = {
@@ -166,7 +173,9 @@ class RelayConfigParserTest {
             values.schemaExtensionPaths,
         )
         assertEquals(File(dir, "src").canonicalPath, values.srcPath)
-        assertEquals("typescript", values.language)
+        assertEquals("kotlin", values.language)
+        assertEquals("com.example.generated", values.kotlinPackage)
+        assertEquals(false, values.multiProject)
         assertTrue(values.warnings.isEmpty(), values.warnings.toString())
     }
 

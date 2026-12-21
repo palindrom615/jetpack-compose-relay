@@ -8,50 +8,33 @@ import org.gradle.api.file.RegularFile
 import org.gradle.api.file.SourceDirectorySet
 import org.gradle.api.file.FileCollection
 import org.gradle.api.provider.Provider
-import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.TaskProvider
 import java.io.File
-import java.io.Serializable
 import java.lang.reflect.Proxy
 
+/**
+ * Relay Kotlin Gradle plugin (loop9): one task,
+ * `generateRelayKotlin`, runs the Relay compiler fork
+ * (`@palindrom615/relay-compiler`, Kotlin language target) — or
+ * syncs pre-generated `.graphql.kt` artifacts when
+ * `relay.runRelayCompiler` is false — into
+ * `relay.outputDirectory`, which is wired into Kotlin source sets.
+ * The old `runRelayCompiler` task and the Kotlin-side codegen
+ * (relay-compiler-adapter) are gone; the fork compiler emits Kotlin
+ * directly.
+ */
 public class RelayGradlePlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("relay", RelayExtension::class.java)
-        extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/source/relay/kotlin"))
-        // Convention (not a task-execution `project.projectDir` fallback)
-        // so tasks never touch Project at execution time: configuration
-        // cache compatible (loop5 L5-9).
+        extension.outputDirectory.convention(
+            project.layout.buildDirectory.dir("generated/source/relay/kotlin"),
+        )
+        // Convention (not a task-execution `project.projectDir`
+        // fallback) so tasks never touch Project at execution time:
+        // configuration cache compatible (loop5 L5-9).
         extension.compilerWorkingDirectory.convention(project.layout.projectDirectory)
         extension.compilerInputs.convention(defaultCompilerInputs(project, extension))
         val discoveredConfigFile = wireRelayConfigConventions(project, extension)
-
-        val runCompilerTask = project.tasks.register(
-            "runRelayCompiler",
-            RunRelayCompilerTask::class.java,
-        ) { task ->
-            task.group = "relay"
-            task.description =
-                "Runs the official Meta relay-compiler to produce GraphQL artifacts."
-            // Serializable Spec, not a lambda: configuration cache must
-            // serialize the onlyIf condition (loop5 L5-9).
-            task.onlyIf(RunRelayCompilerSpec())
-            task.runRelayCompiler.set(extension.runRelayCompiler)
-            task.compilerCommand.set(extension.compilerCommand)
-            // Explicit DSL config wins; otherwise the auto-read discovered
-            // relay.config.* is passed to the compiler explicitly (and
-            // tracked as a task input even when it lives above the
-            // compiler working directory). A package.json `relay` key is
-            // not passed: the compiler finds that itself.
-            task.compilerConfigFile.set(
-                extension.compilerConfigFile.orElse(discoveredConfigFile),
-            )
-            task.schemaFile.set(extension.schemaFile)
-            task.clientSchemaFiles.from(extension.clientSchemaFiles)
-            task.compilerInputs.from(extension.compilerInputs)
-            task.compilerWorkingDirectory.set(extension.compilerWorkingDirectory)
-            task.compilerTimeoutSeconds.set(extension.compilerTimeoutSeconds)
-            task.artifactDirectory.set(extension.artifactDirectory)
-        }
 
         val generateTask = project.tasks.register(
             "generateRelayKotlin",
@@ -59,26 +42,52 @@ public class RelayGradlePlugin : Plugin<Project> {
         ) { task ->
             task.group = "relay"
             task.description =
-                "Generates type-safe Kotlin Relay operations and fragments from relay-compiler artifacts."
-            task.dependsOn(runCompilerTask)
+                "Runs the Kotlin Relay compiler fork to generate .graphql.kt " +
+                    "artifacts (or syncs pre-generated artifacts when " +
+                    "relay.runRelayCompiler is false)."
+            task.runRelayCompiler.set(extension.runRelayCompiler)
             task.packageName.set(extension.packageName)
-            task.artifactDirectory.set(extension.artifactDirectory)
-            task.outputDirectory.set(extension.outputDirectory)
+            task.compilerCommand.set(extension.compilerCommand)
+            task.compilerBinary.set(extension.compilerBinary)
+            // Environment fallback for the fork binary, tracked by
+            // the configuration cache via the provider.
+            task.compilerBinaryEnv.set(
+                project.providers.environmentVariable("RELAY_COMPILER_BINARY"),
+            )
+            // Explicit DSL config wins; otherwise the discovered
+            // relay.config.* / package.json is passed explicitly
+            // (and tracked as a task input even when it lives above
+            // the compiler working directory).
+            task.compilerConfigFile.set(
+                extension.compilerConfigFile.orElse(discoveredConfigFile),
+            )
             task.schemaFile.set(extension.schemaFile)
             task.clientSchemaFiles.from(extension.clientSchemaFiles)
-            task.resolverSourceFiles.from(extension.resolverSourceFiles)
-            task.scalarTypes.set(extension.scalarTypes)
-            task.composeImmutable.set(extension.composeImmutable)
+            task.compilerInputs.from(extension.compilerInputs)
+            task.preGeneratedArtifacts.from(preGeneratedArtifacts(project, extension))
+            task.evaluateJsRelayConfig.set(
+                extension.evaluateJsRelayConfig.orElse(false),
+            )
+            task.compilerWorkingDirectory.set(extension.compilerWorkingDirectory)
+            task.artifactDirectory.set(extension.artifactDirectory)
+            task.mergedConfigFile.set(
+                project.layout.buildDirectory.file(
+                    "generated/source/relay/relay.config.json",
+                ),
+            )
+            task.compilerTimeoutSeconds.set(extension.compilerTimeoutSeconds)
+            task.outputDirectory.set(extension.outputDirectory)
         }
 
         // Wire the generated directory into Kotlin source sets:
-        // - Kotlin Multiplatform: commonMain (covers Android/iOS/JVM targets)
+        // - Kotlin Multiplatform: commonMain (covers Android/iOS/JVM)
         // - Kotlin JVM: main
-        // - Kotlin Android (AGP + kotlin-android): main. AGP variant source
-        //   registration is not used because the plugin has no AGP compile
-        //   dependency; the kotlin-android `main` source set feeds every
-        //   variant compilation, and the compile-task dependency below
-        //   orders generation before compilation.
+        // - Kotlin Android (AGP + kotlin-android): main. AGP variant
+        //   source registration is not used because the plugin has
+        //   no AGP compile dependency; the kotlin-android `main`
+        //   source set feeds every variant compilation, and the
+        //   compile-task dependency below orders generation before
+        //   compilation.
         project.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
             wireKotlinSourceSet(project, "commonMain", generateTask)
         }
@@ -89,10 +98,10 @@ public class RelayGradlePlugin : Plugin<Project> {
             wireKotlinSourceSet(project, "main", generateTask)
         }
 
-        // Generation must precede every Kotlin compilation, including
-        // Android variant tasks (compileDebugKotlin, compileReleaseKotlin)
-        // and KMP metadata compilations, whose names do not start with
-        // "compileKotlin".
+        // Generation must precede every Kotlin compilation,
+        // including Android variant tasks (compileDebugKotlin,
+        // compileReleaseKotlin) and KMP metadata compilations,
+        // whose names do not start with "compileKotlin".
         project.tasks.configureEach { task ->
             if (task.name.startsWith("compile") && task.name.contains("Kotlin")) {
                 task.dependsOn(generateTask)
@@ -101,26 +110,31 @@ public class RelayGradlePlugin : Plugin<Project> {
     }
 
     /**
-     * Relay config auto-read (loop6 L6-6): `schema` / `artifactDirectory`
-     * / `schemaExtensions` from the relay-compiler config become the
-     * conventions for `relay.schemaFile` / `relay.artifactDirectory` /
-     * `relay.clientSchemaFiles`, so paths are declared once. Explicit
-     * DSL values override (conventions lose to explicit values;
-     * `clientSchemaFiles.from(...)` replaces the config list wholesale).
+     * Relay config auto-read (loop6 L6-6): `schema` /
+     * `artifactDirectory` / `schemaExtensions` from the
+     * relay-compiler config become the conventions for
+     * `relay.schemaFile` / `relay.artifactDirectory` /
+     * `relay.clientSchemaFiles`, so paths are declared once.
+     * Explicit DSL values override (conventions lose to explicit
+     * values; `clientSchemaFiles.from(...)` replaces the config
+     * list wholesale). `relay.readRelayConfig=false` disables the
+     * conventions, but the config file is still located for the
+     * compiler task's merged/validated config (loop9).
      *
      * The config is read through a [RelayConfigValueSource] so the
-     * configuration cache tracks it — editing the config invalidates a
-     * stored configuration instead of reusing stale conventions. The
-     * transform lambdas below capture nothing (configuration-cache
-     * serializable). Nothing here resolves the value source during
-     * configuration: `help`/`clean`/IDE sync must not read — let alone
-     * execute, with JS evaluation opted in — `relay.config.js` for a
-     * build that runs no relay task (loop7 review). Non-fatal auto-read
-     * warnings therefore surface from the convention transforms
-     * themselves, when a relay task first resolves them
-     * ([RelayConfigWarnings.logOnce] deduplicates). Returns the
-     * discovered `relay.config.*` file (not a `package.json` `relay`
-     * key) for explicit compiler invocation.
+     * configuration cache tracks it — editing the config
+     * invalidates a stored configuration instead of reusing stale
+     * conventions. The transform lambdas below capture nothing
+     * (configuration-cache serializable). Nothing here resolves the
+     * value source during configuration: `help`/`clean`/IDE sync
+     * must not read — let alone execute, with JS evaluation opted
+     * in — `relay.config.js` for a build that runs no relay task
+     * (loop7 review). Non-fatal auto-read warnings therefore
+     * surface from the convention transforms themselves, when a
+     * relay task first resolves them ([RelayConfigWarnings.logOnce]
+     * deduplicates). Returns the discovered config file (including
+     * a `package.json` `relay` key, which the task merges like a
+     * JSON config).
      */
     private fun wireRelayConfigConventions(
         project: Project,
@@ -136,7 +150,7 @@ public class RelayGradlePlugin : Plugin<Project> {
             project.layout.file(
                 configValues.map { values ->
                     RelayConfigWarnings.logOnce(values)
-                    values.schemaPath?.let(::File)
+                    if (values.autoReadEnabled) values.schemaPath?.let(::File) else null
                 },
             ),
         )
@@ -144,39 +158,51 @@ public class RelayGradlePlugin : Plugin<Project> {
             project.layout.dir(
                 configValues.map { values ->
                     RelayConfigWarnings.logOnce(values)
-                    values.artifactDirectoryPath?.let(::File)
+                    if (values.autoReadEnabled) {
+                        values.artifactDirectoryPath?.let(::File)
+                    } else {
+                        null
+                    }
                 },
             ).orElse(project.layout.projectDirectory.dir("__generated__")),
         )
         extension.clientSchemaFiles.convention(
             configValues.map { values ->
                 RelayConfigWarnings.logOnce(values)
-                values.schemaExtensionPaths.map(::File)
+                if (values.autoReadEnabled) {
+                    values.schemaExtensionPaths.map(::File)
+                } else {
+                    emptyList()
+                }
             }.orElse(emptyList()),
         )
         return project.layout.file(
             configValues.map { values ->
                 RelayConfigWarnings.logOnce(values)
-                if (values.fromPackageJson) null else File(values.configFilePath)
+                File(values.configFilePath)
             },
         )
     }
 
     /**
      * Convention for `relay.compilerInputs`: relay config
-     * (json/js/cjs/mjs), package manifest and lockfiles (npm/yarn/pnpm;
-     * compiler version pin), and document sources anywhere under the
-     * compiler working directory (node_modules/build/.git/__generated__
-     * excluded), so non-`src/` layouts are tracked (loop5 L5-2).
+     * (json/js/cjs/mjs), package manifest and lockfiles (npm/yarn/
+     * pnpm; compiler version pin), and document sources anywhere
+     * under the compiler working directory (node_modules/build/
+     * .git/__generated__ excluded), so non-`src/` layouts are
+     * tracked (loop5 L5-2). Kotlin sources are included (loop9):
+     * the fork extracts `graphql("""...""")` documents from `.kt`
+     * files. The artifact and output directories are subtracted as
+     * file trees so generated `.graphql.kt` never invalidates the
+     * compiler's own inputs, wherever the user points them.
+     * Config/lockfile entries are tracked even while missing, so
+     * creating one re-runs the compiler.
      *
-     * Built only from lazy providers/file trees rooted at the extension
-     * properties — no `project.provider {}` lambda capturing Project or
-     * the extension, and no exclude-spec lambda — so the resulting task
-     * input collection is configuration-cache serializable (loop5 L5-9).
-     * The artifact directory is subtracted as a file tree so the
-     * compiler's own output never invalidates its inputs, wherever the
-     * user points it. Config/lockfile entries are tracked even while
-     * missing, so creating one re-runs the compiler.
+     * Built only from lazy providers/file trees rooted at the
+     * extension properties — no `project.provider {}` lambda
+     * capturing Project or the extension, and no exclude-spec
+     * lambda — so the resulting task input collection is
+     * configuration-cache serializable (loop5 L5-9).
      */
     private fun defaultCompilerInputs(
         project: Project,
@@ -191,22 +217,45 @@ public class RelayGradlePlugin : Plugin<Project> {
         val documents = project.objects.fileTree().from(base).apply {
             include(
                 "**/*.js", "**/*.jsx", "**/*.ts", "**/*.tsx",
+                "**/*.kt", "**/*.kts",
                 "**/*.graphql", "**/*.gql",
             )
             exclude(
                 "**/node_modules/**", "**/build/**", "**/.git/**",
-                "**/__generated__/**",
+                "**/__generated__/**", "**/__generated_kotlin__/**",
             )
         }
         val artifacts = project.objects.fileTree().from(extension.artifactDirectory)
-        return project.files(configAndLockFiles, documents.minus(artifacts))
+        val outputs = project.objects.fileTree().from(extension.outputDirectory)
+        return project.files(
+            configAndLockFiles,
+            documents.minus(artifacts).minus(outputs),
+        )
     }
 
     /**
-     * Adds the generated output directory to the named Kotlin source set.
-     * Reflection is used because the plugin deliberately has no compile
-     * dependency on the Kotlin Gradle plugin or AGP; the `named(...).configure`
-     * form also handles source sets created after this plugin is applied.
+     * Pre-generated artifacts tracked as task inputs: `.graphql.kt`
+     * + `RelaySchemaTypes.kt` under `relay.artifactDirectory`,
+     * minus the output directory tree so the compiler's own output
+     * is never also an input when both directories coincide.
+     */
+    private fun preGeneratedArtifacts(
+        project: Project,
+        extension: RelayExtension,
+    ): FileCollection {
+        val artifacts = project.objects.fileTree().from(extension.artifactDirectory).apply {
+            include("**/*.graphql.kt", "**/RelaySchemaTypes.kt")
+        }
+        val outputs = project.objects.fileTree().from(extension.outputDirectory)
+        return artifacts.minus(outputs)
+    }
+
+    /**
+     * Adds the generated output directory to the named Kotlin
+     * source set. Reflection is used because the plugin deliberately
+     * has no compile dependency on the Kotlin Gradle plugin or AGP;
+     * the `named(...).configure` form also handles source sets
+     * created after this plugin is applied.
      */
     private fun wireKotlinSourceSet(
         project: Project,
@@ -215,8 +264,8 @@ public class RelayGradlePlugin : Plugin<Project> {
     ) {
         // Failures here used to be swallowed silently (loop8): the
         // build then compiled without the generated sources and the
-        // only symptom was unresolved references to generated types.
-        // Warn loudly with the manual wiring as the fallback.
+        // only symptom was unresolved references to generated
+        // types. Warn loudly with the manual wiring as the fallback.
         fun warn(cause: Throwable?) {
             project.logger.warn(
                 "Relay-Kotlin: could not add the generated sources to the " +
@@ -253,13 +302,14 @@ public class RelayGradlePlugin : Plugin<Project> {
         provider: NamedDomainObjectProvider<Any>,
         action: (Any) -> Unit,
     ): Boolean {
-        // NamedDomainObjectProvider.configure(Action) via a dynamic proxy:
-        // the provider's element type is a Kotlin-plugin class that is not
-        // on this plugin's compile classpath.
+        // NamedDomainObjectProvider.configure(Action) via a dynamic
+        // proxy: the provider's element type is a Kotlin-plugin
+        // class that is not on this plugin's compile classpath.
         // Select configure(Action) specifically: the provider
-        // implementation also has a Groovy configure(Closure) overload,
-        // and picking that one (reflection order is unspecified) made
-        // Proxy creation fail and silently skipped wiring (loop8).
+        // implementation also has a Groovy configure(Closure)
+        // overload, and picking that one (reflection order is
+        // unspecified) made Proxy creation fail and silently skipped
+        // wiring (loop8).
         val configure = provider.javaClass.methods.firstOrNull {
             it.name == "configure" && it.parameterCount == 1 &&
                 it.parameterTypes[0].name == "org.gradle.api.Action"
@@ -277,15 +327,4 @@ public class RelayGradlePlugin : Plugin<Project> {
         configure.invoke(provider, proxy)
         return true
     }
-}
-
-/**
- * `onlyIf` condition for `runRelayCompiler`: run only when
- * `relay.runRelayCompiler` is true. A named [Serializable] [Spec] (not a
- * lambda) so the configuration cache can serialize it (loop5 L5-9); it
- * reads the task's own input property, capturing nothing.
- */
-internal class RunRelayCompilerSpec : Spec<org.gradle.api.Task>, Serializable {
-    override fun isSatisfiedBy(task: org.gradle.api.Task): Boolean =
-        task is RunRelayCompilerTask && task.runRelayCompiler.get()
 }

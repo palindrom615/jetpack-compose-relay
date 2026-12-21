@@ -1,20 +1,19 @@
-// Loop5 L5-9 note: a Gradle subproject of the same build cannot be applied
+// Loop9 note: a Gradle subproject of the same build cannot be applied
 // via `plugins { id("io.relaykotlin") }`, and Gradle 9 rejects
 // `buildscript { dependencies { classpath(project(":relay-gradle-plugin")) } }`
 // ("Project dependencies cannot be declared here"). The plugin is therefore
 // verified end-to-end by its TestKit test (`RelayGradlePluginTest`), which
-// regenerates the committed official relay-compiler artifacts in
-// `relay/__generated__/` with `scalarTypes DateTime -> kotlin.String` and
-// compares the output to the committed generated sources under
-// `src/commonMain/kotlin/io/relaykotlin/sample/generated/` used by
-// `SampleGeneratedDemo.kt`. Regenerate them from the repo root with:
-//   (cd sample-app && npx --yes relay-compiler@21.0.1 relay.config.json)
-//   ./gradlew :relay-compiler-adapter:run --args="\
-//     --artifacts <repo>/sample-app/relay/__generated__ \
-//     --output <repo>/sample-app/src/commonMain/kotlin \
-//     --package io.relaykotlin.sample.generated \
-//     --schema <repo>/sample-app/relay/schema.graphql \
-//     --scalar-type DateTime=kotlin.String"
+// syncs the committed fork-generated artifacts in `relay/__generated__/`
+// through `generateRelayKotlin` (runRelayCompiler=false) and compares the
+// output byte-for-byte. Here the committed artifacts are wired into
+// commonMain directly, mirroring the plugin's output-directory wiring.
+// Regenerate them from sample-app/ with the Kotlin compiler fork:
+//   npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1 relay.config.json
+// or a locally built fork binary:
+//   "$RELAY_COMPILER_BINARY" relay.config.json
+// (relay.config.json: language kotlin, kotlinPackage
+// io.relaykotlin.sample.generated, customScalarTypes
+// DateTime=kotlin.String, artifactDirectory ./relay/__generated__.)
 plugins {
     kotlin("multiplatform")
     kotlin("plugin.compose")
@@ -31,6 +30,10 @@ kotlin {
     }
 
     sourceSets {
+        commonMain {
+            // Committed fork-generated .graphql.kt artifacts (see header).
+            kotlin.srcDir("relay/__generated__")
+        }
         commonMain.dependencies {
             implementation(project(":relay-compose"))
             implementation(compose.runtime)

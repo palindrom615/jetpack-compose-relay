@@ -1,7 +1,8 @@
-# Sample schema for the relay plugin end-to-end demo (loop5 L5-9).
-# The committed artifacts in __generated__/ were produced by the official
-# relay-compiler 21.0.1 from SampleViewer.graphql against this schema;
-# regenerate with relay.config.json (see sample-app/build.gradle.kts).
+# Sample schema for the relay plugin end-to-end demo (loop9).
+# The committed *.graphql.kt artifacts in __generated__/ were produced
+# by the Kotlin Relay compiler fork from SampleViewer.js against this
+# schema; regenerate with relay.config.json (see
+# sample-app/build.gradle.kts).
 scalar DateTime
 
 type User {

@@ -3,11 +3,19 @@ public abstract class io/relaykotlin/gradle/GenerateRelayKotlinTask : org/gradle
 	public final fun generate ()V
 	public abstract fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getClientSchemaFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
-	public abstract fun getComposeImmutable ()Lorg/gradle/api/provider/Property;
+	public abstract fun getCompilerBinary ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getCompilerBinaryEnv ()Lorg/gradle/api/provider/Property;
+	public abstract fun getCompilerCommand ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getCompilerConfigFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getCompilerInputs ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getCompilerTimeoutSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getCompilerWorkingDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getEvaluateJsRelayConfig ()Lorg/gradle/api/provider/Property;
+	public abstract fun getMergedConfigFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getOutputDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPackageName ()Lorg/gradle/api/provider/Property;
-	public abstract fun getResolverSourceFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
-	public abstract fun getScalarTypes ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getPreGeneratedArtifacts ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getRunRelayCompiler ()Lorg/gradle/api/provider/Property;
 	public abstract fun getSchemaFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
@@ -15,19 +23,17 @@ public abstract class io/relaykotlin/gradle/RelayExtension {
 	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
 	public final fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public final fun getClientSchemaFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public final fun getCompilerBinary ()Lorg/gradle/api/file/RegularFileProperty;
 	public final fun getCompilerCommand ()Lorg/gradle/api/provider/ListProperty;
 	public final fun getCompilerConfigFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public final fun getCompilerInputs ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public final fun getCompilerTimeoutSeconds ()Lorg/gradle/api/provider/Property;
 	public final fun getCompilerWorkingDirectory ()Lorg/gradle/api/file/DirectoryProperty;
-	public final fun getComposeImmutable ()Lorg/gradle/api/provider/Property;
 	public final fun getEvaluateJsRelayConfig ()Lorg/gradle/api/provider/Property;
 	public final fun getOutputDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public final fun getPackageName ()Lorg/gradle/api/provider/Property;
 	public final fun getReadRelayConfig ()Lorg/gradle/api/provider/Property;
-	public final fun getResolverSourceFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public final fun getRunRelayCompiler ()Lorg/gradle/api/provider/Property;
-	public final fun getScalarTypes ()Lorg/gradle/api/provider/MapProperty;
 	public final fun getSchemaFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
@@ -35,19 +41,5 @@ public final class io/relaykotlin/gradle/RelayGradlePlugin : org/gradle/api/Plug
 	public fun <init> ()V
 	public synthetic fun apply (Ljava/lang/Object;)V
 	public fun apply (Lorg/gradle/api/Project;)V
-}
-
-public abstract class io/relaykotlin/gradle/RunRelayCompilerTask : org/gradle/api/DefaultTask {
-	public fun <init> ()V
-	public abstract fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;
-	public abstract fun getClientSchemaFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
-	public abstract fun getCompilerCommand ()Lorg/gradle/api/provider/ListProperty;
-	public abstract fun getCompilerConfigFile ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getCompilerInputs ()Lorg/gradle/api/file/ConfigurableFileCollection;
-	public abstract fun getCompilerTimeoutSeconds ()Lorg/gradle/api/provider/Property;
-	public abstract fun getCompilerWorkingDirectory ()Lorg/gradle/api/file/DirectoryProperty;
-	public abstract fun getRunRelayCompiler ()Lorg/gradle/api/provider/Property;
-	public abstract fun getSchemaFile ()Lorg/gradle/api/file/RegularFileProperty;
-	public final fun runCompiler ()V
 }
 

@@ -58,30 +58,32 @@ propagates as uncaught.
 
 ## Typed variables
 
-Generated operations carry a nested `Variables` class implementing
-`RelayVariables<Operation>` (loop6 L6-2), and every hook/imperative API
-has a typed overload requiring the variables bound to that exact
-operation — another operation's `Variables` is a compile error:
+Generated operations carry a top-level `<Operation>_Variables` class
+implementing `RelayVariables<Operation>` (loop6 L6-2; top-level
+`<Name>_Data` / `<Name>_Variables` shape since the loop9 fork
+compiler), and every hook/imperative API has a typed overload
+requiring the variables bound to that exact operation — another
+operation's variables type is a compile error:
 
 ```kotlin
-useLazyLoadQuery(FeedQuery, FeedQuery.Variables(first = 20))
-useSubscription(BannerSubscription, BannerSubscription.Variables(channel = "news"))
-commitLike(MutationConfig(variables = LikePostMutation.Variables(id = post.id)))
-loader.load(FeedQuery.Variables(first = 20))          // useQueryLoader
-pagination.refetch(FeedRefetchQuery.Variables(first = 20))
-fetchQuery(env, FeedQuery, FeedQuery.Variables(first = 20))   // imperative
-loadQuery(env, scope, FeedQuery, FeedQuery.Variables(first = 20))
-commitMutation(env, LikePostMutation, LikePostMutation.Variables(id = post.id))
+useLazyLoadQuery(FeedQuery, FeedQuery_Variables(first = 20))
+useSubscription(BannerSubscription, BannerSubscription_Variables(channel = "news"))
+commitLike(MutationConfig(variables = LikePostMutation_Variables(id = post.id)))
+loader.load(FeedQuery_Variables(first = 20))          // useQueryLoader
+pagination.refetch(FeedRefetchQuery_Variables(first = 20))
+fetchQuery(env, FeedQuery, FeedQuery_Variables(first = 20))   // imperative
+loadQuery(env, scope, FeedQuery, FeedQuery_Variables(first = 20))
+commitMutation(env, LikePostMutation, LikePostMutation_Variables(id = post.id))
 ```
 
-Operations without variables generate a `data object Variables` with an
-empty map (`NoVariables` is the hand-written equivalent), so the typed
+Operations without variables generate a `<Operation>_Variables` class
+with an empty map (`NoVariables` is the hand-written equivalent), so the typed
 overloads work uniformly. The `Map<String, Any?>` forms remain
 available everywhere for dynamic variables and are not deprecated.
 Two surfaces cannot verify ownership because their result type does not
 carry the operation type — `MutationConfig(variables = ...)` and
 `QueryLoader.load(...)` / refetch `refetch(...)` check the variable
-*fields* at compile time but accept any operation's `Variables`; pass
+*fields* at compile time but accept any operation's variables type; pass
 the owning operation's own. The runtime `commitMutation`/`loadQuery`/
 `fetchQuery` overloads do bind. `startDirectedQuery` has no typed
 overload (`DirectedRelayQuery` erases the concrete query type); use
@@ -123,7 +125,7 @@ Button(
     onClick = {
         commitLike(
             MutationConfig(
-                variables = LikePostMutation.Variables(id = post.id),
+                variables = LikePostMutation_Variables(id = post.id),
                 optimisticResponse = mapOf("likePost" to mapOf("id" to post.id, "likes" to post.likes + 1)),
             ),
         )

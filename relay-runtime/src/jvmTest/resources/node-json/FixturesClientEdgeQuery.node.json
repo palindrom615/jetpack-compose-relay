@@ -1,0 +1,505 @@
+{
+  "fragment": {
+    "argumentDefinitions": [],
+    "kind": "Fragment",
+    "metadata": {
+      "hasClientEdges": true
+    },
+    "name": "FixturesClientEdgeQuery",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "User",
+        "kind": "LinkedField",
+        "name": "viewer",
+        "plural": false,
+        "selections": [
+          {
+            "args": null,
+            "kind": "FragmentSpread",
+            "name": "FixturesClientEdgeUser_user"
+          }
+        ],
+        "storageKey": null
+      },
+      {
+        "kind": "ClientEdgeToClientObject",
+        "concreteType": "SavedFilter",
+        "modelResolvers": {
+          "SavedFilter": {
+            "alias": null,
+            "args": null,
+            "fragment": {
+              "args": null,
+              "kind": "FragmentSpread",
+              "name": "SavedFilter__id"
+            },
+            "kind": "RelayResolver",
+            "name": "__relay_model_instance",
+            "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "SavedFilter__id", "graphqlModulePath": "SavedFilter__id", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "SavedFilter"}, "injectedFieldName": "id", "injectedFieldIsPlural": true}},
+            "path": "savedFilter.__relay_model_instance"
+          }
+        },
+        "serverObjectOperations": null,
+        "backingField": {
+          "alias": null,
+          "args": null,
+          "fragment": null,
+          "kind": "RelayResolver",
+          "name": "savedFilter",
+          "resolverModule": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "savedFilter"},
+          "path": "savedFilter"
+        },
+        "linkedField": {
+          "alias": null,
+          "args": null,
+          "concreteType": "SavedFilter",
+          "kind": "LinkedField",
+          "name": "savedFilter",
+          "plural": false,
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "fragment": {
+                "args": null,
+                "kind": "FragmentSpread",
+                "name": "SavedFilter____relay_model_instance"
+              },
+              "kind": "RelayResolver",
+              "name": "label",
+              "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "SavedFilter____relay_model_instance", "graphqlModulePath": "SavedFilter____relay_model_instance", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "label"}, "injectedFieldName": "__relay_model_instance", "injectedFieldIsPlural": true}},
+              "path": "savedFilter.label"
+            },
+            {
+              "kind": "ClientEdgeToServerObject",
+              "operation": {"__graphqlModule": "ClientEdgeQuery_FixturesClientEdgeQuery_savedFilter__owner"},
+              "backingField": {
+                "alias": null,
+                "args": null,
+                "fragment": {
+                  "args": null,
+                  "kind": "FragmentSpread",
+                  "name": "SavedFilter____relay_model_instance"
+                },
+                "kind": "RelayResolver",
+                "name": "owner",
+                "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "SavedFilter____relay_model_instance", "graphqlModulePath": "SavedFilter____relay_model_instance", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "owner"}, "injectedFieldName": "__relay_model_instance", "injectedFieldIsPlural": true}},
+                "path": "savedFilter.owner"
+              },
+              "linkedField": {
+                "alias": null,
+                "args": null,
+                "concreteType": "User",
+                "kind": "LinkedField",
+                "name": "owner",
+                "plural": false,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "id",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "name",
+                    "storageKey": null
+                  }
+                ],
+                "storageKey": null
+              }
+            }
+          ],
+          "storageKey": null
+        }
+      },
+      {
+        "kind": "ClientEdgeToClientObject",
+        "concreteType": "LocalProfile",
+        "modelResolvers": null,
+        "serverObjectOperations": null,
+        "backingField": {
+          "alias": null,
+          "args": null,
+          "fragment": null,
+          "kind": "RelayResolver",
+          "name": "profiles",
+          "resolverModule": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "profiles"},
+          "path": "profiles",
+          "normalizationInfo": {
+            "kind": "WeakModel",
+            "concreteType": "LocalProfile",
+            "plural": true
+          }
+        },
+        "linkedField": {
+          "alias": null,
+          "args": null,
+          "concreteType": "LocalProfile",
+          "kind": "LinkedField",
+          "name": "profiles",
+          "plural": true,
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "fragment": {
+                "args": null,
+                "kind": "FragmentSpread",
+                "name": "LocalProfile____relay_model_instance"
+              },
+              "kind": "RelayResolver",
+              "name": "displayName",
+              "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "LocalProfile____relay_model_instance", "graphqlModulePath": "LocalProfile____relay_model_instance", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "displayName"}, "injectedFieldName": "__relay_model_instance", "injectedFieldIsPlural": true}},
+              "path": "profiles.displayName"
+            },
+            {
+              "alias": null,
+              "args": null,
+              "fragment": {
+                "args": null,
+                "kind": "FragmentSpread",
+                "name": "LocalProfile____relay_model_instance"
+              },
+              "kind": "RelayResolver",
+              "name": "score",
+              "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "LocalProfile____relay_model_instance", "graphqlModulePath": "LocalProfile____relay_model_instance", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "score"}, "injectedFieldName": "__relay_model_instance", "injectedFieldIsPlural": true}},
+              "path": "profiles.score"
+            }
+          ],
+          "storageKey": null
+        }
+      }
+    ],
+    "type": "Query",
+    "abstractKey": null
+  },
+  "kind": "Request",
+  "operation": {
+    "argumentDefinitions": [],
+    "kind": "Operation",
+    "name": "FixturesClientEdgeQuery",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "User",
+        "kind": "LinkedField",
+        "name": "viewer",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "id",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "name",
+            "storageKey": null
+          },
+          {
+            "name": "bestFriend",
+            "args": null,
+            "fragment": {
+              "kind": "InlineFragment",
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "id",
+                  "storageKey": null
+                }
+              ],
+              "type": "User",
+              "abstractKey": null
+            },
+            "kind": "RelayResolver",
+            "storageKey": null,
+            "isOutputType": false
+          },
+          {
+            "kind": "ClientEdgeToClientObject",
+            "backingField": {
+              "name": "profile",
+              "args": null,
+              "fragment": {
+                "kind": "InlineFragment",
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "name",
+                    "storageKey": null
+                  }
+                ],
+                "type": "User",
+                "abstractKey": null
+              },
+              "kind": "RelayResolver",
+              "storageKey": null,
+              "isOutputType": true
+            },
+            "linkedField": {
+              "alias": null,
+              "args": null,
+              "concreteType": "LocalProfile",
+              "kind": "LinkedField",
+              "name": "profile",
+              "plural": false,
+              "selections": [
+                {
+                  "name": "displayName",
+                  "args": null,
+                  "fragment": {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "__relay_model_instance",
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "LocalProfile",
+                    "abstractKey": null
+                  },
+                  "kind": "RelayResolver",
+                  "storageKey": null,
+                  "isOutputType": true
+                },
+                {
+                  "name": "score",
+                  "args": null,
+                  "fragment": {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "__relay_model_instance",
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "LocalProfile",
+                    "abstractKey": null
+                  },
+                  "kind": "RelayResolver",
+                  "storageKey": null,
+                  "isOutputType": true
+                },
+                {
+                  "name": "friend",
+                  "args": null,
+                  "fragment": {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "__relay_model_instance",
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "LocalProfile",
+                    "abstractKey": null
+                  },
+                  "kind": "RelayResolver",
+                  "storageKey": null,
+                  "isOutputType": false
+                }
+              ],
+              "storageKey": null
+            }
+          }
+        ],
+        "storageKey": null
+      },
+      {
+        "kind": "ClientEdgeToClientObject",
+        "backingField": {
+          "name": "savedFilter",
+          "args": null,
+          "fragment": null,
+          "kind": "RelayResolver",
+          "storageKey": null,
+          "isOutputType": false
+        },
+        "linkedField": {
+          "alias": null,
+          "args": null,
+          "concreteType": "SavedFilter",
+          "kind": "LinkedField",
+          "name": "savedFilter",
+          "plural": false,
+          "selections": [
+            {
+              "name": "label",
+              "args": null,
+              "fragment": {
+                "kind": "InlineFragment",
+                "selections": [
+                  {
+                    "name": "__relay_model_instance",
+                    "args": null,
+                    "fragment": {
+                      "kind": "InlineFragment",
+                      "selections": [
+                        {
+                          "alias": null,
+                          "args": null,
+                          "kind": "ScalarField",
+                          "name": "id",
+                          "storageKey": null
+                        }
+                      ],
+                      "type": "SavedFilter",
+                      "abstractKey": null
+                    },
+                    "kind": "RelayResolver",
+                    "storageKey": null,
+                    "isOutputType": false
+                  }
+                ],
+                "type": "SavedFilter",
+                "abstractKey": null
+              },
+              "kind": "RelayResolver",
+              "storageKey": null,
+              "isOutputType": true
+            },
+            {
+              "name": "owner",
+              "args": null,
+              "fragment": {
+                "kind": "InlineFragment",
+                "selections": [
+                  {
+                    "name": "__relay_model_instance",
+                    "args": null,
+                    "fragment": {
+                      "kind": "InlineFragment",
+                      "selections": [
+                        {
+                          "alias": null,
+                          "args": null,
+                          "kind": "ScalarField",
+                          "name": "id",
+                          "storageKey": null
+                        }
+                      ],
+                      "type": "SavedFilter",
+                      "abstractKey": null
+                    },
+                    "kind": "RelayResolver",
+                    "storageKey": null,
+                    "isOutputType": false
+                  }
+                ],
+                "type": "SavedFilter",
+                "abstractKey": null
+              },
+              "kind": "RelayResolver",
+              "storageKey": null,
+              "isOutputType": false
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "id",
+              "storageKey": null
+            }
+          ],
+          "storageKey": null
+        }
+      },
+      {
+        "kind": "ClientEdgeToClientObject",
+        "backingField": {
+          "name": "profiles",
+          "args": null,
+          "fragment": null,
+          "kind": "RelayResolver",
+          "storageKey": null,
+          "isOutputType": true
+        },
+        "linkedField": {
+          "alias": null,
+          "args": null,
+          "concreteType": "LocalProfile",
+          "kind": "LinkedField",
+          "name": "profiles",
+          "plural": true,
+          "selections": [
+            {
+              "name": "displayName",
+              "args": null,
+              "fragment": {
+                "kind": "InlineFragment",
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "__relay_model_instance",
+                    "storageKey": null
+                  }
+                ],
+                "type": "LocalProfile",
+                "abstractKey": null
+              },
+              "kind": "RelayResolver",
+              "storageKey": null,
+              "isOutputType": true
+            },
+            {
+              "name": "score",
+              "args": null,
+              "fragment": {
+                "kind": "InlineFragment",
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "__relay_model_instance",
+                    "storageKey": null
+                  }
+                ],
+                "type": "LocalProfile",
+                "abstractKey": null
+              },
+              "kind": "RelayResolver",
+              "storageKey": null,
+              "isOutputType": true
+            }
+          ],
+          "storageKey": null
+        }
+      }
+    ]
+  },
+  "params": {
+    "cacheID": "50e515f4caac1dff2b067c78b8bc2696",
+    "id": null,
+    "metadata": {},
+    "name": "FixturesClientEdgeQuery",
+    "operationKind": "query",
+    "text": "query FixturesClientEdgeQuery {\n  viewer {\n    ...FixturesClientEdgeUser_user\n    id\n  }\n}\n\nfragment FixturesClientEdgeUser_user on User {\n  id\n  name\n  ...FixturesUserBestFriend_user\n  ...FixturesUserProfile_user\n}\n\nfragment FixturesUserBestFriend_user on User {\n  id\n}\n\nfragment FixturesUserProfile_user on User {\n  name\n}\n"
+  }
+}

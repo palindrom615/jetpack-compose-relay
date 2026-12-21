@@ -2,8 +2,9 @@ package io.relaykotlin.sample
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
-/** Loop5 L5-9: plugin-generated SampleViewer code is compiled and used. */
+/** Loop9: fork-generated SampleViewer Kotlin artifacts compile and run. */
 class SampleGeneratedDemoTest {
 
     @Test
@@ -18,6 +19,24 @@ class SampleGeneratedDemoTest {
         )
         assertEquals("u1", data.id)
         assertEquals("Ada (3 posts, joined 2026-01-01T00:00:00Z)", sampleViewerSummary(data))
+    }
+
+    @Test
+    fun generatedQueryParsesReaderSnapshot() {
+        val data = parseSampleViewerQuery(
+            mapOf(
+                "viewer" to mapOf(
+                    "id" to "u1",
+                    "__id" to "u1",
+                    "__fragments" to mapOf(
+                        "SampleViewer_user" to emptyMap<String, Any?>(),
+                    ),
+                ),
+            ),
+        )
+        assertEquals("u1", data.viewer?.id)
+        assertEquals("u1", data.viewer?.__id)
+        assertNull(parseSampleViewerQuery(mapOf("viewer" to null)).viewer)
     }
 
     @Test

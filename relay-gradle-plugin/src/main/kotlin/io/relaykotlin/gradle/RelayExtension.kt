@@ -1,89 +1,152 @@
 package io.relaykotlin.gradle
 
-import io.relaykotlin.compiler.RelayCompilerRunner
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.model.ObjectFactory
 import org.gradle.api.provider.ListProperty
-import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import javax.inject.Inject
 
+// File-private, not a companion const: a `const val` in even a private
+// companion object is hoisted to a public static final field and leaks
+// into the published API dump.
+private val DEFAULT_COMPILER_COMMAND = listOf(
+    "npx", "--yes", "@palindrom615/relay-compiler@21.0.1-kotlin.1",
+)
+private const val DEFAULT_COMPILER_TIMEOUT_SECONDS = 300L
+
+/**
+ * `relay { ... }` DSL (loop9 shape). Code generation is done by the
+ * Relay compiler fork itself (`language: "kotlin"` emitting
+ * `.graphql.kt` artifacts); there is no Kotlin-side codegen anymore.
+ * Custom scalar mapping and Compose `@Immutable` annotation moved to
+ * relay.config (`customScalarTypes`, `kotlinComposeImmutable`), and
+ * Relay Resolver docblocks are read by the compiler from the
+ * document sources — the old `scalarTypes` / `composeImmutable` /
+ * `resolverSourceFiles` DSL properties were removed (breaking).
+ */
 public abstract class RelayExtension @Inject constructor(objects: ObjectFactory) {
+
+    /**
+     * Package declaration for generated `.graphql.kt` artifacts.
+     * Passed to the compiler as `kotlinPackage` (merged into JSON
+     * configs; JS configs must declare the same value).
+     */
     public val packageName: Property<String> = objects.property(String::class.java)
         .convention("io.relaykotlin.generated")
 
     /**
-     * Directory relay-compiler writes artifacts to. Convention:
-     * `artifactDirectory` from the auto-read relay config
-     * ([readRelayConfig]), else `__generated__` in the project directory.
+     * Directory holding pre-generated `.graphql.kt` artifacts, used
+     * when [runRelayCompiler] is false (the task syncs them into
+     * [outputDirectory]). Convention: `artifactDirectory` from the
+     * auto-read relay config ([readRelayConfig]), else `__generated__`
+     * in the project directory. When the compiler runs, it writes to
+     * [outputDirectory] instead (JSON configs) or to the JS config's
+     * `artifactDirectory`, which is then synced — this property does
+     * not redirect compiler output.
      */
     public val artifactDirectory: DirectoryProperty = objects.directoryProperty()
 
+    /**
+     * Directory the generated `.graphql.kt` sources are wired into
+     * Kotlin source sets from. Convention:
+     * `build/generated/source/relay/kotlin`. The compiler task owns
+     * this directory: stale generated files are removed on each run,
+     * so do not point it at a hand-written source tree.
+     */
     public val outputDirectory: DirectoryProperty = objects.directoryProperty()
 
     /**
-     * GraphQL SDL schema for typed codegen. Convention: `schema` from
-     * the auto-read relay config ([readRelayConfig]) when present.
+     * GraphQL SDL schema. Convention: `schema` from the auto-read
+     * relay config ([readRelayConfig]) when present. Tracked as a
+     * compiler-task input so schema edits re-run the compiler; when
+     * no relay.config exists, it (with [clientSchemaFiles]) is used
+     * to synthesize one. When a relay.config exists, its `schema`
+     * wins for the compiler itself.
      */
     public val schemaFile: RegularFileProperty = objects.fileProperty()
 
     /**
      * Client schema extension SDL files (the same files passed to
      * relay-compiler via `schemaExtensions`; convention is the
-     * auto-read config's `schemaExtensions`, see [readRelayConfig]);
-     * merged with [schemaFile] so
-     * client-extension fields are typed in generated Kotlin. Tracked as
-     * an input of both the compiler task and codegen, so editing one
-     * re-runs relay-compiler, not just codegen over stale artifacts.
+     * auto-read config's `schemaExtensions`, see [readRelayConfig]).
+     * Tracked as compiler-task inputs, and used for the synthesized
+     * config when no relay.config exists.
      */
     public val clientSchemaFiles: ConfigurableFileCollection = objects.fileCollection()
 
     /**
-     * JS/TS files/directories carrying `@relayField` Relay Resolver
-     * docblocks; return types are merged so resolver fields are typed.
-     */
-    public val resolverSourceFiles: ConfigurableFileCollection = objects.fileCollection()
-
-    /**
-     * Primary path (default): invoke the official Meta relay-compiler before
-     * Kotlin codegen, so GraphQL validation/transforms are the compiler's.
-     * Set to false only when artifacts are committed/pre-generated elsewhere.
+     * Primary path (default): invoke the Kotlin Relay compiler fork
+     * before Kotlin compilation, so GraphQL validation, transforms,
+     * and Kotlin codegen are all the compiler's. Set to false only
+     * when `.graphql.kt` artifacts are committed/pre-generated in
+     * [artifactDirectory]; the task then syncs them into
+     * [outputDirectory] without invoking any compiler.
      */
     public val runRelayCompiler: Property<Boolean> = objects.property(Boolean::class.java)
         .convention(true)
 
     /**
-     * Compiler invocation. Defaults to the version-pinned
-     * `npx --yes relay-compiler@21.0.1`; point it at a project-local binary
-     * (e.g. `listOf("./node_modules/.bin/relay-compiler")`) when the project
-     * pins relay-compiler in its own package.json.
+     * Compiler invocation. Defaults to the version-pinned fork
+     * package `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`
+     * (the Relay v21.0.1 fork with the Kotlin language target; the
+     * official `relay-compiler` cannot emit Kotlin). Point it at a
+     * project-local binary (e.g.
+     * `listOf("./node_modules/.bin/relay-compiler")` with the fork
+     * pinned in package.json) when the project manages the compiler
+     * itself. [compilerBinary] and the `RELAY_COMPILER_BINARY`
+     * environment variable take precedence over this command.
      */
     public val compilerCommand: ListProperty<String> = objects.listProperty(String::class.java)
-        .convention(RelayCompilerRunner.DEFAULT_COMMAND)
+        .convention(DEFAULT_COMPILER_COMMAND)
 
-    /** Explicit relay.config file; when unset the compiler searches upward from [compilerWorkingDirectory]. */
+    /**
+     * Explicit fork compiler binary (a locally built `relay`
+     * executable), bypassing [compilerCommand] entirely. Precedence:
+     * this property, then the `RELAY_COMPILER_BINARY` environment
+     * variable, then [compilerCommand]. Use it when the npm package
+     * is not published/available in your environment, e.g.
+     * `compilerBinary.set(file("/path/to/relay-fork/compiler/target/debug/relay"))`.
+     * The binary must exist and be executable, or the task fails
+     * naming this property.
+     */
+    public val compilerBinary: RegularFileProperty = objects.fileProperty()
+
+    /**
+     * Explicit relay.config file; when unset the plugin discovers
+     * `relay.config.json` / `.js` / `.cjs` / `.mjs` (then a
+     * `package.json` `relay` key) searching upward from
+     * [compilerWorkingDirectory]. JSON configs are merged with
+     * `language: "kotlin"`, `kotlinPackage` = [packageName], and
+     * `artifactDirectory` = [outputDirectory] overrides (written to
+     * the build directory; your file is not modified). JS configs
+     * cannot be merged and are validated instead: they must declare
+     * `language: 'kotlin'` and a matching `kotlinPackage` as plain
+     * literals (or be evaluated via [evaluateJsRelayConfig]).
+     */
     public val compilerConfigFile: RegularFileProperty = objects.fileProperty()
 
     /**
      * Auto-read the relay-compiler config (loop6 L6-6, default true):
      * `schema`, `artifactDirectory`, and `schemaExtensions` from
      * [compilerConfigFile], or from the first `relay.config.json` /
-     * `.js` / `.cjs` / `.mjs` (then a `package.json` `relay` key) found
-     * searching upward from [compilerWorkingDirectory], become the
-     * conventions for [schemaFile], [artifactDirectory], and
+     * `.js` / `.cjs` / `.mjs` (then a `package.json` `relay` key)
+     * found searching upward from [compilerWorkingDirectory], become
+     * the conventions for [schemaFile], [artifactDirectory], and
      * [clientSchemaFiles] — declare paths once, in the config the
-     * compiler already reads. Explicit DSL values always override the
-     * config (`schemaFile.set(...)`, `artifactDirectory.set(...)`;
+     * compiler already reads. Explicit DSL values always override
+     * the config (`schemaFile.set(...)`, `artifactDirectory.set(...)`;
      * `clientSchemaFiles.from(...)` replaces the config's
-     * `schemaExtensions` wholesale). JSON configs are parsed fully; JS
-     * configs are evaluated with node when [evaluateJsRelayConfig]
-     * allows it, else only plain string/array literals are extracted
-     * and dynamic values are skipped with a warning. Multi-project
-     * (`projects`) configs are skipped with a warning either way. Set
-     * to false to disable auto-read entirely (the compiler still reads
-     * its own config).
+     * `schemaExtensions` wholesale). JSON configs are parsed fully;
+     * JS configs are evaluated with node when
+     * [evaluateJsRelayConfig] allows it, else only plain string/array
+     * literals are extracted and dynamic values are skipped with a
+     * warning. Multi-project (`projects`) configs are skipped with a
+     * warning either way. Set to false to disable the conventions
+     * (the config is still located and parsed so the compiler task
+     * can merge/validate the Kotlin language overrides; JS configs
+     * are still only executed with [evaluateJsRelayConfig] opt-in).
      */
     public val readRelayConfig: Property<Boolean> = objects.property(Boolean::class.java)
         .convention(true)
@@ -91,26 +154,24 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
     /**
      * Evaluate a JS relay config (`relay.config.js` / `.cjs` / `.mjs`)
      * with node during auto-read (loop7), so dynamic values —
-     * variables, spreads, `path.join(__dirname, ...)`, function calls,
-     * `process.env` — resolve exactly as relay-compiler sees them,
-     * instead of only plain literals being extracted.
+     * variables, spreads, `path.join(__dirname, ...)`, function
+     * calls, `process.env` — resolve exactly as relay-compiler sees
+     * them, instead of only plain literals being extracted. This
+     * also feeds the JS-config validation (`language` /
+     * `kotlinPackage` / `artifactDirectory`) in the compiler task.
      *
      * Explicit opt-in only: unset (default) or false never executes
-     * the config — only plain string/array literals are extracted and
-     * dynamic values are skipped with a warning naming this property.
-     * Set to true to evaluate with node when the auto-read conventions
-     * are resolved for a relay task; the plugin never resolves them
-     * during configuration, so `help`/`clean`/IDE sync do not execute
-     * the config either way. (There is no "evaluate while
-     * [runRelayCompiler] is true" default: conventions resolve while
-     * snapshotting task inputs, before the compiler task's
-     * `onlyIf`/up-to-date state is known, so that default would run
-     * the config for builds that never invoke relay-compiler.)
-     * Evaluation runs in a child process with a 10s timeout;
-     * if node is missing, the config throws, or it times out, auto-read
-     * falls back to literal extraction with a warning — the build does
-     * not fail. Files/environment the config reads are not tracked by
-     * the configuration cache (only the config file is).
+     * the config — only plain string/array literals are extracted
+     * and dynamic values are skipped with a warning naming this
+     * property. Set to true to evaluate with node when the auto-read
+     * conventions are resolved for a relay task; the plugin never
+     * resolves them during configuration, so `help`/`clean`/IDE sync
+     * do not execute the config either way. Evaluation runs in a
+     * child process with a 10s timeout; if node is missing, the
+     * config throws, or it times out, auto-read falls back to
+     * literal extraction with a warning — the build does not fail.
+     * Files/environment the config reads are not tracked by the
+     * configuration cache (only the config file is).
      */
     public val evaluateJsRelayConfig: Property<Boolean> =
         objects.property(Boolean::class.java)
@@ -122,55 +183,23 @@ public abstract class RelayExtension @Inject constructor(objects: ObjectFactory)
     public val compilerWorkingDirectory: DirectoryProperty = objects.directoryProperty()
 
     public val compilerTimeoutSeconds: Property<Long> = objects.property(Long::class.java)
-        .convention(RelayCompilerRunner.DEFAULT_TIMEOUT_SECONDS)
+        .convention(DEFAULT_COMPILER_TIMEOUT_SECONDS)
 
     /**
-     * Files the official compiler reads, tracked as inputs of the
-     * `runRelayCompiler` task so document/config changes re-run it
-     * (parity item 13, loop5 L5-2). Convention: `relay.config.json` /
-     * `relay.config.js` / `.cjs` / `.mjs`, `package.json`,
-     * `package-lock.json` / `yarn.lock` / `pnpm-lock.yaml`, and
-     * JS/TS/GraphQL sources anywhere under the compiler working
-     * directory (`node_modules`, `build`, `.git`, `__generated__`, and
-     * the artifact directory excluded), so non-`src/` layouts are
-     * covered. Add with `compilerInputs.from(...)`, or replace entirely
-     * with `compilerInputs.setFrom(...)` — in particular for monorepos
-     * where scanning the whole working directory is too broad, or when
-     * the compiler binary/version pin is not captured by a lockfile.
+     * Files the compiler reads, tracked as inputs of the
+     * `generateRelayKotlin` task so document/config changes re-run
+     * it. Convention: `relay.config.json` / `relay.config.js` /
+     * `.cjs` / `.mjs`, `package.json`, `package-lock.json` /
+     * `yarn.lock` / `pnpm-lock.yaml`, and JS/TS/Kotlin/GraphQL
+     * sources anywhere under the compiler working directory
+     * (`node_modules`, `build`, `.git`, `__generated__`, the
+     * artifact directory, and the output directory excluded), so
+     * non-`src/` layouts and `graphql("""...""")` Kotlin documents
+     * are covered. Add with `compilerInputs.from(...)`, or replace
+     * entirely with `compilerInputs.setFrom(...)` — in particular
+     * for monorepos where scanning the whole working directory is
+     * too broad, or when the compiler binary/version pin is not
+     * captured by a lockfile.
      */
     public val compilerInputs: ConfigurableFileCollection = objects.fileCollection()
-
-    /**
-     * Custom scalar type mapping (loop5 L5-7): GraphQL scalar name ->
-     * fully-qualified Kotlin type name, e.g.
-     * `scalarTypes.put("DateTime", "java.time.Instant")`. Mapped scalars
-     * type generated fields, operation variables, and input fields
-     * (including inside lists) instead of `Any`; unmapped scalars keep
-     * the `Any`/`Any?` default. String wire values decode via
-     * parse/fromString/constructor for well-known types
-     * (java.time.*, UUID, BigDecimal/BigInteger, kotlinx-datetime);
-     * other mapped types must arrive already typed (register a runtime
-     * `ScalarCodec` for the scalar). Variables encode via `toString()`
-     * (identity for String/number/Boolean mappings).
-     */
-    public val scalarTypes: MapProperty<String, String> =
-        objects.mapProperty(String::class.java, String::class.java)
-
-    /**
-     * Annotate generated data classes (fragment/operation `Data`,
-     * nested selection classes, `Variables`, input objects, and
-     * schema types) with `@androidx.compose.runtime.Immutable` so
-     * Compose treats them as stable and can skip recomposing
-     * composables that take them directly (loop8). Opt-in, default
-     * false: the annotation forces an `androidx.compose.runtime`
-     * dependency on every consumer of the generated sources and
-     * asserts an immutability the generator cannot prove for
-     * `List`/`Map`/`Any` properties, so enable it only when the
-     * generated package compiles with Compose and that assertion
-     * holds for your data. Equivalent to `--compose-immutable` in
-     * the adapter CLI / `composeImmutable = true` on
-     * `RelayCompilerRunner`/`KotlinCodeGenerator.generate`.
-     */
-    public val composeImmutable: Property<Boolean> = objects.property(Boolean::class.java)
-        .convention(false)
 }

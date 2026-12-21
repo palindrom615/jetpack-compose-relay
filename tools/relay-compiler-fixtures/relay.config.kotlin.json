@@ -1,0 +1,8 @@
+{
+  "src": "./src",
+  "schema": "./schema.graphql",
+  "schemaExtensions": ["./clientSchema.graphql"],
+  "artifactDirectory": "./__generated_kotlin__",
+  "language": "kotlin",
+  "kotlinPackage": "io.relaykotlin.fixtures.generated"
+}

@@ -40,9 +40,11 @@ plugins {
 }
 ```
 
-Requirements: Gradle 9.x running on JDK 17 or newer (the plugin and
-compiler adapter target JVM 17, like the runtime modules), and
-Node.js for the default `npx --yes relay-compiler@21.0.1` invocation.
+Requirements: Gradle 9.x running on JDK 17 or newer (the plugin
+targets JVM 17, like the runtime modules), and Node.js for the
+default `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`
+fork invocation (or a locally built fork binary via
+`compilerBinary` / `RELAY_COMPILER_BINARY`).
 
 relay {
     packageName.set("com.example.graphql.generated")
@@ -55,13 +57,18 @@ relay {
     // only); evaluateJsRelayConfig.set(true) opts into evaluating
     // them with node (like relay-compiler itself does) so dynamic
     // values resolve.
-    // Default primary path: invoke the official Meta relay-compiler
-    // (`npx --yes relay-compiler@21.0.1`) before Kotlin codegen.
-    // Requires Node.js + relay.config.json. Set runRelayCompiler.set(false)
-    // only when artifacts are pre-generated/committed, or compilerCommand
-    // to listOf("./node_modules/.bin/relay-compiler") for a project-local pin.
-    // composeImmutable.set(true) annotates generated data classes with
-    // @androidx.compose.runtime.Immutable (Compose stability opt-in;
+    // Default primary path: invoke the Kotlin Relay compiler fork
+    // (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1`),
+    // which emits .graphql.kt directly. Requires Node.js +
+    // relay.config.json (JSON configs are merged with
+    // language/kotlinPackage/artifactDirectory overrides; JS configs
+    // are validated). Set runRelayCompiler.set(false) only when
+    // .graphql.kt artifacts are pre-generated/committed, or
+    // compilerCommand to listOf("./node_modules/.bin/relay-compiler")
+    // for a project-local fork pin.
+    // Custom scalars / @Immutable live in relay.config:
+    // "customScalarTypes": {"DateTime": "kotlin.String"},
+    // "kotlinComposeImmutable": true (Compose stability opt-in;
     // default false so generated sources need no Compose dependency).
 }
 ```

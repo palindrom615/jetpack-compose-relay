@@ -2,6 +2,7 @@
   "src": "./relay",
   "schema": "./relay/schema.graphql",
   "artifactDirectory": "./relay/__generated__",
-  "language": "javascript",
-  "eagerEsModules": false
+  "language": "kotlin",
+  "kotlinPackage": "io.relaykotlin.sample.generated",
+  "customScalarTypes": { "DateTime": "kotlin.String" }
 }

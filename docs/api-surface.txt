@@ -94,6 +94,9 @@ relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetada
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public fun parseOperationHeaderDirectives(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public fun stripLivePollingDirectives(operationText: String): String {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/LiveQueryMetadata.kt:public fun RequestParameters.textForNetwork(): String? =
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayArtifactJson.kt:public data class ParsedRefetchMetadata(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayArtifactJson.kt:public data class ParsedFragmentArtifact(
+relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayArtifactJson.kt:public object RelayArtifactJson {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public enum class OperationKind {
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class RequestParameters(
 relay-runtime/src/commonMain/kotlin/io/relaykotlin/runtime/query/RelayAst.kt:public data class ConcreteRequest(
@@ -221,7 +224,6 @@ relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragmen
 relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseRefetchableFragment.kt:public fun <TData> RefetchableResult<TData>.refetch(
 relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseSubscription.kt:public fun <TData> useSubscription(
 relay-compose/src/commonMain/kotlin/io/relaykotlin/compose/UseSubscription.kt:public fun <TData, TSubscription : RelaySubscription<TData>> useSubscription(
-== relay-compiler-adapter
 == relay-gradle-plugin
 == relay-network-okhttp
 relay-network-okhttp/src/jvmAndroidMain/kotlin/io/relaykotlin/network/okhttp/OkHttpRelayNetwork.kt:public class OkHttpTransport(

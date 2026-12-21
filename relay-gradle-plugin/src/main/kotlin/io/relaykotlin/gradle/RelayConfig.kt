@@ -21,10 +21,18 @@ import java.util.concurrent.TimeUnit
  * Explicit Gradle DSL values always override these: they are wired as
  * property *conventions*, never as explicit values.
  *
- * [srcPath]/[language] are parsed for completeness/diagnostics but not
- * wired into the DSL: `compilerInputs` already tracks document sources
- * under the working directory, and artifact suffixes for both
- * `javascript` and `typescript` output are already recognized.
+ * [srcPath] is parsed for completeness/diagnostics but not wired into
+ * the DSL: `compilerInputs` already tracks document sources under the
+ * working directory. [language]/[kotlinPackage] drive the compiler
+ * task's config handling (loop9): JSON configs are merged with
+ * `language: "kotlin"` + `kotlinPackage` overrides, JS configs are
+ * validated against them. [autoReadEnabled] records
+ * `relay.readRelayConfig`: the config is always located and parsed
+ * (the compiler task needs it to build/validate the effective
+ * config), but schema/artifact/client-schema conventions are only
+ * wired when auto-read is enabled. [multiProject] marks a
+ * `projects: { ... }` config, which neither auto-read nor the
+ * merged-config path can resolve to a single project.
  */
 internal data class RelayConfigValues(
     val configFilePath: String,
@@ -35,6 +43,9 @@ internal data class RelayConfigValues(
     val schemaExtensionPaths: List<String>,
     val srcPath: String?,
     val language: String?,
+    val kotlinPackage: String?,
+    val multiProject: Boolean = false,
+    val autoReadEnabled: Boolean = true,
     /** Non-fatal problems (dynamic JS values, multi-project config, ...). */
     val warnings: List<String>,
 ) : Serializable
@@ -80,7 +91,11 @@ internal abstract class RelayConfigValueSource :
         /** `relay.compilerWorkingDirectory`; discovery searches upward from here. */
         val workingDirectory: DirectoryProperty
 
-        /** `relay.readRelayConfig` opt-out. */
+        /**
+         * `relay.readRelayConfig`: false disables wiring parsed paths
+         * as DSL conventions, but the config is still located/parsed
+         * for the compiler task's merged/validated config (loop9).
+         */
         val enabled: Property<Boolean>
 
         /**
@@ -103,21 +118,32 @@ internal abstract class RelayConfigValueSource :
         parameters.evaluateJsConfig.getOrElse(false)
 
     override fun obtain(): RelayConfigValues? {
-        if (!parameters.enabled.getOrElse(true)) return null
+        // Loop9: the config is located and parsed even when
+        // readRelayConfig is false — the compiler task needs the base
+        // config to merge `language: "kotlin"` / `kotlinPackage` /
+        // `artifactDirectory` overrides into (JSON) or to validate
+        // them (JS). readRelayConfig=false only disables wiring the
+        // parsed paths as DSL conventions (see autoReadEnabled).
+        // JS evaluation still requires the evaluateJsRelayConfig
+        // opt-in, so locating the config never executes it by default.
+        val autoRead = parameters.enabled.getOrElse(true)
         val explicit = parameters.explicitConfigFile.orNull?.asFile
         if (explicit != null) {
             if (!explicit.isFile) {
                 throw GradleException(
                     "Relay-Kotlin: relay.compilerConfigFile does not exist: " +
-                        "${explicit.path}. Fix the path, or set " +
-                        "relay.readRelayConfig.set(false) to disable relay.config auto-read.",
+                        "${explicit.path}. Fix the path, or unset it to let " +
+                        "the plugin discover relay.config.* upward from " +
+                        "relay.compilerWorkingDirectory.",
                 )
             }
             return RelayConfigParser.parse(explicit, evaluateJs = shouldEvaluateJs())
+                .copy(autoReadEnabled = autoRead)
         }
         val start = parameters.workingDirectory.orNull?.asFile ?: return null
         val discovered = RelayConfigParser.discover(start) ?: return null
         return RelayConfigParser.parse(discovered, evaluateJs = shouldEvaluateJs())
+            .copy(autoReadEnabled = autoRead)
     }
 }
 
@@ -132,7 +158,7 @@ internal abstract class RelayConfigValueSource :
  *   unset/false never executes the config), the config is loaded once
  *   with node — the same
  *   thing relay-compiler does — in a child process with a timeout, and
- *   only the five auto-read fields are read back as JSON. Dynamic
+ *   only the auto-read fields are read back as JSON. Dynamic
  *   values (variables, spreads, `path.join(__dirname, ...)`, function
  *   calls, `process.env`) therefore resolve exactly as the compiler
  *   sees them. If node is missing, the config throws, or evaluation
@@ -199,8 +225,7 @@ internal object RelayConfigParser {
                 val relay = root["relay"] as? Map<*, *>
                     ?: throw GradleException(
                         "Relay-Kotlin: ${configFile.path} has no top-level \"relay\" object; " +
-                            "point relay.compilerConfigFile at a relay.config file or set " +
-                            "relay.readRelayConfig.set(false).",
+                            "point relay.compilerConfigFile at a relay.config file instead.",
                     )
                 fromJsonObject(relay, configFile, baseDir, fromPackageJson = true)
             }
@@ -218,14 +243,14 @@ internal object RelayConfigParser {
         } catch (e: IllegalArgumentException) {
             throw GradleException(
                 "Relay-Kotlin: could not parse ${configFile.path} as JSON (${e.message}). " +
-                    "Fix the config, or set relay.readRelayConfig.set(false) and declare " +
-                    "schemaFile/artifactDirectory/clientSchemaFiles in the Gradle DSL.",
+                    "Fix the config (the plugin merges language/kotlinPackage/" +
+                    "artifactDirectory overrides into it before invoking the " +
+                    "Kotlin relay-compiler fork).",
                 e,
             )
         }
         return parsed as? Map<*, *> ?: throw GradleException(
-            "Relay-Kotlin: ${configFile.path} must contain a JSON object at the top level; " +
-                "set relay.readRelayConfig.set(false) to disable relay.config auto-read.",
+            "Relay-Kotlin: ${configFile.path} must contain a JSON object at the top level.",
         )
     }
 
@@ -246,6 +271,8 @@ internal object RelayConfigParser {
                 schemaExtensionPaths = emptyList(),
                 srcPath = null,
                 language = null,
+                kotlinPackage = null,
+                multiProject = true,
                 warnings = warnings,
             )
         }
@@ -281,6 +308,7 @@ internal object RelayConfigParser {
             schemaExtensionPaths = schemaExtensions.map { resolve(baseDir, it) },
             srcPath = stringField("src")?.let { resolve(baseDir, it) },
             language = stringField("language"),
+            kotlinPackage = stringField("kotlinPackage"),
             warnings = warnings,
         )
     }
@@ -329,7 +357,8 @@ internal object RelayConfigParser {
      * configs resolve as they do under relay-compiler) and returns
      * the auto-read fields as a JSON-shaped map for [fromJsonObject].
      * The loader script only reads `schema`, `artifactDirectory`,
-     * `schemaExtensions`, `src`, `language`, and whether `projects`
+     * `schemaExtensions`, `src`, `language`, `kotlinPackage`, and
+     * whether `projects`
      * is an object; non-string values are passed through as markers
      * so [fromJsonObject] warns about them the same way as for JSON.
      * Output is capped and the process (tree) is killed on timeout.
@@ -408,6 +437,7 @@ internal object RelayConfigParser {
           artifactDirectory: field('artifactDirectory'),
           src: field('src'),
           language: field('language'),
+          kotlinPackage: field('kotlinPackage'),
           schemaExtensions: Array.isArray(extensions)
             ? extensions.map((e) => (typeof e === 'string' ? e : { __nonString: typeof e }))
             : (extensions === undefined || extensions === null
@@ -444,6 +474,8 @@ internal object RelayConfigParser {
                 schemaExtensionPaths = emptyList(),
                 srcPath = null,
                 language = null,
+                kotlinPackage = null,
+                multiProject = true,
                 warnings = warnings,
             )
         }
@@ -475,7 +507,7 @@ internal object RelayConfigParser {
         // A key that is present but not a plain string literal (variable,
         // path.join(...), shorthand, computed key, getter, ...) is
         // dynamic: warn instead of guessing or silently skipping.
-        for (name in listOf("schema", "artifactDirectory", "src", "language")) {
+        for (name in listOf("schema", "artifactDirectory", "src", "language", "kotlinPackage")) {
             if (jsLiteralMatches(name, clean, masked.stringSpans).isEmpty() &&
                 jsKeyPresentOrShorthand(name, clean, masked)
             ) {
@@ -491,6 +523,7 @@ internal object RelayConfigParser {
             schemaExtensionPaths = schemaExtensions.map { resolve(baseDir, it) },
             srcPath = stringField("src")?.let { resolve(baseDir, it) },
             language = stringField("language"),
+            kotlinPackage = stringField("kotlinPackage"),
             warnings = warnings,
         )
     }
@@ -782,9 +815,9 @@ internal object RelayConfigParser {
 
     private fun multiProjectWarning(configFile: File): String =
         "Relay-Kotlin: ${configFile.path} is a multi-project relay config (\"projects\"); " +
-            "auto-read is skipped because the applicable project is unknown. Declare " +
-            "schemaFile/artifactDirectory/clientSchemaFiles in the relay {} Gradle DSL, " +
-            "or point relay.compilerConfigFile at a single-project config."
+            "auto-read is skipped because the applicable project is unknown, and " +
+            "the compiler task cannot merge language/kotlinPackage overrides into " +
+            "it. Point relay.compilerConfigFile at a single-project config."
 
     private fun resolve(baseDir: File, path: String): String {
         // Evaluated JS configs commonly produce absolute paths
@@ -821,10 +854,9 @@ internal object RelayConfigParser {
 /**
  * Minimal JSON parser (objects, arrays, strings with escapes, numbers,
  * booleans, null) for relay config files. The plugin deliberately has
- * no JSON library on its compile classpath (the adapter's
- * kotlinx-serialization dependency is not an `api` dependency), and a
- * config file needs nothing more. Throws [IllegalArgumentException]
- * with the failing offset on invalid input.
+ * no JSON library on its compile classpath, and a config file needs
+ * nothing more. Throws [IllegalArgumentException] with the failing
+ * offset on invalid input.
  */
 internal class JsonParser(private val text: String) {
     private var pos = 0

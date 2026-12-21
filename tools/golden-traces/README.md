@@ -90,8 +90,10 @@ dropped by the replay canonicalizer.
 
 ## Kotlin replay
 
-`GoldenTraceReplayTest` (relay-compiler-adapter tests) replays every scenario
-through `RelayEnvironment` using the parsed real artifacts and diffs the same
+`GoldenTraceReplayTest` (relay-runtime jvmTest) replays every scenario
+through `RelayEnvironment` using fork-compiler `nodeJson` fixtures
+(`relay-runtime/src/jvmTest/resources/node-json`) parsed by
+`RelayArtifactJson` and diffs the same
 canonicalized outputs. A divergence is a finding: fix it if small, otherwise
 record it in `docs/parity-fix-loop.md` and mark item 04c partial rather than
 canonicalizing the difference away.

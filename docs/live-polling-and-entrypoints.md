@@ -55,17 +55,17 @@ also carries no lowering). With them declared, experimentally:
 Further compiler facts: `interval` must be a literal integer (a variable
 or float is a compiler error; a missing interval crashes the pinned
 compiler, hence `Int!` in the declaration); `0`/negative intervals are
-emitted as-is and rejected by the adapter with the operation name;
+emitted as-is and rejected by `RelayArtifactJson` with the operation name;
 duplicate `@client_polling` keeps the first interval; on a mutation the
-compiler emits no live metadata (the adapter fails fast instead of
-silently ignoring it).
+compiler emits no live metadata (`RelayArtifactJson` fails fast instead
+of silently ignoring it).
 
-The adapter (`RelayArtifactParser`) therefore builds
-`RequestParameters.metadata.live` (`LiveQueryMetadata`) from
-`params.metadata.live.polling_interval` when present, and recovers plain
-`@live` (and, as a fallback for hand-written artifacts, a literal
-`@client_polling` interval) from the operation text header. Codegen
-emits the metadata into the generated query object. When both directives
+The runtime (`RelayArtifactJson`, parsing the fork artifact's
+`nodeJson`) therefore builds `RequestParameters.metadata.live`
+(`LiveQueryMetadata`) from `params.metadata.live.polling_interval`
+when present, and recovers plain `@live` (and, as a fallback for
+hand-written artifacts, a literal `@client_polling` interval) from
+the operation text header. When both directives
 are present the metadata carries only the interval, so **polling wins**
 at runtime (it needs no live-query server support).
 

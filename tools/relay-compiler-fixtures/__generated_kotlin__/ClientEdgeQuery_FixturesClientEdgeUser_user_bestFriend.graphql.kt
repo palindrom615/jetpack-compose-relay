@@ -1,0 +1,155 @@
+/**
+ * @generated SignedSource<<b5a8384c923ffd4e23f6d1f03ebd3636>>
+ * @lightSyntaxTransform
+ */
+
+package io.relaykotlin.fixtures.generated
+
+import io.relaykotlin.runtime.query.ConcreteRequest
+import io.relaykotlin.runtime.store.DataID
+import io.relaykotlin.runtime.query.RelayArtifactJson
+import io.relaykotlin.runtime.query.RelayQuery
+import io.relaykotlin.runtime.query.RelayVariables
+
+
+public data class ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Variables(
+    public val id: String,
+) : RelayVariables<ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend> {
+    public override fun toVariablesMap(): Map<String, Any?> = buildMap {
+        put("id", id)
+    }
+}
+
+public data class ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data(
+    public val node: ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_Node?,
+)
+
+@Suppress("UNCHECKED_CAST")
+public fun ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_parse(raw: Map<String, Any?>): ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data = ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data(
+    node = (raw["node"] as? Map<String, Any?>)?.let { ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_Node_parse(it) },
+)
+
+public data class ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_Node(
+    public override val __id: DataID,
+    public override val __fragments: Map<String, Map<String, Any?>>,
+) : RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Key
+
+@Suppress("UNCHECKED_CAST")
+public fun ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_Node_parse(raw: Map<String, Any?>): ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_Node = ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_Node(
+    __id = (raw["__id"] as? String) ?: error("Relay fragment spread(s) RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend selected but __id is missing in parseData input; pass a reader snapshot (useFragment/useLazyLoadQuery data), not a raw GraphQL response"),
+    __fragments = (raw["__fragments"] as? Map<String, Map<String, Any?>>) ?: error("Relay fragment spread(s) RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend selected but __fragments is missing in parseData input; pass a reader snapshot, not a raw GraphQL response"),
+)
+
+
+public object ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend : RelayQuery<ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data> {
+    public const val hash: String = "53e654c55e690e166dfb319b89113fb6"
+    public val nodeJson: String = """{
+  "fragment": {
+    "argumentDefinitions": [
+      {
+        "defaultValue": null,
+        "kind": "LocalArgument",
+        "name": "id"
+      }
+    ],
+    "kind": "Fragment",
+    "metadata": null,
+    "name": "ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend",
+    "selections": [
+      {
+        "alias": null,
+        "args": [
+          {
+            "kind": "Variable",
+            "name": "id",
+            "variableName": "id"
+          }
+        ],
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "node",
+        "plural": false,
+        "selections": [
+          {
+            "args": null,
+            "kind": "FragmentSpread",
+            "name": "RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend"
+          }
+        ],
+        "storageKey": null
+      }
+    ],
+    "type": "Query",
+    "abstractKey": null
+  },
+  "kind": "Request",
+  "operation": {
+    "argumentDefinitions": [
+      {
+        "defaultValue": null,
+        "kind": "LocalArgument",
+        "name": "id"
+      }
+    ],
+    "kind": "Operation",
+    "name": "ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend",
+    "selections": [
+      {
+        "alias": null,
+        "args": [
+          {
+            "kind": "Variable",
+            "name": "id",
+            "variableName": "id"
+          }
+        ],
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "node",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "__typename",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "id",
+            "storageKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "name",
+                "storageKey": null
+              }
+            ],
+            "type": "User",
+            "abstractKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ]
+  },
+  "params": {
+    "cacheID": "2f884c4d9041323a8c5cab92b597e35c",
+    "id": null,
+    "metadata": {},
+    "name": "ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend",
+    "operationKind": "query",
+    "text": "query ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend(\n  ${'$'}id: ID!\n) {\n  node(id: ${'$'}id) {\n    __typename\n    ...RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend\n    id\n  }\n}\n\nfragment FixturesClientEdgeFriend_user on User {\n  id\n  name\n}\n\nfragment RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend on User {\n  ...FixturesClientEdgeFriend_user\n  id\n}\n"
+  }
+}"""
+    public override val request: ConcreteRequest by lazy { RelayArtifactJson.parseRequest(nodeJson) }
+    public override fun parseData(raw: Map<String, Any?>): ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data = ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Data_parse(raw)
+}

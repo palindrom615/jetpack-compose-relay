@@ -1,194 +1,228 @@
-# Official relay-compiler reuse
+# Kotlin relay-compiler fork
 
-GraphQL compilation is done by the **official Meta `relay-compiler`**, pinned
-to **21.0.1** (matching the React Relay v21.0.1 parity baseline). This project
-does not reimplement GraphQL document parsing, validation, or transforms.
+GraphQL compilation and Kotlin code generation are done by a **Relay
+compiler fork**: Relay **v21.0.1** (matching the React Relay v21.0.1
+parity baseline) plus a `kotlin` language target. The official Meta
+`relay-compiler` cannot emit Kotlin, and this project no longer
+reimplements artifact parsing or code generation in Kotlin — the
+`relay-compiler-adapter` module was deleted in loop9. The fork lives
+in the `kotlin-language` branch of the Relay fork repository and is
+distributed as the single npm package
+**`@palindrom615/relay-compiler@21.0.1-kotlin.1`** (see
+[Binary distribution](#binary-distribution)).
 
 ## Pipeline
 
 ```
-schema.graphql + src/*.js (graphql literals) + relay.config.json
+schema.graphql + documents (graphql literals in JS/TS/Kotlin)
+        + relay.config.json
         |
         v
-official relay-compiler 21.0.1          <- validation + transforms:
+relay-gradle-plugin generateRelayKotlin   <- merges/validates config,
+        |                                  invokes the fork compiler
+        v
+fork relay-compiler (language: "kotlin") <- validation + transforms:
         |                                  @connection/@refetchable expansion,
         v                                  @arguments inlining, @required/@catch
-__generated__/*.graphql.js               lowering, declarative-mutation handle
-        |                                  fields, operation text, hash/cacheID
+<Name>.graphql.kt + RelaySchemaTypes.kt  lowering, declarative-mutation
+        |                                  handle fields, operation text,
+        v                                  hash/cacheID, Kotlin typegen
+Kotlin source sets (commonMain/main)      <- typed <Name>_Data /
+                                             <Name>_Variables, artifact
+                                             objects with embedded nodeJson
+        |
         v
-relay-compiler-adapter                  <- artifact extraction/parsing,
-        |                                  Kotlin code generation
-        v
-generated Kotlin (typed data classes, FragmentRef, ConcreteRequest AST)
+relay-runtime RelayArtifactJson          <- parses nodeJson lazily into
+                                             ConcreteRequest / ReaderFragment
 ```
 
-Entry points:
+Generated artifacts are top-level declarations in `kotlinPackage`:
+`<Name>_Data` (plus nested selection classes and `<Name>_Data_parse`
+reader-snapshot parsers), `<Name>_Variables` implementing
+`RelayVariables<Name>` with `toVariablesMap()` (input objects get
+`toVariablesMap()` too; nulls and the enum `UNKNOWN__` fallback are
+omitted, matching JS `undefined` behavior), `<Fragment>_Key`
+interfaces implemented directly by the first unconditional spread's
+Data class (additional/conditional spreads become `<Fragment>_ref`
+properties, since Kotlin rejects implementing multiple
+`FragmentRef<TData>` instantiations), and the artifact object itself
+(`RelayQuery`/`RelayMutation`/`RelaySubscription`/`RelayFragment`,
+`RelayRefetchableFragment`/`RelayPaginationFragment` for
+`@refetchable`/`@connection`) carrying `hash`, `nodeJson`, a lazy
+`request`/`fragment` parsed by `RelayArtifactJson`, and `parseData`.
+Enums and input objects are emitted once in `RelaySchemaTypes.kt`,
+together with `RelayPossibleTypes` (+ `register()`) when the schema
+has abstract types. This replaces the pre-loop9 nested shape
+(`FeedQuery.Data`, `FeedQuery.Variables`) — a breaking change for
+call sites, mechanical to migrate (`FeedQuery_Data`,
+`FeedQuery_Variables`).
 
-- Gradle: two cacheable tasks — `runRelayCompiler` (official compiler;
-  inputs are the command, config, schema, and `relay.compilerInputs`,
-  output is the artifact directory) and `generateRelayKotlin` (artifacts
-  -> Kotlin), which depends on it. `relay.runRelayCompiler` defaults to
-  true and `relay.compilerCommand` to `npx --yes relay-compiler@21.0.1`;
-  set it to `listOf("./node_modules/.bin/relay-compiler")` for a
-  project-local pin, and `relay.compilerConfigFile` /
-  `relay.compilerWorkingDirectory` / `relay.compilerTimeoutSeconds` as
-  needed. `relay.compilerInputs` defaults to `relay.config.json` /
-  `relay.config.js` / `.cjs` / `.mjs`, `package.json`,
-  `package-lock.json` / `yarn.lock` / `pnpm-lock.yaml`, and JS/TS/GraphQL
-  sources anywhere under the compiler working directory
-  (`node_modules`/`build`/`.git`/`__generated__`/artifact directory
-  excluded), so document/config/lockfile changes re-run the compiler in
-  non-`src/` layouts too; replace it with `compilerInputs.setFrom(...)`
-  for monorepos where that scan is too broad. `relay.clientSchemaFiles`
-  are inputs of both tasks, so a client-schema edit re-runs the compiler
-  instead of only codegen over stale artifacts. Stale outputs are
-  cleaned safely: the compiler task deletes previous
-  `.graphql.js`/`.ts`/`.json` artifacts under `relay.artifactDirectory`
-  before running (deleted/renamed operations do not regenerate), and
-  codegen deletes previously generated Kotlin (tracked in
-  `.relay-generated-files.txt` in the output directory and recognized by
-  the `// Generated by Relay-Kotlin` header) that the current run no
-  longer produces — including the whole old package after a
-  `relay.packageName` change — without touching hand-written files that
-  share the output directory. Set `runRelayCompiler = false` only for
-  pre-generated/committed artifacts. Generated sources are wired into
-  KMP `commonMain`, Kotlin JVM `main`, and Kotlin Android `main`, and
-  generation is ordered before every `compile*Kotlin*` task (including
-  Android variant compilations). Both tasks are configuration-cache
-  compatible (loop5 L5-9): no `Project` access at execution time (the
-  compiler working directory is a layout convention), the compiler
-  task's `onlyIf` is a serializable `Spec`, and the `compilerInputs`
-  convention is built from lazy file trees/providers rather than a
-  provider lambda capturing `Project`. `:sample-app` keeps the real
-  end-to-end sample pipeline: `relay/SampleViewer.js` documents +
-  `relay/schema.graphql` -> committed official-compiler artifacts in
-  `relay/__generated__/` -> committed
-  `io.relaykotlin.sample.generated` sources used by
-  `SampleGeneratedDemo.kt` in commonMain and covered by
-  `SampleGeneratedDemoTest`; a TestKit test regenerates the sample
-  artifacts through the plugin (`generateRelayKotlin`) with the same
-  package/scalar config and asserts the committed generated sources
-  match byte-for-byte. The plugin is not applied inside `:sample-app`
-  itself because Gradle 9 forbids a sibling subproject on the
-  buildscript classpath and the plugin is a subproject of the same
-  build; external users apply `id("io.relaykotlin")` from the plugins
-  block.
-- Relay config auto-read (loop6 L6-6): the plugin reads the same config
-  the compiler reads — `relay.compilerConfigFile` when set, else the
-  first `relay.config.json` / `.js` / `.cjs` / `.mjs`, then a
-  `package.json` `relay` key, searching upward from
-  `relay.compilerWorkingDirectory` — and uses `schema`,
-  `artifactDirectory`, and `schemaExtensions` as the conventions for
-  `relay.schemaFile`, `relay.artifactDirectory`, and
-  `relay.clientSchemaFiles` (paths resolved relative to the config
-  file). Explicit DSL values override the config
-  (`clientSchemaFiles.from(...)` replaces `schemaExtensions` wholesale);
-  `relay.readRelayConfig.set(false)` disables auto-read. JSON configs
-  are parsed fully (invalid JSON fails fast with guidance). JS configs
-  (loop7) are never executed by default: only plain string/array
-  literals are extracted and dynamic values are skipped with a
-  warning. With the explicit opt-in
-  `relay.evaluateJsRelayConfig.set(true)`, the config is evaluated
-  with node — the same thing relay-compiler does with it — in a child
-  process with a 10s timeout, reading back only the auto-read fields,
-  so dynamic values (variables, spreads, `path.join(__dirname, ...)`,
-  function calls, `process.env`) resolve exactly as the compiler sees
-  them. Evaluation happens when the auto-read conventions resolve for
-  a relay task; the plugin never resolves them during configuration,
-  so `help`/`clean`/IDE sync do not execute the config either way.
-  If node is missing, the
-  config throws, or evaluation times out, auto-read falls back to
-  plain string/array literal extraction with a warning naming the
-  failure; with evaluation off, dynamic values are skipped with a
-  warning. Multi-project (`projects`) configs are skipped with a
-  warning either way. Files/environment the config reads are not
-  tracked by the configuration cache (only the config file is). `src`/`language` are
-  parsed but not wired (`compilerInputs` already tracks sources;
-  `.graphql.js`/`.graphql.ts` artifacts are both recognized). The
-  config is read through a Gradle `ValueSource`, so editing it
-  invalidates the configuration cache instead of reusing stale
-  conventions, and a discovered `relay.config.*` is passed to the
-  compiler explicitly and tracked as a compiler-task input.
-- Programmatic: `RelayCompilerRunner.compileAndGenerate(...)` (primary path)
-  or `generateKotlinFromArtifacts(...)` for existing artifacts.
-  `runCompiler` captures compiler output, enforces a timeout, and throws
-  `RelayCompilerException` with command/exit-code/output on failure.
-- CLI (no Gradle): `relay-compiler-adapter` application main
-  (`io.relaykotlin.compiler.RelayCompilerCliKt`):
-  `--artifacts <dir> --output <dir> --package <name> [--schema <file>]`,
-  plus `--run-compiler [--working-dir <dir>] [--config <file>]
-  [--compiler-command <cmd>] [--timeout-seconds <n>]` to run the official
-  compiler first. Exit codes: 0 success/`--help`, 2 usage error,
-  1 compiler/generation failure.
+Kotlin `nodeJson` is strict JSON enriched by the fork where the JS
+artifact shape loses information the runtime needs: custom-scalar
+fields carry `concreteType`, abstract inline fragments carry
+`possibleTypes`, and SDL field-level `@throwOnFieldError` is
+preserved per field. JS/TS/Flow artifacts from the same compiler are
+unchanged upstream output.
 
-Generated operations carry a typed `Variables` data class implementing
-`RelayVariables<Operation>` (loop6 L6-2: the phantom type parameter
-binds the variables to their operation, so typed hook/imperative
-overloads reject another operation's variables at compile time) with
-`toVariablesMap()` / `toMap()` (enum/input/list values converted to
-wire form; null values — including the enum `UNKNOWN__` fallback — are
-omitted from the map rather than sent as explicit null, so unset
-variables/input fields do not override server-side defaults; Kotlin
-nullable cannot distinguish unset from explicit null, so omission is
-the Relay/JS `undefined` behavior). Operations
-without variables generate a `data object Variables :
-RelayVariables<Operation>` with an empty map, and fragments with
-`@argumentDefinitions` generate `Variables : RelayVariables<Fragment>`;
-generated input-object types keep a plain `toVariablesMap()` (they are
-nested values, not an operation's variable set). See the Compose hooks
-guide "Typed variables" section for the overload list. Variable types are read from the
-compiler-printed operation text — artifacts carry only names + defaults —
-so persisted queries without text, and fragment `@argumentDefinitions`
-(types are not in artifacts at all), fall back to types inferred from
-default values (`Any?` when there is none). Keyword-named GraphQL
-fields/aliases/enum values/input fields/variables are backticked,
-nullable enums parse to null (only unknown values map to `UNKNOWN__`),
-schema list/singular nullability is reflected in typed fields, and
-custom scalars are typed `Any`/`Any?` unless mapped (loop5 L5-7).
-Generated data classes are not annotated `@Immutable` by default —
-that would force an `androidx.compose.runtime` dependency on every
-consumer of the generated sources and assert immutability the
-generator cannot prove for `List`/`Map`/`Any` properties; opt in with
-`relay.composeImmutable.set(true)` in the Gradle plugin (a declared
-`generateRelayKotlin` input, so toggling it re-runs codegen),
-`composeImmutable = true` on `KotlinCodeGenerator.generate` /
-`RelayCompilerRunner`, or `--compose-immutable` in the CLI when the
-generated package compiles with Compose. Fragment spreads: the first
-unconditional spread's `_Key` is implemented by the Data class (or
-sealed interface) directly; additional unconditional spreads and
-conditional (`@include`/`@skip`) spreads are exposed as
-`<Fragment>_ref` properties (nullable when conditional) to pass to
-the child fragment, because a class cannot implement two `_Key`
-interfaces. `@alias(as: ...)` conditional spreads
-(`AliasedInlineFragmentSpread` artifacts) are not supported — the
-runtime reader AST has no aliased-spread kind — and fail generation
-with an explicit error.
-`relay.scalarTypes.put("DateTime", "java.time.Instant")` in Gradle,
-`--scalar-type DateTime=java.time.Instant` in the CLI, or the
-`scalarTypes` parameter of `RelayCompilerRunner`/`KotlinCodeGenerator`
-maps a GraphQL scalar to a fully-qualified Kotlin type for generated
-fields, operation variables, and input fields (lists included).
-Decoding: already-typed values pass through (a runtime `ScalarCodec`
-registered for the scalar, or a Relay Resolver return), String wire
-values decode via `parse`/`fromString`/constructor for well-known
-types (`java.time.*`, `java.util.UUID`, `java.math.BigDecimal`/
-`BigInteger`, `kotlin.time.Instant`, `kotlinx.datetime.*`), number
-wire values convert for numeric identity mappings
-(`kotlin.Long`/`Int`/`Double`/`Float`); any other raw value for a
-mapped scalar fails `parseData` with guidance instead of silently
-nulling the field. Encoding: variables convert mapped values with
-`toString()` (the wire form must be that string), except identity
-mappings (String/number/Boolean), which pass through. Defaults for
-mapped scalars decode with the same factory; a default for a
-cast-only mapped type fails generation with guidance. Remapping a
-built-in scalar, mapping an enum/input name, or a non-FQN type name
-fails fast. Field typing needs the SDL schema (variables are typed
-from the operation text even without one).
+## Gradle plugin
+
+One cacheable task, `generateRelayKotlin` (the old `runRelayCompiler`
+task is gone; the `relay.runRelayCompiler` *property* remains). It
+owns `relay.outputDirectory` (default
+`build/generated/source/relay/kotlin`), wired into KMP `commonMain`,
+Kotlin JVM `main`, and Kotlin Android `main`, ordered before every
+`compile*Kotlin*` task, and configuration-cache compatible (no
+`Project` access at execution time; conventions are lazy file
+trees/providers).
+
+Compiler invocation, in precedence order:
+
+1. `relay.compilerBinary` — explicit fork binary file.
+2. `RELAY_COMPILER_BINARY` environment variable — same, tracked by
+   the configuration cache via a provider.
+3. `relay.compilerCommand` — default
+   `listOf("npx", "--yes", "@palindrom615/relay-compiler@21.0.1-kotlin.1")`;
+   point it at a project-local pin
+   (`listOf("./node_modules/.bin/relay-compiler")`) when the fork is
+   in your `package.json`.
+
+A binary from (1)/(2) must exist and be executable; failures name
+the property/variable, the npm package, and the local-build path
+(`cd compiler && cargo build -p relay` in the fork, then
+`compiler/target/debug/relay`). `relay.compilerTimeoutSeconds`
+(default 300) bounds the process; output is captured and included
+in failure messages. Previous artifacts are staged aside before the
+compiler runs and restored on failure, stale generated files
+(renamed operations, legacy adapter outputs recognized by their
+header/manifest) are removed on success, and hand-written files
+sharing the output directory are never touched.
+
+`relay.compilerInputs` defaults to `relay.config.json` / `.js` /
+`.cjs` / `.mjs`, `package.json`, `package-lock.json` / `yarn.lock` /
+`pnpm-lock.yaml`, and JS/TS/Kotlin/GraphQL sources anywhere under
+`relay.compilerWorkingDirectory` (`node_modules`/`build`/`.git`/
+`__generated__`/`__generated_kotlin__`, the artifact directory, and
+the output directory excluded), so document/config/lockfile changes
+— including Kotlin `graphql("""...""")` documents — re-run the
+compiler in non-`src/` layouts too. Replace it with
+`compilerInputs.setFrom(...)` for monorepos where that scan is too
+broad. `relay.schemaFile` / `relay.clientSchemaFiles` are tracked
+inputs as well, so schema edits re-run the compiler.
+
+Set `relay.runRelayCompiler.set(false)` only for pre-generated
+artifacts: `.graphql.kt` files committed in `relay.artifactDirectory`
+are synced into the output directory (validated in place when both
+directories coincide) and no compiler runs.
+
+### Config handling: merge (JSON) / validate (JS)
+
+The plugin must guarantee `language: "kotlin"`,
+`kotlinPackage = relay.packageName`, and artifacts landing in the
+output directory, without editing the user's config file:
+
+- **JSON config** (`relay.config.json`, or a `package.json` `relay`
+  key): the user object is preserved verbatim (`src`, `schema`,
+  `schemaExtensions`, `customScalarTypes`, `kotlinComposeImmutable`,
+  feature flags, …) except the three fields above, which are
+  overridden, and known path fields (`src`, `schema`,
+  `schemaExtensions`, `customScalarTypes.*.path`), which are rebased
+  to absolute paths. The merged config is written under the build
+  directory (`build/generated/source/relay/relay.config.json`) and
+  passed to the compiler. Rebasing is required because the compiler
+  resolves config-relative paths against its working directory, not
+  the config file's directory (verified against the fork binary);
+  relative paths inside *unknown* config fields are not rebased —
+  declare those absolute.
+- **JS config** (`relay.config.js` / `.cjs` / `.mjs`): cannot be
+  merged without executing/rewriting user code, so it is validated
+  instead. It must declare `language: 'kotlin'`,
+  `kotlinPackage: '<relay.packageName>'`, and a resolvable
+  `artifactDirectory` as plain string literals (or dynamic values
+  resolved via the `relay.evaluateJsRelayConfig` opt-in); the
+  compiler writes to that `artifactDirectory` and the task syncs
+  the `.graphql.kt` artifacts into the output directory. Any
+  mismatch fails with the exact lines to add. Converting to
+  `relay.config.json` gets automatic merging.
+- **No config found**: a minimal config is synthesized from the DSL
+  when `relay.schemaFile` is declared (`src` = compiler working
+  directory, `schemaExtensions` from `relay.clientSchemaFiles`);
+  otherwise the task fails naming the `relay.config.json` to create.
+- **Multi-project** (`projects: { ... }`) configs are rejected with
+  guidance: which project the Gradle module corresponds to is
+  unknown. Point `relay.compilerConfigFile` at a single-project
+  config, or commit pre-generated artifacts with
+  `runRelayCompiler=false`.
+
+Relay config auto-read (loop6 L6-6) still applies: `schema`,
+`artifactDirectory`, and `schemaExtensions` from the config become
+the conventions for `relay.schemaFile`, `relay.artifactDirectory`,
+and `relay.clientSchemaFiles` (paths resolved relative to the
+config file; explicit DSL values override;
+`relay.readRelayConfig.set(false)` disables the conventions — the
+config is still located and parsed for merge/validation, but JS
+configs are still only *executed* with the
+`relay.evaluateJsRelayConfig.set(true)` opt-in, in a node child
+process with a 10s timeout, never during configuration of unrelated
+tasks). When a config exists, its `schema`/`schemaExtensions` win
+for the compiler itself; the DSL properties are input-tracking and
+synthesized-config inputs.
+
+`:sample-app` keeps the real end-to-end sample pipeline:
+`relay/SampleViewer.js` documents + `relay/schema.graphql` ->
+committed fork artifacts in `relay/__generated__/*.graphql.kt`
+(`relay.config.json`: language kotlin, `kotlinPackage`
+`io.relaykotlin.sample.generated`, `customScalarTypes`
+`DateTime=kotlin.String`), wired into commonMain and used by
+`SampleGeneratedDemo.kt` / `SampleGeneratedDemoTest`. A TestKit test
+syncs the committed artifacts through the plugin
+(`runRelayCompiler=false`) and asserts byte-identity. The plugin is
+not applied inside `:sample-app` itself because Gradle 9 forbids a
+sibling subproject on the buildscript classpath; external users
+apply `id("io.relaykotlin")` from the plugins block. Note the sample
+layout (committed artifacts inside a compiled source directory) is
+only safe because the plugin does not also run there — with the
+plugin active and `runRelayCompiler=true`, do not also compile a
+committed artifact directory, or declarations duplicate.
+
+### Removed DSL (breaking)
+
+- `relay.scalarTypes` -> relay.config `customScalarTypes`
+  (e.g. `"DateTime": "kotlin.String"`; unmapped scalars type as
+  `Any`/`Any?`. Mapped values decode through a registered runtime
+  `ScalarCodec` — an undecodable raw value fails `parseData` with
+  guidance instead of silently nulling — and encode via
+  `toString()`).
+- `relay.composeImmutable` -> relay.config
+  `"kotlinComposeImmutable": true` (annotates generated data
+  classes `@androidx.compose.runtime.Immutable`; opt-in, default
+  off, same Compose-dependency caveat as before).
+- `relay.resolverSourceFiles` -> gone; the compiler reads Relay
+  Resolver docblocks from the document sources itself.
+- The adapter CLI and `RelayCompilerRunner` programmatic API are
+  gone with the module; run the fork binary / npm package directly
+  for non-Gradle generation.
+
+### Known generated-code gaps
+
+- **No typed `ResolverData` / `register<Field>Resolver` helpers.**
+  The removed Kotlin codegen emitted selection-limited
+  `<Artifact>_<Type>_ResolverData` model classes and typed register
+  helpers; the fork does not yet. Register Relay Resolvers through
+  `RelayResolverRegistry` directly (raw snapshot map dep), and carry
+  model instances as maps or your own types decoded via
+  `ScalarCodec`. `RelayPossibleTypes.register()` *is* generated.
+- `@alias(as: ...)` conditional spreads
+  (`AliasedInlineFragmentSpread`) still have no runtime reader AST
+  kind and fail fast in `RelayArtifactJson`.
+- Keyword-named GraphQL fields/aliases/enum values/input
+  fields/variables are backticked; nullable enums parse to null
+  (only unknown values map to `UNKNOWN__`); schema
+  list/singular nullability is reflected in typed fields.
 
 ## Semantic nullability, `@throwOnFieldError`, `@required` actions
 
-Verified against the pinned relay-compiler/relay-runtime 21.0.1
-(loop6 L6-4/L6-5; fixtures in `FixturesSemantic.js`):
+Verified against relay-compiler/relay-runtime 21.0.1 (loop6
+L6-4/L6-5; fixtures in `FixturesSemantic.js`):
 
 - `@throwOnFieldError` is a compiler built-in on
   `QUERY | FRAGMENT_DEFINITION` (do not redeclare it in your schema —
@@ -206,9 +240,7 @@ Verified against the pinned relay-compiler/relay-runtime 21.0.1
   does not throw for, because field errors are only stored for null
   field values.
 - `@semanticNonNull(levels: [Int] = [0])` on a field definition is
-  schema-side only: artifacts carry no per-field metadata, so the
-  adapter preserves the levels from SDL
-  (`GraphQLSchema.semanticNonNullLevels`). Codegen honors them
+  schema-side only. The fork honors the levels in Kotlin typegen
   **only** under `@throwOnFieldError` — the annotated levels type as
   non-null (`labels: [String] @semanticNonNull(levels: [0, 1])` is
   `List<String>`, levels `[0]` is `List<String?>`), including fields
@@ -217,13 +249,12 @@ Verified against the pinned relay-compiler/relay-runtime 21.0.1
   annotation is ignored and the field stays nullable. A null at an
   annotated level with no field error passes through relay-runtime
   (a type-level lie); Kotlin cannot hold it in a non-null property,
-  so generated `parseData` throws `IllegalStateException` naming the
-  field instead. `@catch(to: NULL)` and `@include`/`@skip` keep the
-  property nullable and a null stays null.
+  so generated `parseData` throws naming the field instead.
+  `@catch(to: NULL)` and `@include`/`@skip` keep the property
+  nullable and a null stays null.
 - A field definition annotated `@throwOnFieldError` in SDL is ignored
-  by relay-compiler; the adapter preserves it
-  (`GraphQLSchema.throwOnFieldErrorFields`) onto the generated reader
-  selection as a Kotlin-side extension, so such a field throws
+  by upstream relay-compiler; the fork enriches it into Kotlin
+  `nodeJson` as a per-field flag, so such a field throws
   `FieldErrorException` on a stored error even without the
   query/fragment annotation.
 - `@required(action:)` types the property non-null for **every**
@@ -242,40 +273,88 @@ Verified against the pinned relay-compiler/relay-runtime 21.0.1
   LOG/NONE (unreachable through a store snapshot, where the reader
   has already nulled the parent).
 
-## What remains Kotlin-side, and why
+## Binary distribution
 
-| Piece | Why it cannot be the compiler's |
-| --- | --- |
-| Artifact extraction/parsing (`JsArtifactExtractor`, `RelayArtifactParser`) | relay-compiler emits JS modules (shared `vN` IIFE vars, `(vN/*:: as any*/)` casts, `node.hash`, `metadata.refetch.operation = require(...)`); something must evaluate that shape and map it onto `relay-runtime` AST types. Unknown selection/argument kinds fail fast. |
-| Kotlin code generation (`KotlinCodeGenerator`) | The compiler's type generation targets JS/Flow/TS; typed Kotlin data classes, `FragmentRef` data masking, and sealed polymorphic hierarchies are generated here from the compiler's reader AST. |
-| Schema SDL parsing (`GraphQLSchemaParser`) | Only for what artifacts do not carry: field types for typed codegen, enum/input types, abstract-type possible types. No validation — the compiler already validated documents against the same schema. |
-| Runtime handle storage keys etc. | Must match the compiler's emitted names (e.g. reader field `__<key>_connection`); verified against real output, see fixtures. |
+The fork is distributed as **one npm package**,
+`@palindrom615/relay-compiler`, mirroring upstream's single-package
+layout: per-platform binaries (`linux-x64`, `linux-arm64`,
+`macos-x64`, `macos-arm64`, `win-x64`) inside the package plus a
+`cli.js` shim that spawns the matching binary and forwards
+arguments (so `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1
+<config>` and a direct binary invocation take the same positional
+config argument). One package (rather than per-platform optional
+dependencies) keeps the Gradle default command and version pin
+trivial and matches how upstream ships `relay-compiler`; the cost
+is a larger tarball carrying all five binaries. The version is a
+prerelease of the upstream base (`21.0.1-kotlin.1`): the Kotlin
+target is fork-only and not intended for upstream.
+
+Until the package is published, the default `npx` command cannot
+resolve it — use `relay.compilerBinary` / `RELAY_COMPILER_BINARY`
+with a locally built fork binary, or commit pre-generated artifacts
+with `runRelayCompiler=false`. The plugin's failure messages say
+exactly this.
+
+Publish steps (maintainer):
+
+1. Push the fork's `kotlin-language` branch.
+2. Tag `kotlin-v21.0.1-kotlin.1` and push the tag. The fork's
+   GitHub Actions workflow builds the five platform binaries
+   (matrix mirroring upstream `build-compiler`), assembles the
+   package (`packages/relay-compiler/scripts/assemble.sh` stages
+   binaries into the package; platform binaries are build
+   artifacts, never committed), verifies with `npm pack --dry-run`,
+   and publishes on `kotlin-v*` tags.
+3. Provide an `NPM_TOKEN` repository secret with publish access to
+   the `@palindrom615` scope (package `publishConfig.access` is
+   `public`), or publish manually: assemble the binaries, then
+   `npm login` + `npm publish --access public` from
+   `packages/relay-compiler`. Enable npm provenance
+   (`--provenance` with the workflow's OIDC token) when publishing
+   from CI so consumers can verify the tarball came from the fork
+   repository workflow.
+4. After publishing, verify the Gradle default path end-to-end
+   (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1` on the
+   sample/fixtures configs produces byte-identical artifacts) —
+   until then that path is unproven and the binary override is the
+   supported route.
 
 ## Fixtures & provenance
 
-`tools/relay-compiler-fixtures/` pins `relay-compiler@21.0.1` exactly
-(`package.json` + `package-lock.json`; `node_modules/` gitignored) with a
-schema/document set covering query/fragment/mutation, `@connection`,
-`@refetchable`, `@arguments`/`@argumentDefinitions`, `@include`/`@skip`,
-`@required`, `@catch`, `@appendEdge`/`@deleteRecord`, `@relay(plural: true)`,
-inline fragments on interface/union, client extensions/Relay Resolvers/
-`@inline`, `@throwOnFieldError`/`@semanticNonNull`/`@required` actions,
-and `@live`/`@client_polling` (declared in the fixture schema;
-polling lowers to `params.metadata.live.polling_interval`, `@live` alone
-to no metadata — see docs/live-polling-and-entrypoints.md). The committed
-`__generated__/*.graphql.js` files are unmodified compiler output.
+`tools/relay-compiler-fixtures/` pins official `relay-compiler@21.0.1`
+exactly (`package.json` + `package-lock.json`; `node_modules/`
+gitignored) with a schema/document set covering
+query/fragment/mutation, `@connection`, `@refetchable`, `@arguments`/
+`@argumentDefinitions`, `@include`/`@skip`, `@required`, `@catch`,
+`@appendEdge`/`@deleteRecord`, `@relay(plural: true)`, inline
+fragments on interface/union, client extensions/Relay
+Resolvers/`@inline`, `@throwOnFieldError`/`@semanticNonNull`/
+`@required` actions, and `@live`/`@client_polling` (declared in the
+fixture schema; polling lowers to `params.metadata.live.
+polling_interval`, `@live` alone to no metadata — see
+docs/live-polling-and-entrypoints.md). The committed
+`__generated__/*.graphql.js` files are unmodified official compiler
+output (kept because the golden-trace harness executes them under
+relay-runtime JS), and `__generated_kotlin__/*.graphql.kt` +
+`RelaySchemaTypes.kt` are unmodified fork output for the same
+documents (`relay.config.kotlin.json`, package
+`io.relaykotlin.fixtures.generated`; 45 artifacts + schema types).
 
-Regenerate (requires Node.js + npm registry access):
+Regenerate:
 
 ```bash
 tools/relay-compiler-fixtures/regenerate.sh
-# = cd tools/relay-compiler-fixtures && npm ci && ./node_modules/.bin/relay-compiler
+# JS:  npm ci && ./node_modules/.bin/relay-compiler
+# Kotlin: "$RELAY_COMPILER_BINARY" relay.config.kotlin.json
+#         (or npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.1 ...)
 ```
 
-Adapter tests consume these artifacts directly
-(`RelayCompilerArtifactFixturesTest`, `OfficialCompilerEndToEndTest`), and
-`RelayCompilerRunnerTest` re-runs the pinned compiler through the runner and
-requires byte-identical output when `node_modules` is installed.
+Preflight compile-checks the Kotlin corpus against the runtime and,
+when `RELAY_COMPILER_BINARY` is set, verifies Kotlin fixture/sample
+regeneration is byte-identical (skipped with a notice otherwise).
+Runtime execution tests (`ForkArtifactsExecutionTest`) run the
+fixture operations through the store from committed `nodeJson`
+fixtures (`relay-runtime/src/jvmTest/resources/node-json`).
 
 ## Golden traces (runtime parity)
 
@@ -284,8 +363,11 @@ canonicalized semantic traces by executing scripted scenarios against the
 real compiler artifacts above (query, fragment update, pagination merge,
 mutation optimistic/rollback, subscription, local update, GC/retain,
 GraphQL errors, `@include`/`@skip`, connection handlers).
-`GoldenTraceReplayTest` replays the same inputs through the Kotlin runtime
-and diffs store dump, reader snapshots, notifications, and availability.
+`GoldenTraceReplayTest` (in `relay-runtime` jvmTest, loading artifacts as
+fork-compiler `nodeJson` fixtures from
+`relay-runtime/src/jvmTest/resources/node-json`) replays the same inputs
+through the Kotlin runtime and diffs store dump, reader snapshots,
+notifications, and availability.
 Regenerate with `tools/golden-traces/regenerate.sh`
 (`npm ci` + `node generate-traces.js`); see `tools/golden-traces/README.md`
 for the trace format and canonicalization rules. React rendering/Suspense

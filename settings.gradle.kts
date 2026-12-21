@@ -19,7 +19,6 @@ include(
     ":relay-runtime",
     ":relay-compose",
     ":relay-network-okhttp",
-    ":relay-compiler-adapter",
     ":relay-gradle-plugin",
     ":sample-app",
     // JVM benchmark suite (parity item 27); plain Kotlin/JVM, not published.

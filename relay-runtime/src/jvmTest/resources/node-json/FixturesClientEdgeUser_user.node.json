@@ -1,0 +1,162 @@
+{
+  "argumentDefinitions": [],
+  "kind": "Fragment",
+  "metadata": {
+    "hasClientEdges": true
+  },
+  "name": "FixturesClientEdgeUser_user",
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "id",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "name",
+      "storageKey": null
+    },
+    {
+      "kind": "ClientEdgeToServerObject",
+      "operation": {"__graphqlModule": "ClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend"},
+      "backingField": {
+        "alias": null,
+        "args": null,
+        "fragment": {
+          "args": null,
+          "kind": "FragmentSpread",
+          "name": "FixturesUserBestFriend_user"
+        },
+        "kind": "RelayResolver",
+        "name": "bestFriend",
+        "resolverModule": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "bestFriend"},
+        "path": "bestFriend"
+      },
+      "linkedField": {
+        "alias": null,
+        "args": null,
+        "concreteType": "User",
+        "kind": "LinkedField",
+        "name": "bestFriend",
+        "plural": false,
+        "selections": [
+          {
+            "args": null,
+            "kind": "FragmentSpread",
+            "name": "FixturesClientEdgeFriend_user"
+          }
+        ],
+        "storageKey": null
+      }
+    },
+    {
+      "kind": "ClientEdgeToClientObject",
+      "concreteType": "LocalProfile",
+      "modelResolvers": null,
+      "serverObjectOperations": null,
+      "backingField": {
+        "alias": null,
+        "args": null,
+        "fragment": {
+          "args": null,
+          "kind": "FragmentSpread",
+          "name": "FixturesUserProfile_user"
+        },
+        "kind": "RelayResolver",
+        "name": "profile",
+        "resolverModule": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "profile"},
+        "path": "profile",
+        "normalizationInfo": {
+          "kind": "WeakModel",
+          "concreteType": "LocalProfile",
+          "plural": false
+        }
+      },
+      "linkedField": {
+        "alias": null,
+        "args": null,
+        "concreteType": "LocalProfile",
+        "kind": "LinkedField",
+        "name": "profile",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "fragment": {
+              "args": null,
+              "kind": "FragmentSpread",
+              "name": "LocalProfile____relay_model_instance"
+            },
+            "kind": "RelayResolver",
+            "name": "displayName",
+            "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "LocalProfile____relay_model_instance", "graphqlModulePath": "LocalProfile____relay_model_instance", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "displayName"}, "injectedFieldName": "__relay_model_instance", "injectedFieldIsPlural": true}},
+            "path": "profile.displayName"
+          },
+          {
+            "alias": null,
+            "args": null,
+            "fragment": {
+              "args": null,
+              "kind": "FragmentSpread",
+              "name": "LocalProfile____relay_model_instance"
+            },
+            "kind": "RelayResolver",
+            "name": "score",
+            "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "LocalProfile____relay_model_instance", "graphqlModulePath": "LocalProfile____relay_model_instance", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "score"}, "injectedFieldName": "__relay_model_instance", "injectedFieldIsPlural": true}},
+            "path": "profile.score"
+          },
+          {
+            "kind": "ClientEdgeToServerObject",
+            "operation": {"__graphqlModule": "ClientEdgeQuery_FixturesClientEdgeUser_user_profile__friend"},
+            "backingField": {
+              "alias": null,
+              "args": null,
+              "fragment": {
+                "args": null,
+                "kind": "FragmentSpread",
+                "name": "LocalProfile____relay_model_instance"
+              },
+              "kind": "RelayResolver",
+              "name": "friend",
+              "resolverModule": {"__relayResolverModel": {"graphqlModuleName": "LocalProfile____relay_model_instance", "graphqlModulePath": "LocalProfile____relay_model_instance", "resolverFn": {"__jsModule": "../src/FixturesClientEdges.js", "importName": "friend"}, "injectedFieldName": "__relay_model_instance", "injectedFieldIsPlural": true}},
+              "path": "profile.friend"
+            },
+            "linkedField": {
+              "alias": null,
+              "args": null,
+              "concreteType": "User",
+              "kind": "LinkedField",
+              "name": "friend",
+              "plural": false,
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "id",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "name",
+                  "storageKey": null
+                }
+              ],
+              "storageKey": null
+            }
+          }
+        ],
+        "storageKey": null
+      }
+    }
+  ],
+  "type": "User",
+  "abstractKey": null
+}

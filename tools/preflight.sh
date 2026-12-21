@@ -13,10 +13,19 @@
 #              (all modules still compile, mostly cache hits; BCV and
 #              api checks always run). relay-runtime changes run all.
 # Timing (Muse VM, 1.5 CPU): cold full ~7min (kotlinc compiles
-# dominate), warm full ~1m52s (compile cache hits; compiler-adapter
-# tests invoking K2JVMCompiler are ~80s of it), --changed single
-# module ~36s. Parallel suites were tried and removed: on 1.5 CPU
-# they were slower and flaked a timing-sensitive test.
+# dominate), warm full ~2min (compile cache hits; runtime suite and
+# generated-corpus compile dominate), --changed single module ~36s.
+# Parallel suites were tried and removed: on 1.5 CPU they were
+# slower and flaked a timing-sensitive test.
+#
+# Loop9: relay-compiler-adapter is deleted (the Relay compiler fork
+# emits .graphql.kt directly). Its execution-level tests moved to
+# relay-runtime jvmTest (ForkArtifactsExecutionTest, nodeJson
+# fixtures); generated-code compilation is covered by compiling the
+# committed fixture corpus + sample artifacts against the runtime.
+# Kotlin fixture/sample regeneration byte-identity runs only when
+# RELAY_COMPILER_BINARY points at a fork binary (skipped with a
+# notice otherwise; the npm fork package may be unpublished).
 #
 # Toolchain: uses $RELAY_TOOLS (default ~/workspace/.tools) for
 # jdk21/kotlinc/jars when present; missing jars are downloaded from
@@ -154,10 +163,13 @@ compile_compose() {
      -cp "$OUT/runtime-jvm:$BASE_CP:$COMPOSE_CP" -d "$OUT/compose" \
      $(srcs relay-compose/src/commonMain)
 }
-compile_adapter() {
-  mkdir -p "$OUT/adapter"
-  kc -cp "$OUT/runtime-jvm:$BASE_CP" -d "$OUT/adapter" \
-     $(srcs relay-compiler-adapter/src/main)
+compile_generated_corpus() {
+  # Fork-generated fixture corpus (45 artifacts + RelaySchemaTypes)
+  # must compile against the runtime (loop9; replaces the adapter
+  # suite's in-test K2JVMCompiler generated-code check).
+  mkdir -p "$OUT/generated-corpus"
+  kc -cp "$OUT/runtime-jvm:$BASE_CP" -d "$OUT/generated-corpus" \
+     tools/relay-compiler-fixtures/__generated_kotlin__/*.kt
 }
 compile_okhttp() {
   mkdir -p "$OUT/okhttp"
@@ -167,7 +179,7 @@ compile_okhttp() {
 compile_gradle_plugin() {
   [ -n "$GRADLE_LIB" ] || { echo "no gradle lib under $TOOLS (TestKit/plugin compile is CI-only)"; return 1; }
   mkdir -p "$OUT/gradle-plugin"
-  kc -cp "$OUT/adapter:$OUT/runtime-jvm:$BASE_CP:$GRADLE_CP" -d "$OUT/gradle-plugin" \
+  kc -cp "$BASE_CP:$GRADLE_CP" -d "$OUT/gradle-plugin" \
      $(srcs relay-gradle-plugin/src/main)
 }
 
@@ -176,17 +188,21 @@ test_runtime() {
   mkdir -p "$OUT/runtime-test"
   local common; common="$(srcs relay-runtime/src/commonTest | paste -sd,)"
   kc -Xmulti-platform -Xexpect-actual-classes -Xcommon-sources="$common" \
+     -Xfriend-paths="$OUT/runtime-jvm" \
      -cp "$OUT/runtime-jvm:$BASE_CP:$TEST_CP" -d "$OUT/runtime-test" \
      $(srcs relay-runtime/src/commonTest relay-runtime/src/jvmTest) &&
-  junit "$OUT/runtime-test:$OUT/runtime-jvm:$BASE_CP:$TEST_CP" "$OUT/runtime-test" '.*HttpGraphQLNetworkTest'
+  junit "$OUT/runtime-test:$OUT/runtime-jvm:$BASE_CP:$TEST_CP" "$OUT/runtime-test" '.*(HttpGraphQLNetworkTest|ForkArtifactsHttpExecutionTest)'
 }
-test_compiler() { # includes golden-trace replay
-  mkdir -p "$OUT/adapter-test"
-  local kcompiler="$(dirname "$(dirname "$KOTLINC")")/lib/kotlin-compiler.jar"
-  kc -cp "$OUT/adapter:$OUT/runtime-jvm:$BASE_CP:$TEST_CP:$kcompiler" -d "$OUT/adapter-test" \
-     $(srcs relay-compiler-adapter/src/test) &&
-  junit "$OUT/adapter-test:$OUT/adapter:$OUT/runtime-jvm:$BASE_CP:$TEST_CP:$kcompiler" \
-        "$OUT/adapter-test" '.*RelayEndToEndIntegrationTest'
+test_sample_generated() {
+  # Sample fork-generated artifacts + demo + its test, compiled and
+  # run against the runtime (the rest of sample-app needs Compose).
+  mkdir -p "$OUT/sample-generated-test"
+  kc -cp "$OUT/runtime-jvm:$BASE_CP:$TEST_CP" -d "$OUT/sample-generated-test" \
+     sample-app/relay/__generated__/*.kt \
+     sample-app/src/commonMain/kotlin/io/relaykotlin/sample/SampleGeneratedDemo.kt \
+     sample-app/src/jvmTest/kotlin/io/relaykotlin/sample/SampleGeneratedDemoTest.kt &&
+  junit "$OUT/sample-generated-test:$OUT/runtime-jvm:$BASE_CP:$TEST_CP" \
+        "$OUT/sample-generated-test"
 }
 test_compose() {
   mkdir -p "$OUT/compose-test"
@@ -204,11 +220,12 @@ test_okhttp() {
 }
 test_gradle_plugin() { # unit tests only; TestKit suite is CI-only
   mkdir -p "$OUT/gradle-test"
-  kc -Xfriend-paths="$OUT/gradle-plugin" -cp "$OUT/gradle-plugin:$OUT/adapter:$OUT/runtime-jvm:$BASE_CP:$TEST_CP:$GRADLE_CP" \
+  kc -Xfriend-paths="$OUT/gradle-plugin" -cp "$OUT/gradle-plugin:$BASE_CP:$TEST_CP:$GRADLE_CP" \
      -d "$OUT/gradle-test" \
      relay-gradle-plugin/src/test/kotlin/io/relaykotlin/gradle/RelayConfigParserTest.kt \
-     relay-gradle-plugin/src/test/kotlin/io/relaykotlin/gradle/RelayTaskLogicTest.kt &&
-  junit "$OUT/gradle-test:$OUT/gradle-plugin:$OUT/adapter:$OUT/runtime-jvm:$BASE_CP:$TEST_CP:$GRADLE_CP" "$OUT/gradle-test"
+     relay-gradle-plugin/src/test/kotlin/io/relaykotlin/gradle/RelayTaskLogicTest.kt \
+     relay-gradle-plugin/src/test/kotlin/io/relaykotlin/gradle/RelayMergedConfigTest.kt &&
+  junit "$OUT/gradle-test:$OUT/gradle-plugin:$BASE_CP:$TEST_CP:$GRADLE_CP" "$OUT/gradle-test"
 }
 
 # --- api checks ----------------------------------------------------------
@@ -221,7 +238,6 @@ api_bcv() {
     "$OUT/runtime-android:relay-runtime/api/android/relay-runtime.api" \
     "$OUT/compose:relay-compose/api/jvm/relay-compose.api" \
     "$OUT/compose:relay-compose/api/android/relay-compose.api" \
-    "$OUT/adapter:relay-compiler-adapter/api/relay-compiler-adapter.api" \
     "$OUT/gradle-plugin:relay-gradle-plugin/api/relay-gradle-plugin.api" \
     "$OUT/okhttp:relay-network-okhttp/api/jvm/relay-network-okhttp.api" \
     "$OUT/okhttp:relay-network-okhttp/api/android/relay-network-okhttp.api"
@@ -242,11 +258,17 @@ api_order_surface() {
 }
 regen_identity() {
   local before after
-  before="$(git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures | wc -l)"
+  before="$(git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures sample-app/relay | wc -l)"
   (cd tools/golden-traces && [ -d node_modules ] && node generate-traces.js >/dev/null) &&
-  (cd tools/relay-compiler-fixtures && [ -x node_modules/.bin/relay-compiler ] && ./node_modules/.bin/relay-compiler >/dev/null) &&
-  after="$(git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures | wc -l)"
-  [ "$before" = "$after" ] || { git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures; return 1; }
+  (cd tools/relay-compiler-fixtures && [ -x node_modules/.bin/relay-compiler ] && ./node_modules/.bin/relay-compiler >/dev/null) || return 1
+  if [ -n "${RELAY_COMPILER_BINARY:-}" ] && [ -x "${RELAY_COMPILER_BINARY:-}" ]; then
+    (cd tools/relay-compiler-fixtures && "$RELAY_COMPILER_BINARY" relay.config.kotlin.json >/dev/null) &&
+    (cd sample-app && "$RELAY_COMPILER_BINARY" relay.config.json >/dev/null) || return 1
+  else
+    echo "  skip Kotlin fixture/sample regen identity: RELAY_COMPILER_BINARY unset or not executable (fork binary unavailable; npm package may be unpublished)"
+  fi
+  after="$(git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures sample-app/relay | wc -l)"
+  [ "$before" = "$after" ] || { git status --porcelain -- tools/golden-traces tools/relay-compiler-fixtures sample-app/relay; return 1; }
 }
 
 # --changed: only suites for modules changed vs origin/main (+api checks).
@@ -258,12 +280,13 @@ if [ "$CHANGED" = 1 ]; then
   echo "changed files vs origin/main:"; echo "$DIFF" | sed 's/^/  /'
   if echo "$DIFF" | grep -q '^relay-runtime/'; then
     : # everything
-  elif echo "$DIFF" | grep -qE '^(relay-compose|relay-compiler-adapter|relay-network-okhttp|relay-gradle-plugin)/'; then
+  elif echo "$DIFF" | grep -qE '^(relay-compose|relay-network-okhttp|relay-gradle-plugin|sample-app|tools/relay-compiler-fixtures)/'; then
     ONLY=""
     echo "$DIFF" | grep -q '^relay-compose/' && ONLY="$ONLY|test relay-compose"
-    echo "$DIFF" | grep -q '^relay-compiler-adapter/' && ONLY="$ONLY|test relay-compiler-adapter"
     echo "$DIFF" | grep -q '^relay-network-okhttp/' && ONLY="$ONLY|test relay-network-okhttp"
     echo "$DIFF" | grep -q '^relay-gradle-plugin/' && ONLY="$ONLY|test relay-gradle-plugin"
+    echo "$DIFF" | grep -q '^sample-app/' && ONLY="$ONLY|test sample generated"
+    echo "$DIFF" | grep -q '^tools/relay-compiler-fixtures/' && ONLY="$ONLY|compile generated"
     export PREFLIGHT_ONLY="compile|${ONLY#|}|BCV|api-order"
   else
     export PREFLIGHT_ONLY="api-order"
@@ -271,11 +294,11 @@ if [ "$CHANGED" = 1 ]; then
 fi
 step "compile relay-runtime (jvm+android)" compile_runtime
 step "compile relay-compose" compile_compose
-step "compile relay-compiler-adapter" compile_adapter
+step "compile generated fixture corpus" compile_generated_corpus
 step "compile relay-network-okhttp" compile_okhttp
 step "compile relay-gradle-plugin" compile_gradle_plugin
-step "test relay-runtime (excl. socket HttpGraphQLNetworkTest)" test_runtime
-step "test relay-compiler-adapter + golden-trace replay" test_compiler
+step "test relay-runtime (excl. socket tests)" test_runtime
+step "test sample generated demo" test_sample_generated
 step "test relay-compose lifecycle/fold (ui-test suites CI-only)" test_compose
 step "test relay-network-okhttp (excl. socket test)" test_okhttp
 step "test relay-gradle-plugin unit (TestKit CI-only)" test_gradle_plugin
