@@ -5,6 +5,7 @@ import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.RegularFile
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.file.SourceDirectorySet
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileCollection
@@ -69,14 +70,22 @@ public class RelayGradlePlugin : Plugin<Project> {
             task.clientSchemaFiles.from(extension.clientSchemaFiles)
             task.compilerInputs.from(extension.compilerInputs)
             // The persisted query manifest is read and rewritten by
-            // the compiler: tracked via the task's own @InputFile
-            // @Optional property so deleting/editing it re-runs the
-            // compiler (the task recreates a missing manifest as {}
-            // before invoking the compiler). It must not be added to
-            // the compilerInputs file collection: a RegularFileProperty
-            // with no value there makes input fingerprinting throw
-            // MissingValueException for every project without a local
-            // persistConfig.
+            // the compiler: track it as an input so deleting/editing
+            // it re-runs the compiler (the task recreates a missing
+            // manifest as {} before invoking the compiler). Via a
+            // value source yielding the file only when it exists:
+            // adding the RegularFileProperty itself to the collection
+            // makes input fingerprinting throw MissingValueException
+            // for every project without a local persistConfig, and
+            // @InputFile on the task property fails validation when
+            // the manifest is configured but not created yet.
+            task.compilerInputs.from(
+                project.providers.of(PersistedManifestValueSource::class.java) { spec ->
+                    spec.parameters.manifestFile.set(
+                        extension.persistedQueryManifestFile,
+                    )
+                },
+            )
             task.persistedQueryManifestFile.set(extension.persistedQueryManifestFile)
             // Pre-generated artifacts are inputs only when the
             // compiler does not run. With the compiler on (JS-config
@@ -388,5 +397,25 @@ internal abstract class PreGeneratedArtifactsValueSource :
             }
             .sortedBy { it.path }
             .toList()
+    }
+}
+
+/**
+ * The persisted-query manifest as a compiler input, yielded only
+ * when the file exists. See the wiring in [RelayGradlePlugin] for
+ * why neither the RegularFileProperty itself nor @InputFile works:
+ * the property has no value without a local persistConfig, and the
+ * file does not exist yet on the first run with one.
+ */
+internal abstract class PersistedManifestValueSource :
+    ValueSource<List<File>, PersistedManifestValueSource.Parameters> {
+
+    internal interface Parameters : ValueSourceParameters {
+        val manifestFile: RegularFileProperty
+    }
+
+    override fun obtain(): List<File> {
+        val file = parameters.manifestFile.orNull?.asFile ?: return emptyList()
+        return if (file.isFile) listOf(file) else emptyList()
     }
 }
