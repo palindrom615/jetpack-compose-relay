@@ -35,7 +35,6 @@ public class RelayPublishQueue(
     }
 
     private val lock = StoreLock()
-    private val drainLock = StoreLock()
     private val queue = ArrayDeque<PendingWork>()
     private val runningThreads = mutableSetOf<Any>()
 
@@ -67,7 +66,7 @@ public class RelayPublishQueue(
         }
         if (alreadyRunning) return
         try {
-            drainLock.withLock {
+            store.deliveryLock.withLock {
                 while (true) {
                     val batch = lock.withLock {
                         if (queue.isEmpty()) {

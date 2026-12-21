@@ -288,7 +288,7 @@ public fun <TData> useLazyLoadQuery(
             selector = operation.root,
             initial = null,
             onCurrent = { fresh, _ -> applyStoreSnapshot(fresh, fromRegistration = true) },
-        ) { updated ->
+        ) { updated, _ ->
             applyStoreSnapshot(updated, fromRegistration = false)
         }
         onDispose {

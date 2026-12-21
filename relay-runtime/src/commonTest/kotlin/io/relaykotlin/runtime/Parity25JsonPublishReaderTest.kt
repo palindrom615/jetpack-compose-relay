@@ -123,7 +123,7 @@ class Parity25JsonPublishReaderTest {
             )
         }
         val counting = CountingRecordSource(initial)
-        val store = RelayStore(counting)
+        val store = RelayStore.adopting(counting)
         val request = ConcreteRequest(
             params = RequestParameters("FeedQuery", OperationKind.QUERY),
             operation = operation,

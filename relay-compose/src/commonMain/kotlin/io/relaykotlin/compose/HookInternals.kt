@@ -31,15 +31,30 @@ internal fun RelayStore.subscribeCurrent(
     selector: SingularReaderSelector,
     initial: Pair<Snapshot, Long>?,
     onCurrent: (Snapshot, Long) -> Unit,
-    callback: (Snapshot) -> Unit,
+    callback: (Snapshot, Long) -> Unit,
 ): Disposable {
+    var lastAppliedVersion = initial?.second ?: Long.MIN_VALUE
     var candidate = initial ?: lookupWithVersion(selector).also { (snapshot, version) ->
+        lastAppliedVersion = version
         onCurrent(snapshot, version)
     }
+    val guardedCallback: (Snapshot, Long) -> Unit = { next, version ->
+        if (version >= lastAppliedVersion) {
+            lastAppliedVersion = version
+            callback(next, version)
+        }
+    }
     while (true) {
-        subscribeIfUnchanged(candidate.first, candidate.second, callback)?.let { return it }
+        subscribeIfUnchangedWithVersion(
+            candidate.first,
+            candidate.second,
+            guardedCallback,
+        )?.let { return it }
         candidate = lookupWithVersion(selector)
-        onCurrent(candidate.first, candidate.second)
+        if (candidate.second >= lastAppliedVersion) {
+            lastAppliedVersion = candidate.second
+            onCurrent(candidate.first, candidate.second)
+        }
     }
 }
 

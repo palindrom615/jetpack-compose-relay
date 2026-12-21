@@ -131,7 +131,7 @@ public fun <TKey : FragmentRef<TData>, TData> usePaginationFragmentOrNull(
                 selector = sel,
                 initial = null,
                 onCurrent = { _, _ -> paginationTick++ },
-            ) { paginationTick++ }
+            ) { _, _ -> paginationTick++ }
         }
         onDispose { sub?.dispose() }
     }

@@ -99,7 +99,11 @@ class RelayImperativeApiTest {
             val rec = proxy.create("local:1", "LocalConfig")
             rec.setValue("dark", "theme")
         }
-        assertEquals(RecordValue.ScalarValue("dark"), source.get("local:1")?.fields?.get("theme"))
+        assertEquals(
+            RecordValue.ScalarValue("dark"),
+            env.store.getRecordSourceSnapshot().get("local:1")?.fields?.get("theme"),
+        )
+        assertEquals(null, source.get("local:1"), "initialSource passed to RelayStore must stay isolated")
     }
 
     @Test

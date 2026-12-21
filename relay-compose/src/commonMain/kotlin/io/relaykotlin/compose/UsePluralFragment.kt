@@ -78,9 +78,9 @@ internal fun <TKey : FragmentRef<TData>, TData> usePluralFragmentInternal(
                             list[index] = fresh to version
                         }
                     },
-                ) { next ->
+                ) { next, version ->
                     snapshotsState = snapshotsState.toMutableList().also { list ->
-                        list[index] = next to environment.store.changeVersion
+                        list[index] = next to version
                     }
                 }
             }

@@ -138,7 +138,7 @@ public fun <TData> usePreloadedQuery(
             selector = op.root,
             initial = null,
             onCurrent = { fresh, _ -> applyStoreSnapshot(fresh) },
-        ) { updated ->
+        ) { updated, _ ->
             applyStoreSnapshot(updated)
         }
         onDispose { sub.dispose() }

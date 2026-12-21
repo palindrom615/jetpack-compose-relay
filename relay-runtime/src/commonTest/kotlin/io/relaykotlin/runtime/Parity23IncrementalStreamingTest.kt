@@ -73,7 +73,7 @@ class Parity23IncrementalStreamingTest {
             )
         }
         val counting = CountingRecordSource(initial)
-        val store = RelayStore(counting)
+        val store = RelayStore.adopting(counting)
 
         val request = ConcreteRequest(
             params = RequestParameters("UserDeferQuery", OperationKind.QUERY),
@@ -139,7 +139,7 @@ class Parity23IncrementalStreamingTest {
             "incremental chunks must not snapshot the whole store (entries())",
         )
         assertTrue(
-            counting.getCalls < chunks * 10,
+            counting.getCalls in 1 until chunks * 10,
             "expected O(chunk) record lookups on a 2000-record store, got ${counting.getCalls}",
         )
     }

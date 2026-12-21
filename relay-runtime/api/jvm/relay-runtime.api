@@ -2129,6 +2129,7 @@ public final class io/relaykotlin/runtime/store/RelayStore {
 	public final fun scheduleGC ()V
 	public final fun subscribe (Lio/relaykotlin/runtime/store/Snapshot;Lkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
 	public final fun subscribeIfUnchanged (Lio/relaykotlin/runtime/store/Snapshot;JLkotlin/jvm/functions/Function1;)Lio/relaykotlin/runtime/store/Disposable;
+	public final fun subscribeIfUnchangedWithVersion (Lio/relaykotlin/runtime/store/Snapshot;JLkotlin/jvm/functions/Function2;)Lio/relaykotlin/runtime/store/Disposable;
 }
 
 public final class io/relaykotlin/runtime/store/RelayStore$Companion {

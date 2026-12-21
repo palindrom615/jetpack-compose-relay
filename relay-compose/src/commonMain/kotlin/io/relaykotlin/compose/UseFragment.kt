@@ -101,8 +101,8 @@ internal fun <TKey : FragmentRef<TData>, TData> useFragmentInternal(
                 selector = sel,
                 initial = snapshotState,
                 onCurrent = { fresh, version -> snapshotState = fresh to version },
-            ) { next ->
-                snapshotState = next to environment.store.changeVersion
+            ) { next, version ->
+                snapshotState = next to version
             }
         }
         onDispose { sub?.dispose() }
