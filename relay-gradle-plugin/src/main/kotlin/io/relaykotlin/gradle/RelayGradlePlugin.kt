@@ -6,8 +6,12 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.RegularFile
 import org.gradle.api.file.SourceDirectorySet
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileCollection
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.api.tasks.TaskProvider
 import java.io.File
 import java.lang.reflect.Proxy
@@ -65,12 +69,27 @@ public class RelayGradlePlugin : Plugin<Project> {
             task.clientSchemaFiles.from(extension.clientSchemaFiles)
             task.compilerInputs.from(extension.compilerInputs)
             // The persisted query manifest is read and rewritten by
-            // the compiler: track it as an input so deleting/editing
-            // it re-runs the compiler (the task recreates a missing
-            // manifest as {} before invoking the compiler).
-            task.compilerInputs.from(extension.persistedQueryManifestFile)
+            // the compiler: tracked via the task's own @InputFile
+            // @Optional property so deleting/editing it re-runs the
+            // compiler (the task recreates a missing manifest as {}
+            // before invoking the compiler). It must not be added to
+            // the compilerInputs file collection: a RegularFileProperty
+            // with no value there makes input fingerprinting throw
+            // MissingValueException for every project without a local
+            // persistConfig.
             task.persistedQueryManifestFile.set(extension.persistedQueryManifestFile)
-            task.preGeneratedArtifacts.from(preGeneratedArtifacts(project, extension))
+            // Pre-generated artifacts are inputs only when the
+            // compiler does not run. With the compiler on (JS-config
+            // path) they are the compiler's own output, and tracking
+            // them made the build after every artifact change re-run
+            // the compiler instead of being UP-TO-DATE.
+            task.preGeneratedArtifacts.from(
+                project.providers.of(PreGeneratedArtifactsValueSource::class.java) { spec ->
+                    spec.parameters.runRelayCompiler.set(extension.runRelayCompiler)
+                    spec.parameters.artifactDirectory.set(extension.artifactDirectory)
+                    spec.parameters.outputDirectory.set(extension.outputDirectory)
+                },
+            )
             task.evaluateJsRelayConfig.set(
                 extension.evaluateJsRelayConfig.orElse(false),
             )
@@ -252,23 +271,6 @@ public class RelayGradlePlugin : Plugin<Project> {
     }
 
     /**
-     * Pre-generated artifacts tracked as task inputs: `.graphql.kt`
-     * + `RelaySchemaTypes.kt` under `relay.artifactDirectory`,
-     * minus the output directory tree so the compiler's own output
-     * is never also an input when both directories coincide.
-     */
-    private fun preGeneratedArtifacts(
-        project: Project,
-        extension: RelayExtension,
-    ): FileCollection {
-        val artifacts = project.objects.fileTree().from(extension.artifactDirectory).apply {
-            include("**/*.graphql.kt", "**/RelaySchemaTypes.kt")
-        }
-        val outputs = project.objects.fileTree().from(extension.outputDirectory)
-        return artifacts.minus(outputs)
-    }
-
-    /**
      * Adds the generated output directory to the named Kotlin
      * source set. Reflection is used because the plugin deliberately
      * has no compile dependency on the Kotlin Gradle plugin or AGP;
@@ -344,5 +346,47 @@ public class RelayGradlePlugin : Plugin<Project> {
         }
         configure.invoke(provider, proxy)
         return true
+    }
+}
+
+/**
+ * Pre-generated artifacts tracked as task inputs — but only when
+ * `relay.runRelayCompiler` is false, i.e. the task syncs committed
+ * `.graphql.kt` artifacts and editing one must re-run the sync.
+ * With the compiler on, the artifact directory holds the compiler's
+ * own output (JS-config path); tracking it as an input made the
+ * build after every artifact change re-run the compiler instead of
+ * being UP-TO-DATE. A [ValueSource] so the configuration cache
+ * tracks the parameters and re-obtains the file list on reuse
+ * instead of freezing it at store time.
+ */
+internal abstract class PreGeneratedArtifactsValueSource :
+    ValueSource<List<File>, PreGeneratedArtifactsValueSource.Parameters> {
+
+    internal interface Parameters : ValueSourceParameters {
+        val runRelayCompiler: Property<Boolean>
+        val artifactDirectory: DirectoryProperty
+        val outputDirectory: DirectoryProperty
+    }
+
+    override fun obtain(): List<File> {
+        if (parameters.runRelayCompiler.getOrElse(true)) return emptyList()
+        val artifactDir = parameters.artifactDirectory.orNull?.asFile
+            ?: return emptyList()
+        if (!artifactDir.isDirectory) return emptyList()
+        val outputPath = parameters.outputDirectory.orNull?.asFile
+            ?.canonicalFile?.path
+        return artifactDir.walkTopDown()
+            .filter { file ->
+                file.isFile &&
+                    (file.name.endsWith(".graphql.kt") ||
+                        file.name == "RelaySchemaTypes.kt") &&
+                    (outputPath == null ||
+                        !file.canonicalFile.path.startsWith(
+                            outputPath + File.separator,
+                        ))
+            }
+            .sortedBy { it.path }
+            .toList()
     }
 }

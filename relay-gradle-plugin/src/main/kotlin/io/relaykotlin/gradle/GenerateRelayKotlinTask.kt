@@ -152,13 +152,19 @@ public abstract class GenerateRelayKotlinTask : DefaultTask() {
 
     /**
      * Local `persistConfig.file` manifest (convention: auto-read from
-     * the relay config; explicit DSL wins). Tracked as a compiler
-     * input through `compilerInputs`, hence @Internal here like the
-     * other path properties. Created as `{}` before the compiler runs
-     * when missing — relay-compiler rejects a local persistConfig
-     * whose file does not exist yet.
+     * the relay config; explicit DSL wins). Tracked as an optional
+     * input file so deleting/editing it re-runs the compiler; absent
+     * (no local persistConfig) must stay absent, not fail input
+     * fingerprinting — adding the extension's RegularFileProperty to
+     * the `compilerInputs` file collection instead made Gradle query
+     * its value and throw MissingValueException whenever no manifest
+     * was configured. Created as `{}` before the compiler runs when
+     * missing — relay-compiler rejects a local persistConfig whose
+     * file does not exist yet.
      */
-    @get:Internal
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val persistedQueryManifestFile: RegularFileProperty
 
     @get:Input

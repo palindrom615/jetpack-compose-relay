@@ -884,6 +884,53 @@ class RelayGradlePluginTest {
     }
 
     /**
+     * Persisted-query manifest input tracking: with a local
+     * persistConfig the manifest is created as `{}` before the
+     * compiler runs, and editing it re-runs the compiler; without
+     * one the task must not fail input fingerprinting (the manifest
+     * property has no value — every other test in this class covers
+     * that). Regression: the manifest was added to the
+     * compilerInputs file collection as a RegularFileProperty,
+     * which made Gradle throw MissingValueException whenever no
+     * manifest was configured.
+     */
+    @Test
+    fun persistedManifestIsCreatedAndTrackedAsInput(@TempDir projectDir: File) {
+        File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "persist-app"""")
+        writeFakeCompiler(projectDir)
+        writeJsonConfigProject(projectDir, "com.persist.relay")
+        File(projectDir, "relay.config.json").writeText(
+            """
+            {
+              "src": "./src",
+              "schema": "./schema.graphql",
+              "artifactDirectory": "./__generated__",
+              "language": "javascript",
+              "persistConfig": { "file": "./persisted-queries.json" }
+            }
+            """.trimIndent(),
+        )
+        val manifest = File(projectDir, "persisted-queries.json")
+        fun build() = runner(projectDir, "generateRelayKotlin").build()
+
+        assertEquals(TaskOutcome.SUCCESS, build().task(":generateRelayKotlin")?.outcome)
+        assertTrue(manifest.isFile, "manifest must be created before the compiler runs")
+        assertEquals("{}", manifest.readText().trim())
+        // The manifest appeared during the first run, so one more
+        // run re-fingerprints it; after that the task is UP-TO-DATE
+        // while the manifest is unchanged.
+        build()
+        assertEquals(TaskOutcome.UP_TO_DATE, build().task(":generateRelayKotlin")?.outcome)
+
+        manifest.writeText("""{"abc123": "query Foo { id }"}""")
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            build().task(":generateRelayKotlin")?.outcome,
+            "editing the manifest must re-run the compiler",
+        )
+    }
+
+    /**
      * Source-set wiring (loop8): the plugin has no compile
      * dependency on the Kotlin Gradle plugin, so wiring is
      * reflective. A fake `org.jetbrains.kotlin.jvm` plugin
