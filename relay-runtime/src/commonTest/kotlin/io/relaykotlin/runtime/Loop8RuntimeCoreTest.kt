@@ -337,10 +337,92 @@ class Loop8RuntimeCoreTest {
     // ---- MEDIUM: GC / schedule / typename ----
 
     @Test
-    fun gcKeepsQueryRoot() {
-        val store = storeWithUser()
+    fun gcSweepsUnretainedQueryRootLikeRelayRuntime() {
+        // relay-runtime 21.0.1 RelayModernStore._collect marks only
+        // retained operation roots (plus release buffer); the query root
+        // created by initializeRecordSource at construction is swept
+        // when nothing retains it (golden trace gc-retain steps 8-9:
+        // store {} and check=missing). Loop8 seeded GC with ROOT_ID,
+        // which preserved the root record with dangling refs to swept
+        // records instead. Local/client-extension state on the root is
+        // swept with it, exactly as in JS; retaining the operation (or
+        // an active subscriber, a Kotlin-only protection) keeps it.
+        val operation = NormalizationOperation(
+            name = "Loop8GcRootQuery",
+            selections = listOf(
+                NormalizationSelection.LinkedField(
+                    name = "user",
+                    concreteType = "User",
+                    selections = listOf(
+                        NormalizationSelection.ScalarField("id"),
+                        NormalizationSelection.ScalarField("name"),
+                    ),
+                ),
+            ),
+        )
+        val request = ConcreteRequest(
+            params = RequestParameters("Loop8GcRootQuery", OperationKind.QUERY),
+            operation = operation,
+            fragment = ReaderFragment(
+                "Loop8GcRootQuery", "Query",
+                selections = listOf(
+                    ReaderSelection.LinkedField(
+                        name = "user",
+                        selections = listOf(
+                            ReaderSelection.ScalarField("id"),
+                            ReaderSelection.ScalarField("name"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        fun publishUser(store: RelayStore) {
+            val source = RecordSource()
+            RelayResponseNormalizer(source).normalize(
+                operation, emptyMap(),
+                mapOf("user" to mapOf("id" to "u1", "name" to "Alice")),
+            )
+            store.publish(source)
+        }
+        val store = RelayStore(gcReleaseBufferSize = 0)
+        publishUser(store)
+        store.commitUpdate { it.getRoot().setValue(3, "localCounter") }
+        assertEquals(Availability.AVAILABLE, store.check(OperationDescriptor(request)))
+
+        // Retained: root and its selected graph survive GC.
+        val retain = store.retain(OperationDescriptor(request))
         store.gc()
         assertNotNull(store.getRecordSourceSnapshot().get(ROOT_ID))
+        assertNotNull(store.getRecordSourceSnapshot().get("u1"))
+        retain.dispose()
+
+        // Unretained: root (with localCounter) and u1 are swept; no
+        // dangling root record remains.
+        store.gc()
+        assertNull(store.getRecordSourceSnapshot().get(ROOT_ID))
+        assertNull(store.getRecordSourceSnapshot().get("u1"))
+        assertEquals(0, store.getRecordSourceSnapshot().size())
+
+        // Reads/checks against a swept root report missing, not crash.
+        val snap = store.lookup(SingularReaderSelector(ROOT_ID, request.fragment))
+        assertTrue(snap.isMissingData)
+        assertEquals(Availability.MISSING, store.check(OperationDescriptor(request)))
+
+        // Next publish recreates the root (normalizer + merge create
+        // absent records), as in JS.
+        publishUser(store)
+        assertNotNull(store.getRecordSourceSnapshot().get(ROOT_ID))
+        assertEquals(Availability.AVAILABLE, store.check(OperationDescriptor(request)))
+
+        // After another sweep, commitUpdate's getRoot() recreates it,
+        // mirroring RelayRecordSourceProxy.getRoot in JS.
+        store.gc()
+        assertNull(store.getRecordSourceSnapshot().get(ROOT_ID))
+        store.commitUpdate { it.getRoot().setValue(42, "localCounter") }
+        assertEquals(
+            42,
+            store.getRecordSourceSnapshot().get(ROOT_ID)?.getScalar("localCounter"),
+        )
     }
 
     @Test
@@ -366,7 +448,9 @@ class Loop8RuntimeCoreTest {
         assertEquals(1, tasks.size)
         tasks.removeAt(0).invoke()
         assertNull(store.getRecordSourceSnapshot().get("orphan"))
-        assertNotNull(store.getRecordSourceSnapshot().get(ROOT_ID))
+        // Unretained query root is swept too (relay-runtime parity;
+        // see gcSweepsUnretainedQueryRootLikeRelayRuntime).
+        assertNull(store.getRecordSourceSnapshot().get(ROOT_ID))
     }
 
     @Test

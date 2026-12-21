@@ -150,7 +150,7 @@ public class IosWebSocketConnector(
     }
 
     private companion object {
-        const val MAX_BUFFERED_FRAMES: Int = 256
+        private const val MAX_BUFFERED_FRAMES: Int = 256
     }
 }
 

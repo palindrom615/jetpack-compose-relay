@@ -354,7 +354,7 @@ public class MultipartIncrementalStreamParser(
     }
 
     private companion object {
-        const val COMPACT_THRESHOLD: Int = 64 * 1024
-        const val DEFAULT_MAX_BUFFERED_BYTES: Int = 64 * 1024 * 1024
+        private const val COMPACT_THRESHOLD: Int = 64 * 1024
+        private const val DEFAULT_MAX_BUFFERED_BYTES: Int = 64 * 1024 * 1024
     }
 }

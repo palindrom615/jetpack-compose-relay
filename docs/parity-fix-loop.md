@@ -1789,6 +1789,16 @@ Gradle/TestKit/iOS compile remain CI proof.
   dedupe, unknown handler fail-fast, @catch rethrows cancellation,
   incremental merge validation + truncation integrity (behavior
   change: truncated hasNext streams now fail).
+  - Correction (golden-trace CI): the L8 "GC root" seeding of
+    `client:root` as always-reachable diverged from relay-runtime
+    21.0.1 `_collect`, which sweeps the unretained query root
+    (gc-retain steps 8-9: store `{}`, check missing) — seeding left a
+    root record with dangling refs to swept records. Reverted to JS
+    semantics: root survives only via retained/buffered operations or
+    active subscribers; lookup/check on a swept root report missing,
+    next publish and `RecordSourceProxy.getRoot()` recreate it.
+    Regression: `gcSweepsUnretainedQueryRootLikeRelayRuntime`.
+    No golden canonicalization change / deviation.
 - [~] L8-M2 Network mediums: batch-flush cancel isolation,
   line-anchored bounded multipart, exact APQ miss (no mutation
   re-execution), upload-map escaping, header casing, streaming/JDK

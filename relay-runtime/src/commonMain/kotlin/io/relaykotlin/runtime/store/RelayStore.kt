@@ -102,7 +102,9 @@ public class RelayStore(
     private val baseSource: RecordSource = initialSource
 
     init {
-        // relay-runtime's store always contains the query root record.
+        // relay-runtime's initializeRecordSource creates the query root
+        // at construction; GC may sweep it later when unretained (see
+        // [gc]), and publish/getRoot() recreate it on demand.
         if (!baseSource.has(ROOT_ID)) {
             baseSource.set(
                 ROOT_ID,
@@ -949,6 +951,17 @@ public class RelayStore(
      * active GC is deferred (relay-runtime skips GC with an optimistic
      * source) and runs when the last optimistic update ends, if a
      * scheduler is configured or [gc] is called again.
+     *
+     * The query root ([ROOT_ID]) is NOT seeded as reachable: like
+     * relay-runtime's `_collect`, it survives only when a retained/
+     * buffered operation or an active subscriber marks it, and is
+     * otherwise swept with any local/client-extension state stored on
+     * it (golden trace gc-retain). Seeding it (loop8) preserved a root
+     * record whose fields dangled to swept records. A swept root is
+     * safe: lookup/check report missing data, the next publish
+     * recreates it via normalization+merge, and
+     * `RecordSourceProxy.getRoot()` recreates it in updaters, matching
+     * JS `RelayRecordSourceProxy.getRoot`.
      */
     public fun gc() {
         val remaining = lock.withLock {
@@ -957,10 +970,7 @@ public class RelayStore(
                 return@withLock null
             }
             gcPending = false
-            // The query root is intrinsic (created in init); sweeping it
-            // would break every later root read/check until a publish
-            // recreates it (loop8).
-            val reachable = mutableSetOf<DataID>(ROOT_ID)
+            val reachable = mutableSetOf<DataID>()
             val expiration = queryCacheExpirationTimeMillis
             val now = clock()
             val liveRetained = retainedOperations
@@ -1356,9 +1366,10 @@ public class RelayStore(
 
     private fun markLinkedGraph(rootId: DataID, reachable: MutableSet<DataID>) {
         val queue = ArrayDeque<DataID>()
-        // Traverse even when rootId is already in reachable (GC seeds
-        // it with ROOT_ID): membership alone does not mean its linked
-        // graph was marked. A local visited set bounds the walk.
+        // Traverse even when rootId is already in reachable (e.g. via
+        // a subscriber's seen records or an earlier operation's
+        // marking): membership alone does not mean its linked graph
+        // was marked. A local visited set bounds the walk.
         val visited = mutableSetOf<DataID>()
         if (baseSource.has(rootId) && !baseSource.isDeleted(rootId)) {
             reachable.add(rootId)

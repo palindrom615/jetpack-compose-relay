@@ -179,7 +179,7 @@ public class JdkWebSocketConnector(
     }
 
     private companion object {
-        const val MAX_BUFFERED_FRAMES: Int = 256
-        const val MAX_FRAME_CHARS: Int = 16 * 1024 * 1024
+        private const val MAX_BUFFERED_FRAMES: Int = 256
+        private const val MAX_FRAME_CHARS: Int = 16 * 1024 * 1024
     }
 }
