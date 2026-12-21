@@ -1957,10 +1957,10 @@ current artifacts), `__invalidated_at` dropped from store dump
   list/pageInfo match. (4) GC subscriber rooting (2 scenarios) —
   Kotlin roots active subscribers' seen records (item 18 deliberate),
   JS `_collect` roots only retained operations.
-- Cost: ~25min wall total for the batch (selection/mapping manual;
+- Cost: ~12min wall total for the batch (measured) (selection/mapping manual;
   payload construction via scripted helpers reusing existing fixture
   artifacts; generation + replay fully scripted; preflight --changed
-  ~98s). Marginal ~1.5min/scenario when batched by area and existing
+  ~98s). Marginal ~0.7min/scenario when batched by area and existing
   artifacts suffice. No new fixture artifacts were needed; scenarios
   needing new GraphQL shapes would add fixture + JS artifact +
   nodeJson regeneration per shape.
@@ -1972,7 +1972,7 @@ current artifacts), `__invalidated_at` dropped from store dump
   live resolvers, timers, and React-hook tests have no step-vocabulary
   equivalent. Upstream corpus is ~1,400 `it()`s in 113 files; the
   store-level extractable subset is roughly 300-400. Projected cost
-  at pilot rates: 8-12h agent time plus divergence triage (pilot:
+  at pilot rates: 6-10h agent time plus divergence triage (pilot:
   5 known-divergence scenarios (4 causes) + 2 vacuous-scenario fixes per 18).
 - Recommendation: scale selectively by area (connection, optimistic/
   publish-queue, GC/retain, check/invalidation next), 30-50 scenarios
