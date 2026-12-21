@@ -1,0 +1,265 @@
+{
+  "scenario": "batch3-abstract-missing-discriminator",
+  "description": "Abstract inline fragment (Actor) missing only its type discriminator record reports missing until the discriminator is populated.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/DataChecker-test.js",
+    "test": "returns `missing` when an abstract refinement is only missing the discriminator field"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "createRecord",
+            "recordId": "u1",
+            "recordType": "User",
+            "fields": {
+              "id": "u1",
+              "name": "Alice",
+              "bio": "Bio A",
+              "avatarUrl(size:128)": "https://a"
+            }
+          },
+          {
+            "op": "setLinkedRecord",
+            "recordId": "client:root",
+            "field": "viewer",
+            "targetId": "u1"
+          },
+          {
+            "op": "setLinkedRecord",
+            "recordId": "client:root",
+            "field": "node(id:\"u1\")",
+            "targetId": "u1"
+          },
+          {
+            "op": "setValue",
+            "recordId": "client:root",
+            "field": "search(text:\"s\")",
+            "value": null
+          },
+          {
+            "op": "setValue",
+            "recordId": "client:root",
+            "field": "featuredPosts",
+            "value": null
+          },
+          {
+            "op": "setValue",
+            "recordId": "client:root",
+            "field": "post(id:\"u1\")",
+            "value": null
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": null,
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": null,
+            "search(text:\"s\")": null,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": false,
+          "searchText": "s"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": null,
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": null,
+            "search(text:\"s\")": null,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "missing",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": false,
+          "searchText": "s"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Alice",
+              "avatarUrl": "https://a"
+            },
+            "node": {
+              "__typename": "User",
+              "__isActor": "User",
+              "id": "u1",
+              "name": "Alice",
+              "bio": "Bio A"
+            },
+            "search": null,
+            "featuredPosts": null,
+            "post": null
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": null,
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": null,
+            "search(text:\"s\")": null,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": null,
+            "node": {
+              "bio": "Bio A",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "post": null,
+            "search": null,
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u1",
+              "id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": false,
+          "searchText": "s"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": null,
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": null,
+            "search(text:\"s\")": null,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

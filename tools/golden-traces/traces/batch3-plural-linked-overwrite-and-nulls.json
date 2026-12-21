@@ -1,0 +1,472 @@
+{
+  "scenario": "batch3-plural-linked-overwrite-and-nulls",
+  "description": "Plural linked fields (featuredPosts, search) and plural scalar fields (tags) normalize nulls, empty lists, and overwrite with different lengths.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+    "test": "overwrite fields in same position but with different data"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "p1",
+          "showBio": false,
+          "searchText": "mix"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Alice",
+              "avatarUrl": "https://a"
+            },
+            "node": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "P1",
+              "author": null
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Alice"
+              },
+              null,
+              {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1"
+              }
+            ],
+            "featuredPosts": [
+              {
+                "id": "p1",
+                "title": "P1"
+              },
+              {
+                "id": "p2",
+                "title": "P2"
+              }
+            ],
+            "post": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "P1",
+              "status": "PUBLISHED",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "tags": [
+                "a",
+                "b",
+                "c"
+              ],
+              "author": null
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p1",
+                "p2"
+              ]
+            },
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "post(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "search(text:\"mix\")": {
+              "__refs": [
+                "u1",
+                null,
+                "p1"
+              ]
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "a",
+              "b",
+              "c"
+            ],
+            "title": "P1"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "id": "p2",
+            "title": "P2"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": [
+              {
+                "__fragments": [
+                  "FixturesFeatured_posts"
+                ],
+                "__id": "p1"
+              },
+              {
+                "__fragments": [
+                  "FixturesFeatured_posts"
+                ],
+                "__id": "p2"
+              }
+            ],
+            "node": {
+              "author": {
+                "ok": true,
+                "value": null
+              },
+              "id": "p1",
+              "title": "P1"
+            },
+            "post": {
+              "__fragments": [
+                "FixturesPostCard_post"
+              ],
+              "__id": "p1"
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Alice"
+              },
+              null,
+              {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1"
+              }
+            ],
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u1",
+              "id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "post",
+        "artifact": "FixturesPostCard_post",
+        "recordId": "p1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p1",
+                "p2"
+              ]
+            },
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "post(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "search(text:\"mix\")": {
+              "__refs": [
+                "u1",
+                null,
+                "p1"
+              ]
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "a",
+              "b",
+              "c"
+            ],
+            "title": "P1"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "id": "p2",
+            "title": "P2"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": null,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "a",
+                "b",
+                "c"
+              ],
+              "title": "P1"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "p1",
+          "showBio": false,
+          "searchText": "mix"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Alice",
+              "avatarUrl": "https://a"
+            },
+            "node": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "P1",
+              "author": null
+            },
+            "search": [
+              null
+            ],
+            "featuredPosts": [
+              {
+                "id": "p3",
+                "title": "P3"
+              }
+            ],
+            "post": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "P1",
+              "status": "PUBLISHED",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "tags": [
+                "only"
+              ],
+              "author": null
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": [
+                "p3"
+              ]
+            },
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "post(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "search(text:\"mix\")": {
+              "__refs": [
+                null
+              ]
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": null,
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "only"
+            ],
+            "title": "P1"
+          },
+          "p2": {
+            "__id": "p2",
+            "__typename": "Post",
+            "id": "p2",
+            "title": "P2"
+          },
+          "p3": {
+            "__id": "p3",
+            "__typename": "Post",
+            "id": "p3",
+            "title": "P3"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": null,
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "only"
+              ],
+              "title": "P1"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "post"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": [
+              {
+                "__fragments": [
+                  "FixturesFeatured_posts"
+                ],
+                "__id": "p3"
+              }
+            ],
+            "node": {
+              "author": {
+                "ok": true,
+                "value": null
+              },
+              "id": "p1",
+              "title": "P1"
+            },
+            "post": {
+              "__fragments": [
+                "FixturesPostCard_post"
+              ],
+              "__id": "p1"
+            },
+            "search": [
+              null
+            ],
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u1",
+              "id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

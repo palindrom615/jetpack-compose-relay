@@ -1,0 +1,254 @@
+{
+  "scenario": "batch3-abstract-union-all-variants",
+  "description": "Normalizing and reading a union list with User, Post, Comment, and null entries dispatches each concrete inline fragment.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+    "test": "normalizes prototype-less payloads for union types"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": false,
+          "searchText": "mix"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Alice",
+              "avatarUrl": "https://a"
+            },
+            "node": {
+              "__typename": "User",
+              "__isActor": "User",
+              "id": "u1",
+              "name": "Alice",
+              "bio": "Bio A"
+            },
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Bob"
+              },
+              {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Hello"
+              },
+              {
+                "__typename": "Comment",
+                "id": "c1",
+                "body": "Nice post"
+              },
+              null
+            ],
+            "featuredPosts": [],
+            "post": null
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "c1": {
+            "__id": "c1",
+            "__typename": "Comment",
+            "body": "Nice post",
+            "id": "c1"
+          },
+          "client:__type:Comment": {
+            "__id": "client:__type:Comment",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": []
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": null,
+            "search(text:\"mix\")": {
+              "__refs": [
+                "u2",
+                "p1",
+                "c1",
+                null
+              ]
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "title": "Hello"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Bob"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": [],
+            "node": {
+              "bio": "Bio A",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "post": null,
+            "search": [
+              {
+                "__typename": "User",
+                "id": "u2",
+                "name": "Bob"
+              },
+              {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Hello"
+              },
+              {
+                "__typename": "Comment",
+                "body": "Nice post",
+                "id": "c1"
+              },
+              null
+            ],
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u1",
+              "id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "u1",
+          "showBio": false,
+          "searchText": "mix"
+        }
+      },
+      "outputs": {
+        "store": {
+          "c1": {
+            "__id": "c1",
+            "__typename": "Comment",
+            "body": "Nice post",
+            "id": "c1"
+          },
+          "client:__type:Comment": {
+            "__id": "client:__type:Comment",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isActor": true,
+            "__isNode": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": []
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "post(id:\"u1\")": null,
+            "search(text:\"mix\")": {
+              "__refs": [
+                "u2",
+                "p1",
+                "c1",
+                null
+              ]
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "title": "Hello"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Bob"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

@@ -7304,6 +7304,2327 @@
           }
         }
       ]
+    },
+    {
+      "name": "batch3-reader-deleted-root",
+      "description": "Reading a subscribed fragment whose root record is deleted returns null data and notifies subscriber.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+        "test": "reads data when the root is deleted"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "deleteRecord",
+              "recordId": "u1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "batch3-reader-unfetched-root",
+      "description": "Subscribing to an unfetched record reports null data + isMissingData=true, then notifies and populates once fetched.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+        "test": "reads data when the root is unfetched"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u99",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u99",
+                "name": "Zara"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-normalizer-absent-vs-explicit-null",
+      "description": "Absent (undefined) scalar and linked fields preserve stored values, while explicit null overwrites them and notifies.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+        "test": "leaves undefined fields unset"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "bio": "Initial Bio",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Post 1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Post 1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "card",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u1",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "postCard",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Post 1"
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Post 1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": true,
+            "searchText": "x"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "bio": null,
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Post 1",
+                "author": null
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Post 1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-abstract-union-all-variants",
+      "description": "Normalizing and reading a union list with User, Post, Comment, and null entries dispatches each concrete inline fragment.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+        "test": "normalizes prototype-less payloads for union types"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "mix"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "User",
+                "__isActor": "User",
+                "id": "u1",
+                "name": "Alice",
+                "bio": "Bio A"
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u2",
+                  "name": "Bob"
+                },
+                {
+                  "__typename": "Post",
+                  "id": "p1",
+                  "title": "Hello"
+                },
+                {
+                  "__typename": "Comment",
+                  "id": "c1",
+                  "body": "Nice post"
+                },
+                null
+              ],
+              "featuredPosts": [],
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "mix"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-abstract-non-implementing-not-missing",
+      "description": "DataChecker and reader report available when a record does not implement an abstract interface (Post on Actor) and lacks its fields.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/DataChecker-test.js",
+        "test": "returns `available` when a record is only missing fields in non-implemented interfaces"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "none"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Only Post",
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Only Post",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "none"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-abstract-missing-discriminator",
+      "description": "Abstract inline fragment (Actor) missing only its type discriminator record reports missing until the discriminator is populated.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/DataChecker-test.js",
+        "test": "returns `missing` when an abstract refinement is only missing the discriminator field"
+      },
+      "steps": [
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "createRecord",
+              "recordId": "u1",
+              "recordType": "User",
+              "fields": {
+                "id": "u1",
+                "name": "Alice",
+                "bio": "Bio A",
+                "avatarUrl(size:128)": "https://a"
+              }
+            },
+            {
+              "op": "setLinkedRecord",
+              "recordId": "client:root",
+              "field": "viewer",
+              "targetId": "u1"
+            },
+            {
+              "op": "setLinkedRecord",
+              "recordId": "client:root",
+              "field": "node(id:\"u1\")",
+              "targetId": "u1"
+            },
+            {
+              "op": "setValue",
+              "recordId": "client:root",
+              "field": "search(text:\"s\")",
+              "value": null
+            },
+            {
+              "op": "setValue",
+              "recordId": "client:root",
+              "field": "featuredPosts",
+              "value": null
+            },
+            {
+              "op": "setValue",
+              "recordId": "client:root",
+              "field": "post(id:\"u1\")",
+              "value": null
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "User",
+                "__isActor": "User",
+                "id": "u1",
+                "name": "Alice",
+                "bio": "Bio A"
+              },
+              "search": null,
+              "featuredPosts": null,
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-abstract-inline-conditional-type",
+      "description": "Inline fragment under @include on an interface checks and reads User.name only when both type matches and condition is true.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-TypeRefinement-test.js",
+        "test": "abstract inline fragment on implementing type reads data and counts missing user fields as missing"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": false,
+            "id": "u2"
+          },
+          "payload": {
+            "data": {
+              "postMatrix": [],
+              "maybePostMatrix": null,
+              "node": {
+                "__typename": "User",
+                "__isNode": "User",
+                "id": "u2"
+              },
+              "viewer": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": false,
+            "id": "u2"
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": true,
+            "id": "u2"
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "nodeTrue",
+          "artifact": "FixturesLoop8Node_node",
+          "recordId": "u2",
+          "variables": {
+            "show": true
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": true,
+            "id": "u2"
+          },
+          "payload": {
+            "data": {
+              "postMatrix": [],
+              "maybePostMatrix": null,
+              "node": {
+                "__typename": "User",
+                "__isNode": "User",
+                "id": "u2",
+                "name": "Bob"
+              },
+              "viewer": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": true,
+            "id": "u2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-condition-skip-vs-include",
+      "description": "When showBio=true, viewer @include normalizes bio while node @skip ignores bio even if present in payload; check(showBio=false) is missing.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ConditionalSelections-test.js",
+        "test": "normalizes and reads data when the condition is true"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u2",
+            "showBio": true,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "bio": "Viewer Bio",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "User",
+                "__isActor": "User",
+                "id": "u2",
+                "name": "Bob",
+                "bio": "Skipped Bio"
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u2",
+            "showBio": true,
+            "searchText": "s"
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u2",
+            "showBio": false,
+            "searchText": "s"
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u2",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "User",
+                "__isActor": "User",
+                "id": "u2",
+                "name": "Bob",
+                "bio": "Now Included"
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u2",
+            "showBio": false,
+            "searchText": "s"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-condition-null-unset-variables",
+      "description": "Fragment @include(if: $showBio) treats null and unset variable as false (not missing), while true marks missing until bio is written.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ConditionalSelections-test.js",
+        "test": "normalizes and reads data when the condition is null"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "author": null
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "nullVar",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u1",
+          "variables": {
+            "showBio": null,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "unsetVar",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u1",
+          "variables": {
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "trueVar",
+          "artifact": "FixturesUserCard_user",
+          "recordId": "u1",
+          "variables": {
+            "showBio": true,
+            "avatarSize": 128
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "bio",
+              "value": "Filled"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "batch3-reader-aliases-literals-defaults",
+      "description": "Aliased fields, literal object/list/string arguments, enums, custom scalars, and variable defaults normalize and read identically.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+        "test": "creates fragment pointers with literal @arguments"
+      },
+      "knownDivergence": {
+        "reason": "Fork compiler (@palindrom615/relay-compiler@21.0.1-kotlin.1) double-escapes quotes and backslashes inside nodeJson string literals (defaultValue and precomputed storageKey on FixturesHardeningQuery). Store values, reader snapshots, and check() availability all match.",
+        "allow": [
+          "outputs.store.client:root.hardening("
+        ]
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesHardeningQuery",
+          "variables": {
+            "requiredTerm": "req"
+          },
+          "payload": {
+            "data": {
+              "hardening": {
+                "id": "h1",
+                "object": "obj-val",
+                "when": 42,
+                "data": true,
+                "val": "v",
+                "class": "obj-val",
+                "status": "PUBLISHED",
+                "requiredStatus": "DRAFT",
+                "keywordStatus": "when",
+                "homepage": "https://example.com",
+                "mirror": null,
+                "scores": [
+                  1,
+                  2,
+                  3
+                ],
+                "maybeScores": [
+                  10,
+                  null
+                ],
+                "statuses": [
+                  "PUBLISHED",
+                  "ARCHIVED"
+                ],
+                "maybeStatuses": null,
+                "child": {
+                  "id": "h2",
+                  "object": "child-obj"
+                },
+                "maybeChild": null,
+                "children": [
+                  {
+                    "id": "h3"
+                  }
+                ],
+                "maybeChildren": [
+                  null,
+                  {
+                    "id": "h4"
+                  }
+                ],
+                "echo": "echoed-req"
+              },
+              "literal": {
+                "id": "h9",
+                "object": "lit-obj"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "hard",
+          "artifact": "FixturesHardening_hardening",
+          "recordId": "h1",
+          "variables": {}
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesHardeningQuery",
+          "variables": {
+            "requiredTerm": "req"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-plural-linked-overwrite-and-nulls",
+      "description": "Plural linked fields (featuredPosts, search) and plural scalar fields (tags) normalize nulls, empty lists, and overwrite with different lengths.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+        "test": "overwrite fields in same position but with different data"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "mix"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "author": null
+              },
+              "search": [
+                {
+                  "__typename": "User",
+                  "id": "u1",
+                  "name": "Alice"
+                },
+                null,
+                {
+                  "__typename": "Post",
+                  "id": "p1",
+                  "title": "P1"
+                }
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p1",
+                  "title": "P1"
+                },
+                {
+                  "id": "p2",
+                  "title": "P2"
+                }
+              ],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "a",
+                  "b",
+                  "c"
+                ],
+                "author": null
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "mix"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "author": null
+              },
+              "search": [
+                null
+              ],
+              "featuredPosts": [
+                {
+                  "id": "p3",
+                  "title": "P3"
+                }
+              ],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "only"
+                ],
+                "author": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-plural-linked-empty-and-missing-item",
+      "description": "Empty plural linked list is available; an item missing a required scalar field marks check() missing until populated.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+        "test": "should have `isMissingData = true` if data is missing in the node"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "User",
+                "__isActor": "User",
+                "id": "u1",
+                "name": "Alice",
+                "bio": "B"
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "User",
+                "__isActor": "User",
+                "id": "u1",
+                "name": "Alice",
+                "bio": "B"
+              },
+              "search": [],
+              "featuredPosts": [
+                {
+                  "id": "p1",
+                  "title": "First"
+                },
+                {
+                  "id": "p2"
+                }
+              ],
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          }
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "p2",
+              "field": "title",
+              "value": "Second"
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "u1",
+            "showBio": false,
+            "searchText": "s"
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-linked-null-relink-and-delete",
+      "description": "Linked record transitions: null (available) -> incomplete record (isMissingData=true) -> populated (available) -> deleted.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/DataChecker-test.js",
+        "test": "returns missing on missing records"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "author": null
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": null
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "createRecord",
+              "recordId": "u2",
+              "recordType": "User",
+              "fields": {
+                "id": "u2"
+              }
+            },
+            {
+              "op": "setLinkedRecord",
+              "recordId": "p1",
+              "field": "author",
+              "targetId": "u2"
+            }
+          ]
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u2",
+              "field": "name",
+              "value": "Bob"
+            }
+          ]
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "deleteRecord",
+              "recordId": "u2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "batch3-client-ext-missing-still-available",
+      "description": "Missing client-extension fields do not mark check() missing or snapshot isMissingData=true, but missing server fields still do.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/DataChecker-test.js",
+        "test": "returns available even when client field is missing"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "clientUser",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "createRecord",
+              "recordId": "u2",
+              "recordType": "User",
+              "fields": {
+                "id": "u2",
+                "isSelected": true
+              }
+            },
+            {
+              "op": "setLinkedRecord",
+              "recordId": "client:root",
+              "field": "viewer",
+              "targetId": "u2"
+            }
+          ]
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        }
+      ]
+    },
+    {
+      "name": "batch3-client-ext-inside-inline-fragment",
+      "description": "Client-extension field inside an inline fragment (... on User { isSelected }) is preserved across server normalization and ignored on non-matching types.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+        "test": "skips client fields not present in the payload but present in the store"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": true,
+            "id": "u1"
+          },
+          "payload": {
+            "data": {
+              "postMatrix": [],
+              "maybePostMatrix": null,
+              "node": {
+                "__typename": "User",
+                "__isNode": "User",
+                "id": "u1",
+                "name": "Alice"
+              },
+              "viewer": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": true,
+            "id": "p1"
+          },
+          "payload": {
+            "data": {
+              "postMatrix": [],
+              "maybePostMatrix": null,
+              "node": {
+                "__typename": "Post",
+                "__isNode": "Post",
+                "id": "p1",
+                "title": "P1"
+              },
+              "viewer": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "userNode",
+          "artifact": "FixturesLoop8Client_node",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "subscribe",
+          "id": "postNode",
+          "artifact": "FixturesLoop8Client_node",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "isSelected",
+              "value": true
+            }
+          ]
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesLoop8Query",
+          "variables": {
+            "show": true,
+            "id": "p1"
+          },
+          "payload": {
+            "data": {
+              "postMatrix": [],
+              "maybePostMatrix": null,
+              "node": {
+                "__typename": "Post",
+                "__isNode": "Post",
+                "id": "p1",
+                "title": "P1-v2"
+              },
+              "viewer": {
+                "__typename": "User",
+                "id": "u1",
+                "name": "Alice-v2"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-client-ext-update-and-clear",
+      "description": "Client-extension fields on root and child records update, notify subscribers, and clear to null without marking data missing.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+        "test": "should not have missing data if missing fields are client fields"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "root",
+          "artifact": "FixturesClientQuery",
+          "recordId": "client:root",
+          "variables": {}
+        },
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "client:root",
+              "field": "localCounter",
+              "value": 42
+            },
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "isSelected",
+              "value": true
+            },
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "draftNote",
+              "value": "draft 1"
+            }
+          ]
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "client:root",
+              "field": "localCounter",
+              "value": null
+            },
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "draftNote",
+              "value": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "batch3-required-log-and-none-bubble",
+      "description": "@required(action: LOG) and @required(action: NONE) on null scalar fields bubble null up to the parent LinkedField (viewer).",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-RequiredFields-test.js",
+        "test": "bubbles @required(action: LOG) scalars up to LinkedField"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesSemanticQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "nickname": "Ali",
+                "labels": [
+                  "vip"
+                ],
+                "bio": "Bio A",
+                "avatarUrl": "https://a",
+                "riskyBio": "Risky A",
+                "semanticBestFriend": {
+                  "id": "u2",
+                  "nickname": "Bobby"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "q",
+          "artifact": "FixturesSemanticQuery",
+          "recordId": "client:root",
+          "variables": {}
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "bio",
+              "value": null
+            }
+          ]
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "bio",
+              "value": "Back"
+            },
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "avatarUrl",
+              "value": null
+            }
+          ]
+        },
+        {
+          "type": "localUpdate",
+          "ops": [
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "avatarUrl",
+              "value": "https://b"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "batch3-catch-result-linked-error-ok-null",
+      "description": "Linked field with @catch(to: RESULT) returns {ok: false, error} on field error, {ok: true, value} when populated, and {ok: true, value: null} on clean null.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-CatchFields-test.js",
+        "test": "if linked has catch to RESULT - with error, response should reflect"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "author": null
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": null
+            },
+            "errors": [
+              {
+                "message": "author forbidden",
+                "path": [
+                  "node",
+                  "author"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "author": {
+                  "id": "u2",
+                  "name": "Bob"
+                }
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": null
+            }
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "P1",
+                "author": null
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-catch-result-scalar-error-and-ok",
+      "description": "Scalar field with @catch(to: RESULT) returns {ok: true, value} when present, {ok: false, errors} on field error, and clears error on recovery.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayReader-CatchFields-test.js",
+        "test": "if scalar has catch to RESULT - scalar value should provide the error"
+      },
+      "knownDivergence": {
+        "reason": "FixturesSemanticQuery selects riskyBio @required(action: DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD) on the query root: Kotlin throws at read (existing @required THROW policy, same as pilot-required-bubbles-to-fragment), while JS bubbles viewer to null. The subscribed FixturesSemantic_user fragment (@catch(to: RESULT)) and step 3 recovery both match.",
+        "allow": [
+          "step 2 (execute): outputs.result.data",
+          "step 2 (execute): outputs.result.isMissingData",
+          "step 2 (execute): outputs.result.lookupError"
+        ]
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesSemanticQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "nickname": "Ali",
+                "labels": [
+                  "vip"
+                ],
+                "bio": "Bio A",
+                "avatarUrl": "https://a",
+                "riskyBio": "Risky A",
+                "semanticBestFriend": {
+                  "id": "u2",
+                  "nickname": "Bobby"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "semUser",
+          "artifact": "FixturesSemantic_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesSemanticQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "nickname": "Ali",
+                "labels": [
+                  "vip"
+                ],
+                "bio": "Bio A",
+                "avatarUrl": "https://a",
+                "riskyBio": null,
+                "semanticBestFriend": {
+                  "id": "u2",
+                  "nickname": "Bobby"
+                }
+              }
+            },
+            "errors": [
+              {
+                "message": "risky failed",
+                "path": [
+                  "viewer",
+                  "riskyBio"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesSemanticQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "nickname": "Ali",
+                "labels": [
+                  "vip"
+                ],
+                "bio": "Bio A",
+                "avatarUrl": "https://a",
+                "riskyBio": "Recovered",
+                "semanticBestFriend": {
+                  "id": "u2",
+                  "nickname": "Bobby"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-sub-updater-commits-and-notifies",
+      "description": "Subscription commits server payload, runs updater to transform store record, notifies subscribed fragment, and completes cleanly.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteSubscription-test.js",
+        "test": "commits the server payload and runs the updater, subscription not marked in flight in operation tracker"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "beginSubscription",
+          "id": "s1",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {},
+          "updaterOps": [
+            {
+              "op": "setValue",
+              "recordId": "p1",
+              "field": "title",
+              "value": "UPDATER TITLE"
+            }
+          ]
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "server title",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "completeSubscription",
+          "id": "s1"
+        }
+      ]
+    },
+    {
+      "name": "batch3-sub-dispose-ignores-later-payloads",
+      "description": "Disposing an active subscription prevents subsequent payloads on the source from committing to the store or notifying subscribers.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteSubscription-test.js",
+        "test": "does not commit the server payload if disposed"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "beginSubscription",
+          "id": "s1",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {}
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Delivered Before Dispose",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "disposeSubscription",
+          "id": "s1"
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Ignored After Dispose",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch3-sub-multi-payload-sequential-updates",
+      "description": "Multiple sequential subscription payloads each update the store, notify subscribers, and normalize under distinct client:local roots.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithObservableNetwork-test.js",
+        "test": "calls next() when payloads return"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "beginSubscription",
+          "id": "s1",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {}
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "v1",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "v2",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "v2",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice Updated"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "completeSubscription",
+          "id": "s1"
+        }
+      ]
+    },
+    {
+      "name": "batch3-sub-network-error-after-payload",
+      "description": "A network error on an active subscription surfaces the error while preserving previously committed payloads in the store.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithSource-test.js",
+        "test": "calls error() when the network has an error"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "beginSubscription",
+          "id": "s1",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {}
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Committed Before Disconnect",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "errorSubscription",
+          "id": "s1",
+          "networkError": "ws-disconnect"
+        }
+      ]
+    },
+    {
+      "name": "batch3-sub-graphql-error-partial-data",
+      "description": "Subscription payload with partial data and GraphQL field error publishes the partial record, stores __errors, notifies subscribers, and surfaces the error.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteSubscription-test.js",
+        "test": "commits the server payload and runs the updater, subscription not marked in flight in operation tracker"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "beginSubscription",
+          "id": "s1",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {}
+        },
+        {
+          "type": "nextSubscription",
+          "id": "s1",
+          "payload": {
+            "data": {
+              "postAdded": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Partial Sub Post",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": null
+              }
+            },
+            "errors": [
+              {
+                "message": "author unavailable",
+                "path": [
+                  "postAdded",
+                  "author"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "completeSubscription",
+          "id": "s1"
+        }
+      ]
+    },
+    {
+      "name": "batch3-sub-empty-complete-no-change",
+      "description": "A subscription stream that completes immediately with zero payloads leaves the store unchanged and fires no notifications.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithSource-test.js",
+        "test": "calls complete() when the network request completes"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesQuery",
+          "variables": {
+            "userId": "p1",
+            "showBio": false,
+            "searchText": "s"
+          },
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice",
+                "avatarUrl": "https://a"
+              },
+              "node": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Existing",
+                "author": null
+              },
+              "search": [],
+              "featuredPosts": [],
+              "post": {
+                "__typename": "Post",
+                "id": "p1",
+                "title": "Existing",
+                "status": "PUBLISHED",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "tags": [
+                  "news"
+                ],
+                "author": null
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "post",
+          "artifact": "FixturesPostCard_post",
+          "recordId": "p1",
+          "variables": {}
+        },
+        {
+          "type": "subscription",
+          "artifact": "FixturesPostAddedSubscription",
+          "variables": {},
+          "payloads": []
+        }
+      ]
+    },
+    {
+      "name": "batch3-execute-network-error-preserves-store",
+      "description": "A query network error surfaces the error, leaves previously cached records intact, fires no notifications, and keeps check() available.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithPromiseNetwork-test.js",
+        "test": "calls error() when the batch has an error"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "networkError": "503 service unavailable"
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        }
+      ]
+    },
+    {
+      "name": "batch3-execute-empty-data-no-overwrite",
+      "description": "A query response with an empty data object preserves existing records and fires no spurious subscriber notifications.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithSource-test.js",
+        "test": "marks the query as complete until a final response with empty data is received"
+      },
+      "steps": [
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {}
+          }
+        },
+        {
+          "type": "check",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        }
+      ]
+    },
+    {
+      "name": "batch3-execute-operation-tracker-lifecycle",
+      "description": "OperationTracker reports not-pending initially, after query completion, after mutation completion, and after a failed query.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-WithOperationTracker-test.js",
+        "test": "should have operation tracker and operations should not be affected"
+      },
+      "steps": [
+        {
+          "type": "checkOperationTracker",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "retain",
+          "id": "r1",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "checkOperationTracker",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "beginMutation",
+          "id": "m1",
+          "artifact": "FixturesCreatePostMutation",
+          "variables": {
+            "input": {
+              "title": "T1"
+            },
+            "connections": []
+          },
+          "optimisticUpdaterOps": [
+            {
+              "op": "setValue",
+              "recordId": "u1",
+              "field": "name",
+              "value": "Alice Opt"
+            }
+          ]
+        },
+        {
+          "type": "resolveMutation",
+          "id": "m1",
+          "payload": {
+            "data": {
+              "createPost": {
+                "clientMutationId": null,
+                "post": {
+                  "id": "p1",
+                  "title": "T1",
+                  "status": "PUBLISHED"
+                },
+                "postEdge": {
+                  "cursor": "c1",
+                  "node": {
+                    "id": "p1",
+                    "title": "T1",
+                    "status": "PUBLISHED"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "checkOperationTracker",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "execute",
+          "artifact": "FixturesClientQuery",
+          "variables": {},
+          "networkError": "timeout"
+        },
+        {
+          "type": "checkOperationTracker",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        }
+      ]
+    },
+    {
+      "name": "batch3-execute-inflight-dedup-shared-fetch",
+      "description": "Two concurrent identical queries deduplicate into a single network fetch; resolving it delivers the published result to both callers.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithPromiseNetwork-test.js",
+        "test": "calls next() and publishes payloads to the store"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "beginQuery",
+          "id": "q1",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "beginQuery",
+          "id": "q2",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "resolveQuery",
+          "id": "q1",
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Deduped Alice"
+              }
+            }
+          }
+        },
+        {
+          "type": "resolveQuery",
+          "id": "q2"
+        }
+      ]
+    },
+    {
+      "name": "batch3-execute-inflight-dedup-cancel-leader",
+      "description": "Cancelling the leader of a deduplicated in-flight query does not cancel the shared fetch for the remaining follower.",
+      "upstream": {
+        "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithPromiseNetwork-test.js",
+        "test": "calls complete() when the batch completes"
+      },
+      "steps": [
+        {
+          "type": "subscribe",
+          "id": "user",
+          "artifact": "FixturesClientUser_user",
+          "recordId": "u1",
+          "variables": {}
+        },
+        {
+          "type": "beginQuery",
+          "id": "q1",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "beginQuery",
+          "id": "q2",
+          "artifact": "FixturesClientQuery",
+          "variables": {}
+        },
+        {
+          "type": "cancelQuery",
+          "id": "q1"
+        },
+        {
+          "type": "resolveQuery",
+          "id": "q2",
+          "payload": {
+            "data": {
+              "viewer": {
+                "id": "u1",
+                "name": "Follower Survived"
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,220 @@
+{
+  "scenario": "batch3-sub-network-error-after-payload",
+  "description": "A network error on an active subscription surfaces the error while preserving previously committed payloads in the store.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithSource-test.js",
+    "test": "calls error() when the network has an error"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "post",
+        "artifact": "FixturesPostCard_post",
+        "recordId": "p1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginSubscription",
+        "id": "s1",
+        "artifact": "FixturesPostAddedSubscription",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "nextSubscription",
+        "id": "s1",
+        "payload": {
+          "data": {
+            "postAdded": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "Committed Before Disconnect",
+              "status": "PUBLISHED",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "tags": [
+                "news"
+              ],
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "Committed Before Disconnect"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              },
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "news"
+              ],
+              "title": "Committed Before Disconnect"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "post"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": 1
+      }
+    },
+    {
+      "action": {
+        "type": "errorSubscription",
+        "id": "s1",
+        "networkError": "ws-disconnect"
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "Committed Before Disconnect"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              },
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "news"
+              ],
+              "title": "Committed Before Disconnect"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": {
+          "messages": [
+            "ws-disconnect"
+          ]
+        },
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

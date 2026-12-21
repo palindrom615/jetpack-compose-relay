@@ -20,6 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -115,13 +116,11 @@ class GoldenTraceReplayTest {
         val failures = mutableListOf<String>()
         var fetchHandler: suspend (String, Map<String, Any?>) -> GraphQLResponse =
             { op, _ -> error("unexpected fetch $op") }
-        var subscribePayloads: List<GraphQLResponse> = emptyList()
+        var subscribeHandler: (String, Map<String, Any?>) -> kotlinx.coroutines.flow.Flow<GraphQLResponse> =
+            { _, _ -> flow {} }
         val network = Network.create(
             fetchFn = { params, variables -> fetchHandler(params.name, variables) },
-            subscribeFn = { _, _ ->
-                val payloads = subscribePayloads
-                flow { for (payload in payloads) emit(payload) }
-            },
+            subscribeFn = { params, variables -> subscribeHandler(params.name, variables) },
         )
         val env = RelayEnvironment(
             network = network,
@@ -183,6 +182,10 @@ class GoldenTraceReplayTest {
         val notifications = mutableSetOf<String>()
         val retained = mutableMapOf<String, Disposable>()
         val pending = mutableMapOf<String, PendingMutation>()
+        val pendingSubscriptions = mutableMapOf<String, PendingSubscription>()
+        val pendingQueries = mutableMapOf<String, PendingQuery>()
+        val inFlightFetches = mutableMapOf<String, CompletableDeferred<GraphQLResponse>>()
+        var networkFetchCount = 0
         val gcHolds = mutableMapOf<String, Disposable>()
 
         val steps = trace.getValue("steps").jsonArray
@@ -205,8 +208,13 @@ class GoldenTraceReplayTest {
                 "execute" -> {
                     val request = request(action.str("artifact"))
                     val variables = action.variables()
-                    val payload = action.getValue("payload").jsonObject.toGraphQLResponse()
-                    fetchHandler = { _, _ -> payload }
+                    val networkError = action["networkError"]?.jsonPrimitive?.content
+                    if (networkError != null) {
+                        fetchHandler = { _, _ -> throw RuntimeException(networkError) }
+                    } else {
+                        val payload = action.getValue("payload").jsonObject.toGraphQLResponse()
+                        fetchHandler = { _, _ -> payload }
+                    }
                     try {
                         val response = if (request.params.operationKind.name == "MUTATION") {
                             env.executeMutation(
@@ -242,6 +250,8 @@ class GoldenTraceReplayTest {
                             env, request, variables,
                             localRoot = request.params.operationKind.name == "MUTATION",
                         )
+                    } catch (e: Exception) {
+                        error = errorJson(listOf(e.message ?: e.toString()))
                     }
                 }
                 "beginMutation" -> {
@@ -359,17 +369,189 @@ class GoldenTraceReplayTest {
                 }
                 "subscription" -> {
                     val request = request(action.str("artifact"))
-                    subscribePayloads = action.getValue("payloads").jsonArray
+                    val payloads = action.getValue("payloads").jsonArray
                         .map { it.jsonObject.toGraphQLResponse() }
+                    val networkError = action["networkError"]?.jsonPrimitive?.content
+                    subscribeHandler = { _, _ ->
+                        flow {
+                            for (payload in payloads) emit(payload)
+                            if (networkError != null) throw RuntimeException(networkError)
+                        }
+                    }
                     subscriptionEvents = 0
+                    val updater = action["updaterOps"]?.let { ops ->
+                        { proxy: RecordSourceProxy, _: Map<String, Any?>? ->
+                            applyLocalOps(proxy, ops.jsonArray)
+                        }
+                    }
                     try {
-                        env.executeSubscription(request, action.variables()).collect {
+                        env.executeSubscription(request, action.variables(), updater).collect {
                             subscriptionEvents = (subscriptionEvents ?: 0) + 1
                         }
                     } catch (e: GraphQLResponseException) {
                         error = errorJson(e.errors.map { it.message })
+                    } catch (e: Exception) {
+                        error = errorJson(listOf(e.message ?: e.toString()))
                     }
-                    result = resultSnapshot(env, request, action.variables(), localRoot = true)
+                    if ((subscriptionEvents ?: 0) > 0) {
+                        result = resultSnapshot(env, request, action.variables(), localRoot = true)
+                    }
+                }
+                "beginSubscription" -> {
+                    val request = request(action.str("artifact"))
+                    val variables = action.variables()
+                    val channel = Channel<SubscriptionSignal>(Channel.UNLIMITED)
+                    subscribeHandler = { _, _ ->
+                        flow {
+                            for (sig in channel) {
+                                when (sig) {
+                                    is SubscriptionSignal.Next -> emit(sig.response)
+                                    is SubscriptionSignal.Error -> throw RuntimeException(sig.message)
+                                    SubscriptionSignal.Complete -> break
+                                }
+                            }
+                        }
+                    }
+                    val sub = PendingSubscription(channel)
+                    val updater = action["updaterOps"]?.let { ops ->
+                        { proxy: RecordSourceProxy, _: Map<String, Any?>? ->
+                            applyLocalOps(proxy, ops.jsonArray)
+                        }
+                    }
+                    sub.job = CoroutineScope(Dispatchers.Unconfined + Job()).launch {
+                        try {
+                            env.executeSubscription(request, variables, updater).collect { response ->
+                                sub.events++
+                                response.errors?.takeIf { it.isNotEmpty() }?.let { errors ->
+                                    sub.lastError = errorJson(errors.map { it.message })
+                                }
+                                sub.nextAck?.complete(Unit)
+                            }
+                        } catch (e: GraphQLResponseException) {
+                            sub.lastError = errorJson(e.errors.map { it.message })
+                            sub.nextAck?.complete(Unit)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            sub.lastError = errorJson(listOf(e.message ?: e.toString()))
+                            sub.nextAck?.complete(Unit)
+                        }
+                    }
+                    pendingSubscriptions[action.str("id")] = sub
+                }
+                "nextSubscription" -> {
+                    val sub = pendingSubscriptions.getValue(action.str("id"))
+                    val prevEvents = sub.events
+                    sub.lastError = JsonNull
+                    if (!sub.disposed) {
+                        val ack = CompletableDeferred<Unit>()
+                        sub.nextAck = ack
+                        sub.channel.trySend(
+                            SubscriptionSignal.Next(
+                                action.getValue("payload").jsonObject.toGraphQLResponse(),
+                            ),
+                        )
+                        ack.await()
+                    } else {
+                        sub.channel.trySend(
+                            SubscriptionSignal.Next(
+                                action.getValue("payload").jsonObject.toGraphQLResponse(),
+                            ),
+                        )
+                    }
+                    subscriptionEvents = sub.events - prevEvents
+                    error = sub.lastError
+                }
+                "completeSubscription" -> {
+                    val sub = pendingSubscriptions.remove(action.str("id"))!!
+                    sub.channel.trySend(SubscriptionSignal.Complete)
+                    sub.channel.close()
+                    sub.job?.join()
+                }
+                "errorSubscription" -> {
+                    val sub = pendingSubscriptions.remove(action.str("id"))!!
+                    sub.lastError = JsonNull
+                    sub.channel.trySend(SubscriptionSignal.Error(action.str("networkError")))
+                    sub.channel.close()
+                    sub.job?.join()
+                    error = sub.lastError
+                }
+                "disposeSubscription" -> {
+                    val sub = pendingSubscriptions.getValue(action.str("id"))
+                    sub.disposed = true
+                    sub.job?.cancel()
+                    sub.job?.join()
+                }
+                "beginQuery" -> {
+                    val request = request(action.str("artifact"))
+                    val variables = action.variables()
+                    val dedupKey = "${action.str("artifact")}:${action["variables"] ?: JsonObject(emptyMap())}"
+                    fetchHandler = { _, _ ->
+                        networkFetchCount++
+                        val d = CompletableDeferred<GraphQLResponse>()
+                        inFlightFetches[dedupKey] = d
+                        d.await()
+                    }
+                    var failure: Throwable? = null
+                    var response: GraphQLResponse? = null
+                    val job = CoroutineScope(Dispatchers.Unconfined + Job()).launch {
+                        try {
+                            response = env.execute(request, variables)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            failure = t
+                        }
+                    }
+                    pendingQueries[action.str("id")] = PendingQuery(
+                        dedupKey = dedupKey,
+                        job = job,
+                        request = request,
+                        variables = variables,
+                        failure = { failure },
+                        response = { response },
+                    )
+                    result = JsonObject(mapOf("networkFetches" to JsonPrimitive(networkFetchCount)))
+                }
+                "resolveQuery" -> {
+                    val q = pendingQueries.remove(action.str("id"))
+                        ?: error("no pending query ${action.str("id")}")
+                    val d = inFlightFetches[q.dedupKey]
+                    if (d != null && !d.isCompleted) {
+                        val networkError = action["networkError"]?.jsonPrimitive?.content
+                        if (networkError != null) {
+                            d.completeExceptionally(RuntimeException(networkError))
+                        } else {
+                            d.complete(action.getValue("payload").jsonObject.toGraphQLResponse())
+                        }
+                    }
+                    q.job.join()
+                    when (val failure = q.failure()) {
+                        is GraphQLResponseException ->
+                            error = errorJson(failure.errors.map { it.message })
+                        null -> q.response()?.errors
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let { errors -> error = errorJson(errors.map { it.message }) }
+                        else -> error = errorJson(listOf(failure.message ?: failure.toString()))
+                    }
+                    if (q.failure() == null || q.failure() is GraphQLResponseException) {
+                        result = resultSnapshot(env, q.request, q.variables, localRoot = false)
+                    }
+                    if (pendingQueries.values.none { it.dedupKey == q.dedupKey }) {
+                        inFlightFetches.remove(q.dedupKey)
+                    }
+                }
+                "cancelQuery" -> {
+                    val q = pendingQueries.remove(action.str("id"))
+                    q?.job?.cancel()
+                    q?.job?.join()
+                }
+                "checkOperationTracker" -> {
+                    val request = request(action.str("artifact"))
+                    val op = OperationDescriptor(request, action.variables())
+                    result = JsonObject(
+                        mapOf("isPending" to JsonPrimitive(env.operationTracker.isPending(op))),
+                    )
                 }
                 "retain" -> {
                     val request = request(action.str("artifact"))
@@ -476,6 +658,30 @@ class GoldenTraceReplayTest {
         val failure: () -> Throwable?,
         val response: () -> GraphQLResponse?,
         val localRoot: String?,
+    )
+
+    private sealed interface SubscriptionSignal {
+        data class Next(val response: GraphQLResponse) : SubscriptionSignal
+        data class Error(val message: String) : SubscriptionSignal
+        data object Complete : SubscriptionSignal
+    }
+
+    private class PendingSubscription(
+        val channel: Channel<SubscriptionSignal>,
+        var job: Job? = null,
+        var events: Int = 0,
+        var lastError: JsonElement = JsonNull,
+        var nextAck: CompletableDeferred<Unit>? = null,
+        var disposed: Boolean = false,
+    )
+
+    private class PendingQuery(
+        val dedupKey: String,
+        val job: Job,
+        val request: ConcreteRequest,
+        val variables: Map<String, Any?>,
+        val failure: () -> Throwable?,
+        val response: () -> GraphQLResponse?,
     )
 
     private fun request(name: String): ConcreteRequest =
@@ -591,21 +797,16 @@ class GoldenTraceReplayTest {
         is Double -> if (value % 1.0 == 0.0) JsonPrimitive(value.toLong()) else JsonPrimitive(value)
         is Number -> JsonPrimitive(value.toLong())
         is List<*> -> JsonArray(value.map { canonicalizeData(it) })
-        // @catch(to: RESULT) values: JS reader produces {ok, value} /
-        // {ok: false, error}; mirror that shape (error messages only).
+        // @catch(to: RESULT) values: JS relay-runtime 21.0.1 produces
+        // {ok: true, value} / {ok: false, errors: [{}]} (opaque empty
+        // objects per field error).
         is RelayResult.Ok<*> -> JsonObject(
             mapOf("ok" to JsonPrimitive(true), "value" to canonicalizeData(value.value)),
         )
         is RelayResult.Err -> JsonObject(
             mapOf(
                 "ok" to JsonPrimitive(false),
-                "error" to JsonObject(
-                    mapOf(
-                        "message" to JsonPrimitive(
-                            value.errors.firstOrNull()?.message ?: "",
-                        ),
-                    ),
-                ),
+                "errors" to JsonArray(value.errors.map { JsonObject(emptyMap()) }),
             ),
         )
         is Map<*, *> -> JsonObject(

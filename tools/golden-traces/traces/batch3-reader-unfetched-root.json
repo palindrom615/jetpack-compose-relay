@@ -1,0 +1,99 @@
+{
+  "scenario": "batch3-reader-unfetched-root",
+  "description": "Subscribing to an unfetched record reports null data + isMissingData=true, then notifies and populates once fetched.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+    "test": "reads data when the root is unfetched"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "user",
+        "artifact": "FixturesClientUser_user",
+        "recordId": "u99",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesClientQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u99",
+              "name": "Zara"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u99"
+            }
+          },
+          "u99": {
+            "__id": "u99",
+            "__typename": "User",
+            "id": "u99",
+            "name": "Zara"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Zara",
+              "id": "u99",
+              "name": "Zara"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesClientUser_user"
+              ],
+              "__id": "u99"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

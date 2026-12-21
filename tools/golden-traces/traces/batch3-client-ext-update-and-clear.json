@@ -1,0 +1,304 @@
+{
+  "scenario": "batch3-client-ext-update-and-clear",
+  "description": "Client-extension fields on root and child records update, notify subscribers, and clear to null without marking data missing.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+    "test": "should not have missing data if missing fields are client fields"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesClientQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Alice"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesClientUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "root",
+        "artifact": "FixturesClientQuery",
+        "recordId": "client:root",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "root": {
+            "data": {
+              "viewer": {
+                "__fragments": [
+                  "FixturesClientUser_user"
+                ],
+                "__id": "u1"
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "user",
+        "artifact": "FixturesClientUser_user",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "root": {
+            "data": {
+              "viewer": {
+                "__fragments": [
+                  "FixturesClientUser_user"
+                ],
+                "__id": "u1"
+              }
+            },
+            "isMissingData": false
+          },
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "setValue",
+            "recordId": "client:root",
+            "field": "localCounter",
+            "value": 42
+          },
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "isSelected",
+            "value": true
+          },
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "draftNote",
+            "value": "draft 1"
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "localCounter": 42,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "draftNote": "draft 1",
+            "id": "u1",
+            "isSelected": true,
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "root": {
+            "data": {
+              "localCounter": 42,
+              "viewer": {
+                "__fragments": [
+                  "FixturesClientUser_user"
+                ],
+                "__id": "u1"
+              }
+            },
+            "isMissingData": false
+          },
+          "user": {
+            "data": {
+              "draftNote": "draft 1",
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "isSelected": true,
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "root",
+          "user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "setValue",
+            "recordId": "client:root",
+            "field": "localCounter",
+            "value": null
+          },
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "draftNote",
+            "value": null
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "localCounter": null,
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "draftNote": null,
+            "id": "u1",
+            "isSelected": true,
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "root": {
+            "data": {
+              "localCounter": null,
+              "viewer": {
+                "__fragments": [
+                  "FixturesClientUser_user"
+                ],
+                "__id": "u1"
+              }
+            },
+            "isMissingData": false
+          },
+          "user": {
+            "data": {
+              "draftNote": null,
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "isSelected": true,
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "root",
+          "user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

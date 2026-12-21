@@ -1,0 +1,516 @@
+{
+  "scenario": "batch3-client-ext-inside-inline-fragment",
+  "description": "Client-extension field inside an inline fragment (... on User { isSelected }) is preserved across server normalization and ignored on non-matching types.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayResponseNormalizer-test.js",
+    "test": "skips client fields not present in the payload but present in the store"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": true,
+          "id": "u1"
+        },
+        "payload": {
+          "data": {
+            "postMatrix": [],
+            "maybePostMatrix": null,
+            "node": {
+              "__typename": "User",
+              "__isNode": "User",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "viewer": {
+              "__typename": "User",
+              "id": "u1",
+              "name": "Alice"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "maybePostMatrix": null,
+            "node": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "u1",
+              "__typename": "User",
+              "name": "Alice"
+            },
+            "postMatrix": [],
+            "viewer": {
+              "__fragments": [
+                "FixturesLoop8User_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": true,
+          "id": "p1"
+        },
+        "payload": {
+          "data": {
+            "postMatrix": [],
+            "maybePostMatrix": null,
+            "node": {
+              "__typename": "Post",
+              "__isNode": "Post",
+              "id": "p1",
+              "title": "P1"
+            },
+            "viewer": {
+              "__typename": "User",
+              "id": "u1",
+              "name": "Alice"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "title": "P1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "maybePostMatrix": null,
+            "node": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "p1",
+              "__typename": "Post",
+              "title": "P1"
+            },
+            "postMatrix": [],
+            "viewer": {
+              "__fragments": [
+                "FixturesLoop8User_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "userNode",
+        "artifact": "FixturesLoop8Client_node",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "title": "P1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "userNode": {
+            "data": {
+              "id": "u1"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "postNode",
+        "artifact": "FixturesLoop8Client_node",
+        "recordId": "p1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "title": "P1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "postNode": {
+            "data": {
+              "id": "p1"
+            },
+            "isMissingData": false
+          },
+          "userNode": {
+            "data": {
+              "id": "u1"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "isSelected",
+            "value": true
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "title": "P1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "isSelected": true,
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "postNode": {
+            "data": {
+              "id": "p1"
+            },
+            "isMissingData": false
+          },
+          "userNode": {
+            "data": {
+              "id": "u1",
+              "isSelected": true
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "userNode"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": true,
+          "id": "p1"
+        },
+        "payload": {
+          "data": {
+            "postMatrix": [],
+            "maybePostMatrix": null,
+            "node": {
+              "__typename": "Post",
+              "__isNode": "Post",
+              "id": "p1",
+              "title": "P1-v2"
+            },
+            "viewer": {
+              "__typename": "User",
+              "id": "u1",
+              "name": "Alice-v2"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "node(id:\"u1\")": {
+              "__ref": "u1"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "title": "P1-v2"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "isSelected": true,
+            "name": "Alice-v2"
+          }
+        },
+        "snapshots": {
+          "postNode": {
+            "data": {
+              "id": "p1"
+            },
+            "isMissingData": false
+          },
+          "userNode": {
+            "data": {
+              "id": "u1",
+              "isSelected": true
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "maybePostMatrix": null,
+            "node": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "p1",
+              "__typename": "Post",
+              "title": "P1-v2"
+            },
+            "postMatrix": [],
+            "viewer": {
+              "__fragments": [
+                "FixturesLoop8User_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

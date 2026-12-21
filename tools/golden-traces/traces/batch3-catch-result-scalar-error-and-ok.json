@@ -1,0 +1,380 @@
+{
+  "scenario": "batch3-catch-result-scalar-error-and-ok",
+  "description": "Scalar field with @catch(to: RESULT) returns {ok: true, value} when present, {ok: false, errors} on field error, and clears error on recovery.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayReader-CatchFields-test.js",
+    "test": "if scalar has catch to RESULT - scalar value should provide the error"
+  },
+  "knownDivergence": {
+    "reason": "FixturesSemanticQuery selects riskyBio @required(action: DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD) on the query root: Kotlin throws at read (existing @required THROW policy, same as pilot-required-bubbles-to-fragment), while JS bubbles viewer to null. The subscribed FixturesSemantic_user fragment (@catch(to: RESULT)) and step 3 recovery both match.",
+    "allow": [
+      "step 2 (execute): outputs.result.data",
+      "step 2 (execute): outputs.result.isMissingData",
+      "step 2 (execute): outputs.result.lookupError"
+    ]
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesSemanticQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "nickname": "Ali",
+              "labels": [
+                "vip"
+              ],
+              "bio": "Bio A",
+              "avatarUrl": "https://a",
+              "riskyBio": "Risky A",
+              "semanticBestFriend": {
+                "id": "u2",
+                "nickname": "Bobby"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Risky A",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesSemantic_user"
+              ],
+              "__id": "u1",
+              "avatarUrl": "https://a",
+              "bio": "Bio A",
+              "id": "u1",
+              "labels": [
+                "vip"
+              ],
+              "nickname": "Ali",
+              "riskyBio": "Risky A"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "semUser",
+        "artifact": "FixturesSemantic_user",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Risky A",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {
+          "semUser": {
+            "data": {
+              "id": "u1",
+              "labels": [
+                "vip"
+              ],
+              "nickname": "Ali",
+              "riskyBio": {
+                "ok": true,
+                "value": "Risky A"
+              },
+              "semanticBestFriend": {
+                "id": "u2",
+                "nickname": "Bobby"
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesSemanticQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "nickname": "Ali",
+              "labels": [
+                "vip"
+              ],
+              "bio": "Bio A",
+              "avatarUrl": "https://a",
+              "riskyBio": null,
+              "semanticBestFriend": {
+                "id": "u2",
+                "nickname": "Bobby"
+              }
+            }
+          },
+          "errors": [
+            {
+              "message": "risky failed",
+              "path": [
+                "viewer",
+                "riskyBio"
+              ]
+            }
+          ]
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__errors": {
+              "riskyBio": [
+                {
+                  "message": "risky failed"
+                }
+              ]
+            },
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": null,
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {
+          "semUser": {
+            "data": {
+              "id": "u1",
+              "labels": [
+                "vip"
+              ],
+              "nickname": "Ali",
+              "riskyBio": {
+                "errors": [
+                  {}
+                ],
+                "ok": false
+              },
+              "semanticBestFriend": {
+                "id": "u2",
+                "nickname": "Bobby"
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "semUser"
+        ],
+        "availability": null,
+        "error": {
+          "messages": [
+            "risky failed"
+          ]
+        },
+        "result": {
+          "data": {
+            "viewer": null
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesSemanticQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "nickname": "Ali",
+              "labels": [
+                "vip"
+              ],
+              "bio": "Bio A",
+              "avatarUrl": "https://a",
+              "riskyBio": "Recovered",
+              "semanticBestFriend": {
+                "id": "u2",
+                "nickname": "Bobby"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Recovered",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {
+          "semUser": {
+            "data": {
+              "id": "u1",
+              "labels": [
+                "vip"
+              ],
+              "nickname": "Ali",
+              "riskyBio": {
+                "ok": true,
+                "value": "Recovered"
+              },
+              "semanticBestFriend": {
+                "id": "u2",
+                "nickname": "Bobby"
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "semUser"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesSemantic_user"
+              ],
+              "__id": "u1",
+              "avatarUrl": "https://a",
+              "bio": "Bio A",
+              "id": "u1",
+              "labels": [
+                "vip"
+              ],
+              "nickname": "Ali",
+              "riskyBio": "Recovered"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

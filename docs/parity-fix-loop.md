@@ -2055,3 +2055,89 @@ fixture artifacts (JS reports stale) and was replaced.
   store level. Remaining known divergences unchanged from pilot
   (unretained-check epoch model, @required THROW, unknown-cursor
   orphan edges, GC subscriber rooting).
+
+## Golden-trace batch 3 — reader/normalizer & subscription/execute (2026-12-21)
+
+30 `batch3-*` scenarios extracted from upstream relay-runtime v21.0.1
+tests (90 total), each with `upstream` file+test metadata:
+reader/normalizer/DataChecker 19 (missing/absent 3: deleted root,
+unfetched root, absent-vs-explicit-null overwrite; abstract/inline
+fragment 4: union all-variants, non-implementing interface not missing,
+missing abstract discriminator, inline fragment under `@include` on
+interface; `@include`/`@skip` & aliases/args 3: `@skip` vs `@include`,
+null/unset condition variables, aliases/literal args/defaults/enums/custom
+scalars; plural/linked 3: plural linked/scalar overwrite & nulls, empty
+plural & missing item, linked null -> incomplete -> populated -> deleted;
+client extension 3: missing client fields still available, client field
+inside inline fragment, client-extension update & clear; `@required`/
+`@catch` 3: `@required(LOG/NONE)` bubbling, `@catch(to: RESULT)` linked
+error/ok/clean-null, `@catch(to: RESULT)` scalar error/recovery) and
+subscription/execute 11 (subscription 6: updater commits & notifies,
+dispose ignores later payloads, multi-payload sequential updates,
+network error after payload, GraphQL partial-data error, empty immediate
+complete; execute 5: network error preserves store, empty-data response
+preserves store, OperationTracker idle/complete/error lifecycle,
+in-flight query dedup shared fetch, in-flight dedup leader cancellation).
+Vocabulary extensions in both generator and Kotlin replay (all 60 prior
+traces verified byte-identical): `networkError` on `execute` and
+`subscription`, `updaterOps` on `subscription`, live subscription steps
+(`beginSubscription`/`nextSubscription`/`completeSubscription`/
+`errorSubscription`/`disposeSubscription`), live query/dedup steps
+(`beginQuery`/`resolveQuery`/`cancelQuery`), and `checkOperationTracker`.
+10 additional `nodeJson` fixtures (`FixturesHardening*`, `FixturesLoop8*`,
+`FixturesSemantic*`, `FixturesFeatured_posts`) were extracted from the
+committed `__generated_kotlin__/` artifacts; no new GraphQL shapes were
+needed. Non-vacuity was audited against the JS traces before replay: 2
+scenarios were redesigned (deleting a plural item produces a tombstone
+which DataChecker treats as null/available, so missing-item was switched
+to an omitted scalar field; nested `[[Post]]` matrix is flattened as 1D
+by JS normalizer, so plural overwrite was switched to 1D plural linked +
+scalar fields).
+
+- [x] 28/30 replay green after fixes; 23/30 green outright on first
+  replay. One real parity bug found and fixed TDD (regression test
+  `GraphQLErrorPolicyTest.republishingFieldWithoutErrorsClearsStoredFieldErrors`
+  first — red: `AssertionError` on non-null & clean-null republish; green:
+  runtime suite passing + golden replay 90/90):
+  (1) Stored `__errors` were never cleared when a field was republished
+  without errors. `RelayResponseNormalizer` / `StreamingJsonNormalizer`
+  normalized into an `OverlayRecordSource` copy still carrying the base
+  record's `__errors`, and `RelayStore.mergeLocked` both re-wrote
+  `incoming.fields["__errors"]` after clearing it and skipped clearing
+  on clean-null republishes. Both normalizers now call
+  `record.clearFieldError(storageKey)` on every normalized field write
+  (before `applyFieldErrors` adds errors for the current response), and
+  `RelayStore.mergeLocked` clears `target.__errors[fieldKey]` for every
+  merged field absent from `incoming.__errors`.
+  Harness canonicalization fix: `GoldenTraceReplayTest` now canonicalizes
+  `RelayResult.Err` to `{ok: false, errors: [{}]}` matching JS
+  relay-runtime 21.0.1 (previously `{ok: false, error: {message}}`,
+  unexercised by prior batches).
+- [~] 2 `knownDivergence` markers:
+  (1) `batch3-catch-result-scalar-error-and-ok` (existing cause #2 —
+  `@required(THROW / DANGEROUSLY_THROW_ON_SEMANTICALLY_NULLABLE_FIELD)`
+  throws at read time in Kotlin vs JS null bubble; scoped strictly to
+  step 2 `outputs.result`, while the subscribed `FixturesSemantic_user`
+  `@catch(to: RESULT)` snapshot and step 3 recovery both match).
+  (2) `batch3-reader-aliases-literals-defaults` (**new cause #5 — fork
+  compiler finding**): `@palindrom615/relay-compiler@21.0.1-kotlin.1`
+  double-escapes `\"` and `\\` inside `nodeJson` string literals
+  (`defaultValue` and precomputed `storageKey` on
+  `FixturesHardeningQuery`), producing mismatched storage keys on
+  `client:root.hardening(...)`; store values, reader snapshots, and
+  `check()` availability all match. Fix belongs in the fork compiler repo
+  (`relay-codegen` Kotlin JSON printer).
+- [~] Additional ABI-affecting finding recorded (not fixed in batch 3
+  scope): `ReaderFragment` (public `data class`) does not carry top-level
+  `abstractKey`, so `RelayReader.read()` does not mark `isMissingData =
+  true` when an abstract fragment (e.g. `on Node`) is read against a
+  record lacking its `client:__type:<Type>` discriminator.
+- Cost: ~13.1min wall total (~0.44min/scenario) including upstream
+  v21.0.1 test survey, 10 `nodeJson` fixture extractions, harness
+  vocabulary extensions, non-vacuity audit, TDD fix cycle, Gradle test +
+  BCV `apiCheck`, and `npx` fork-compiler regen byte-identity check.
+- Next batch recommendation: `@defer`/`@stream` incremental delivery
+  (using `SplitQuery` + new incremental fixtures if needed), client-edge
+  & resolver edge cases (missing targets, null models, plural weak
+  edges), and `RelayStore` missing-field handlers / `QueryResponseCache`
+  TTL semantics.

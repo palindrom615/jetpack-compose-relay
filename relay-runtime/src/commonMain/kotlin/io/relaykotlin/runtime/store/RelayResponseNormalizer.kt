@@ -301,6 +301,9 @@ public class RelayResponseNormalizer(
                         val codec = scalarCodecs?.codecFor(selection.concreteType)
                         record.setScalar(storageKey, codec?.decode(value) ?: value)
                     }
+                    // Republishing a field clears any stale __errors entry
+                    // for it; applyFieldErrors adds errors for this response.
+                    record.clearFieldError(storageKey)
                 }
 
                 is NormalizationSelection.LinkedField -> {
@@ -351,6 +354,7 @@ public class RelayResponseNormalizer(
                             record.setLinkedRecordId(storageKey, childId)
                         }
                     }
+                    record.clearFieldError(storageKey)
                 }
 
                 is NormalizationSelection.LinkedHandle -> {

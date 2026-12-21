@@ -582,28 +582,30 @@ public class RelayStore(
                     // against the incoming record directly and copy only
                     // field values that actually change; an unchanged
                     // record costs no copyDeep at all.
+                    val incomingErrors = incoming.getScalar("__errors") as? Map<*, *>
                     for ((fieldKey, fieldValue) in incoming.fields) {
                         if (clearInvalidated && fieldKey == INVALIDATED_AT_KEY) continue
+                        if (fieldKey == "__errors") continue
                         if (target.fields[fieldKey] != fieldValue) {
                             target.fields[fieldKey] = fieldValue.copyForPublish()
                             changed = true
                         }
-                        // A republished non-null field clears its stored
-                        // field errors, mirroring RelayModernRecord.merge.
-                        if (fieldKey != "__errors" && !fieldValue.isNullValue()) {
-                            val errors = target.getScalar("__errors") as? Map<*, *>
-                            if (errors != null && errors.containsKey(fieldKey)) {
-                                val nextErrors = errors.entries
-                                    .filter { it.key.toString() != fieldKey }
-                                    .associate { it.key.toString() to it.value }
-                                if (nextErrors.isEmpty()) {
-                                    target.fields.remove("__errors")
-                                } else {
-                                    target.setScalar("__errors", nextErrors)
-                                }
+                        // A republished field without a new error clears
+                        // any stored field error for that key (both
+                        // non-null and clean-null republishes), mirroring
+                        // RelayModernRecord.merge + RelayResponseNormalizer.
+                        if (incomingErrors == null || !incomingErrors.containsKey(fieldKey)) {
+                            val targetErrors = target.getScalar("__errors") as? Map<*, *>
+                            if (targetErrors != null && targetErrors.containsKey(fieldKey)) {
+                                target.clearFieldError(fieldKey)
                                 changed = true
                             }
                         }
+                    }
+                    val incomingErrorsVal = incoming.fields["__errors"]
+                    if (incomingErrorsVal != null && target.fields["__errors"] != incomingErrorsVal) {
+                        target.fields["__errors"] = incomingErrorsVal.copyForPublish()
+                        changed = true
                     }
                     if (changed) {
                         updatedIDs.add(id)

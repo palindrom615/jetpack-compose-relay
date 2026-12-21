@@ -1,0 +1,464 @@
+{
+  "scenario": "batch3-reader-aliases-literals-defaults",
+  "description": "Aliased fields, literal object/list/string arguments, enums, custom scalars, and variable defaults normalize and read identically.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayReader-test.js",
+    "test": "creates fragment pointers with literal @arguments"
+  },
+  "knownDivergence": {
+    "reason": "Fork compiler (@palindrom615/relay-compiler@21.0.1-kotlin.1) double-escapes quotes and backslashes inside nodeJson string literals (defaultValue and precomputed storageKey on FixturesHardeningQuery). Store values, reader snapshots, and check() availability all match.",
+    "allow": [
+      "outputs.store.client:root.hardening("
+    ]
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesHardeningQuery",
+        "variables": {
+          "requiredTerm": "req"
+        },
+        "payload": {
+          "data": {
+            "hardening": {
+              "id": "h1",
+              "object": "obj-val",
+              "when": 42,
+              "data": true,
+              "val": "v",
+              "class": "obj-val",
+              "status": "PUBLISHED",
+              "requiredStatus": "DRAFT",
+              "keywordStatus": "when",
+              "homepage": "https://example.com",
+              "mirror": null,
+              "scores": [
+                1,
+                2,
+                3
+              ],
+              "maybeScores": [
+                10,
+                null
+              ],
+              "statuses": [
+                "PUBLISHED",
+                "ARCHIVED"
+              ],
+              "maybeStatuses": null,
+              "child": {
+                "id": "h2",
+                "object": "child-obj"
+              },
+              "maybeChild": null,
+              "children": [
+                {
+                  "id": "h3"
+                }
+              ],
+              "maybeChildren": [
+                null,
+                {
+                  "id": "h4"
+                }
+              ],
+              "echo": "echoed-req"
+            },
+            "literal": {
+              "id": "h9",
+              "object": "lit-obj"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "hardening(filter:{\"nested\":{\"limit\":5,\"search\":\"s\",\"status\":\"DRAFT\"},\"object\":\"a$b\\\"c\",\"status\":\"PUBLISHED\",\"tags\":[\"x$y\",\"q\\\"z\"],\"when\":3},ids:[\"a\",\"b\"],term:\"cost $5 \\\"quoted\\\" \\\\ path\")": {
+              "__ref": "h1"
+            },
+            "hardening(filter:{\"object\":\"lit$eral\",\"tags\":[]},ids:[\"x\"],term:\"a\"b$c\")": {
+              "__ref": "h9"
+            }
+          },
+          "h1": {
+            "__id": "h1",
+            "__typename": "Hardening",
+            "child": {
+              "__ref": "h2"
+            },
+            "children": {
+              "__refs": [
+                "h3"
+              ]
+            },
+            "data": true,
+            "echo(count:7,status:\"ARCHIVED\",term:\"req\")": "echoed-req",
+            "homepage": "https://example.com",
+            "id": "h1",
+            "keywordStatus": "when",
+            "maybeChild": null,
+            "maybeChildren": {
+              "__refs": [
+                null,
+                "h4"
+              ]
+            },
+            "maybeScores": [
+              10,
+              null
+            ],
+            "maybeStatuses": null,
+            "mirror": null,
+            "object": "obj-val",
+            "requiredStatus": "DRAFT",
+            "scores": [
+              1,
+              2,
+              3
+            ],
+            "status": "PUBLISHED",
+            "statuses": [
+              "PUBLISHED",
+              "ARCHIVED"
+            ],
+            "val": "v",
+            "when": 42
+          },
+          "h2": {
+            "__id": "h2",
+            "__typename": "Hardening",
+            "id": "h2",
+            "object": "child-obj"
+          },
+          "h3": {
+            "__id": "h3",
+            "__typename": "Hardening",
+            "id": "h3"
+          },
+          "h4": {
+            "__id": "h4",
+            "__typename": "Hardening",
+            "id": "h4"
+          },
+          "h9": {
+            "__id": "h9",
+            "__typename": "Hardening",
+            "id": "h9",
+            "object": "lit-obj"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "hardening": {
+              "__fragments": [
+                "FixturesHardening_hardening"
+              ],
+              "__id": "h1",
+              "echo": "echoed-req"
+            },
+            "literal": {
+              "id": "h9",
+              "object": "lit-obj"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "hard",
+        "artifact": "FixturesHardening_hardening",
+        "recordId": "h1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "hardening(filter:{\"nested\":{\"limit\":5,\"search\":\"s\",\"status\":\"DRAFT\"},\"object\":\"a$b\\\"c\",\"status\":\"PUBLISHED\",\"tags\":[\"x$y\",\"q\\\"z\"],\"when\":3},ids:[\"a\",\"b\"],term:\"cost $5 \\\"quoted\\\" \\\\ path\")": {
+              "__ref": "h1"
+            },
+            "hardening(filter:{\"object\":\"lit$eral\",\"tags\":[]},ids:[\"x\"],term:\"a\"b$c\")": {
+              "__ref": "h9"
+            }
+          },
+          "h1": {
+            "__id": "h1",
+            "__typename": "Hardening",
+            "child": {
+              "__ref": "h2"
+            },
+            "children": {
+              "__refs": [
+                "h3"
+              ]
+            },
+            "data": true,
+            "echo(count:7,status:\"ARCHIVED\",term:\"req\")": "echoed-req",
+            "homepage": "https://example.com",
+            "id": "h1",
+            "keywordStatus": "when",
+            "maybeChild": null,
+            "maybeChildren": {
+              "__refs": [
+                null,
+                "h4"
+              ]
+            },
+            "maybeScores": [
+              10,
+              null
+            ],
+            "maybeStatuses": null,
+            "mirror": null,
+            "object": "obj-val",
+            "requiredStatus": "DRAFT",
+            "scores": [
+              1,
+              2,
+              3
+            ],
+            "status": "PUBLISHED",
+            "statuses": [
+              "PUBLISHED",
+              "ARCHIVED"
+            ],
+            "val": "v",
+            "when": 42
+          },
+          "h2": {
+            "__id": "h2",
+            "__typename": "Hardening",
+            "id": "h2",
+            "object": "child-obj"
+          },
+          "h3": {
+            "__id": "h3",
+            "__typename": "Hardening",
+            "id": "h3"
+          },
+          "h4": {
+            "__id": "h4",
+            "__typename": "Hardening",
+            "id": "h4"
+          },
+          "h9": {
+            "__id": "h9",
+            "__typename": "Hardening",
+            "id": "h9",
+            "object": "lit-obj"
+          }
+        },
+        "snapshots": {
+          "hard": {
+            "data": {
+              "child": {
+                "id": "h2",
+                "object": "child-obj"
+              },
+              "children": [
+                {
+                  "id": "h3"
+                }
+              ],
+              "class": "obj-val",
+              "data": true,
+              "homepage": "https://example.com",
+              "id": "h1",
+              "keywordStatus": "when",
+              "maybeChild": null,
+              "maybeChildren": [
+                null,
+                {
+                  "id": "h4"
+                }
+              ],
+              "maybeScores": [
+                10,
+                null
+              ],
+              "maybeStatuses": null,
+              "mirror": null,
+              "object": "obj-val",
+              "requiredStatus": "DRAFT",
+              "scores": [
+                1,
+                2,
+                3
+              ],
+              "status": "PUBLISHED",
+              "statuses": [
+                "PUBLISHED",
+                "ARCHIVED"
+              ],
+              "val": "v",
+              "when": 42
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesHardeningQuery",
+        "variables": {
+          "requiredTerm": "req"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "hardening(filter:{\"nested\":{\"limit\":5,\"search\":\"s\",\"status\":\"DRAFT\"},\"object\":\"a$b\\\"c\",\"status\":\"PUBLISHED\",\"tags\":[\"x$y\",\"q\\\"z\"],\"when\":3},ids:[\"a\",\"b\"],term:\"cost $5 \\\"quoted\\\" \\\\ path\")": {
+              "__ref": "h1"
+            },
+            "hardening(filter:{\"object\":\"lit$eral\",\"tags\":[]},ids:[\"x\"],term:\"a\"b$c\")": {
+              "__ref": "h9"
+            }
+          },
+          "h1": {
+            "__id": "h1",
+            "__typename": "Hardening",
+            "child": {
+              "__ref": "h2"
+            },
+            "children": {
+              "__refs": [
+                "h3"
+              ]
+            },
+            "data": true,
+            "echo(count:7,status:\"ARCHIVED\",term:\"req\")": "echoed-req",
+            "homepage": "https://example.com",
+            "id": "h1",
+            "keywordStatus": "when",
+            "maybeChild": null,
+            "maybeChildren": {
+              "__refs": [
+                null,
+                "h4"
+              ]
+            },
+            "maybeScores": [
+              10,
+              null
+            ],
+            "maybeStatuses": null,
+            "mirror": null,
+            "object": "obj-val",
+            "requiredStatus": "DRAFT",
+            "scores": [
+              1,
+              2,
+              3
+            ],
+            "status": "PUBLISHED",
+            "statuses": [
+              "PUBLISHED",
+              "ARCHIVED"
+            ],
+            "val": "v",
+            "when": 42
+          },
+          "h2": {
+            "__id": "h2",
+            "__typename": "Hardening",
+            "id": "h2",
+            "object": "child-obj"
+          },
+          "h3": {
+            "__id": "h3",
+            "__typename": "Hardening",
+            "id": "h3"
+          },
+          "h4": {
+            "__id": "h4",
+            "__typename": "Hardening",
+            "id": "h4"
+          },
+          "h9": {
+            "__id": "h9",
+            "__typename": "Hardening",
+            "id": "h9",
+            "object": "lit-obj"
+          }
+        },
+        "snapshots": {
+          "hard": {
+            "data": {
+              "child": {
+                "id": "h2",
+                "object": "child-obj"
+              },
+              "children": [
+                {
+                  "id": "h3"
+                }
+              ],
+              "class": "obj-val",
+              "data": true,
+              "homepage": "https://example.com",
+              "id": "h1",
+              "keywordStatus": "when",
+              "maybeChild": null,
+              "maybeChildren": [
+                null,
+                {
+                  "id": "h4"
+                }
+              ],
+              "maybeScores": [
+                10,
+                null
+              ],
+              "maybeStatuses": null,
+              "mirror": null,
+              "object": "obj-val",
+              "requiredStatus": "DRAFT",
+              "scores": [
+                1,
+                2,
+                3
+              ],
+              "status": "PUBLISHED",
+              "statuses": [
+                "PUBLISHED",
+                "ARCHIVED"
+              ],
+              "val": "v",
+              "when": 42
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,357 @@
+{
+  "scenario": "batch3-required-log-and-none-bubble",
+  "description": "@required(action: LOG) and @required(action: NONE) on null scalar fields bubble null up to the parent LinkedField (viewer).",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayReader-RequiredFields-test.js",
+    "test": "bubbles @required(action: LOG) scalars up to LinkedField"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesSemanticQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "nickname": "Ali",
+              "labels": [
+                "vip"
+              ],
+              "bio": "Bio A",
+              "avatarUrl": "https://a",
+              "riskyBio": "Risky A",
+              "semanticBestFriend": {
+                "id": "u2",
+                "nickname": "Bobby"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Risky A",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesSemantic_user"
+              ],
+              "__id": "u1",
+              "avatarUrl": "https://a",
+              "bio": "Bio A",
+              "id": "u1",
+              "labels": [
+                "vip"
+              ],
+              "nickname": "Ali",
+              "riskyBio": "Risky A"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "q",
+        "artifact": "FixturesSemanticQuery",
+        "recordId": "client:root",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://a",
+            "bio": "Bio A",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Risky A",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {
+          "q": {
+            "data": {
+              "viewer": {
+                "__fragments": [
+                  "FixturesSemantic_user"
+                ],
+                "__id": "u1",
+                "avatarUrl": "https://a",
+                "bio": "Bio A",
+                "id": "u1",
+                "labels": [
+                  "vip"
+                ],
+                "nickname": "Ali",
+                "riskyBio": "Risky A"
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "bio",
+            "value": null
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://a",
+            "bio": null,
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Risky A",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {
+          "q": {
+            "data": {
+              "viewer": null
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "q"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "bio",
+            "value": "Back"
+          },
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "avatarUrl",
+            "value": null
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": null,
+            "bio": "Back",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Risky A",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {
+          "q": {
+            "data": {
+              "viewer": null
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "localUpdate",
+        "ops": [
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "avatarUrl",
+            "value": "https://b"
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl": "https://b",
+            "bio": "Back",
+            "id": "u1",
+            "labels": [
+              "vip"
+            ],
+            "nickname": "Ali",
+            "riskyBio": "Risky A",
+            "semanticBestFriend": {
+              "__ref": "u2"
+            }
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "nickname": "Bobby"
+          }
+        },
+        "snapshots": {
+          "q": {
+            "data": {
+              "viewer": {
+                "__fragments": [
+                  "FixturesSemantic_user"
+                ],
+                "__id": "u1",
+                "avatarUrl": "https://b",
+                "bio": "Back",
+                "id": "u1",
+                "labels": [
+                  "vip"
+                ],
+                "nickname": "Ali",
+                "riskyBio": "Risky A"
+              }
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "q"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

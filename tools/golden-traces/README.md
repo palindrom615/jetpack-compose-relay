@@ -155,3 +155,41 @@ existing ones. Two real parity bugs were found and fixed TDD (see the
 batch-2 entry in `docs/parity-fix-loop.md`); one scenario carries a
 `knownDivergence` marker for the deliberate GC subscriber-rooting
 deviation.
+
+## Batch 3 (2026-12-21): reader/normalizer and subscription/execute (30 scenarios, 90 total)
+
+30 `batch3-*` scenarios (90 total) covering the batch-2 recommended areas:
+reader/normalizer/DataChecker (19: deleted/unfetched root, absent vs
+explicit null overwrite, union all-variants, non-implementing abstract
+type not missing, missing abstract type discriminator, inline fragment
+under `@include` on interface, `@skip` vs `@include` normalization/check,
+null/unset condition variables, aliases/literal args/defaults/enums/custom
+scalars, plural linked/scalar overwrite & nulls, empty plural & missing
+item, linked null -> incomplete -> populated -> deleted, client-extension
+missing still available, client-extension inside inline fragment,
+client-extension update & clear, `@required(LOG/NONE)` bubbling,
+`@catch(to: RESULT)` on linked field error/ok/clean-null, and
+`@catch(to: RESULT)` on scalar field error/recovery) and
+subscription/execute (11: subscription updater commit & notify, dispose
+ignores later payloads, multi-payload sequential updates, network error
+after payload, GraphQL partial-data error on subscription, empty
+immediate-complete subscription, query network error preserves store,
+empty-data response preserves store, OperationTracker idle/complete/error
+lifecycle, in-flight query dedup shared fetch, and in-flight dedup leader
+cancellation).
+Vocabulary extensions (both generator and replay, byte-identical on all 60
+prior traces): `networkError` on `execute` and `subscription`,
+`updaterOps` on `subscription`, live subscription steps
+(`beginSubscription`/`nextSubscription`/`completeSubscription`/
+`errorSubscription`/`disposeSubscription`), live query/dedup steps
+(`beginQuery`/`resolveQuery`/`cancelQuery`), and `checkOperationTracker`.
+10 additional committed fork `nodeJson` fixtures (`FixturesHardening*`,
+`FixturesLoop8*`, `FixturesSemantic*`, `FixturesFeatured_posts`) were
+extracted from `__generated_kotlin__/`; no new GraphQL shapes were needed.
+One real parity bug was found and fixed TDD (stored `__errors` were not
+cleared when a field was republished without errors), `@catch(to: RESULT)`
+error canonicalization in `GoldenTraceReplayTest` was aligned to JS
+relay-runtime 21.0.1's `{ok: false, errors: [{}]}` shape, and 2 scenarios
+carry `knownDivergence` markers (one existing `@required` THROW policy,
+one new fork-compiler `nodeJson` double-escaping finding). See the batch-3
+entry in `docs/parity-fix-loop.md`.

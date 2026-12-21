@@ -1,0 +1,579 @@
+{
+  "scenario": "batch3-execute-operation-tracker-lifecycle",
+  "description": "OperationTracker reports not-pending initially, after query completion, after mutation completion, and after a failed query.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-WithOperationTracker-test.js",
+    "test": "should have operation tracker and operations should not be affected"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "checkOperationTracker",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "isPending": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "retain",
+        "id": "r1",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesClientQuery",
+        "variables": {},
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Alice"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesClientUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "user",
+        "artifact": "FixturesClientUser_user",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "checkOperationTracker",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "isPending": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginMutation",
+        "id": "m1",
+        "artifact": "FixturesCreatePostMutation",
+        "variables": {
+          "input": {
+            "title": "T1"
+          },
+          "connections": []
+        },
+        "optimisticUpdaterOps": [
+          {
+            "op": "setValue",
+            "recordId": "u1",
+            "field": "name",
+            "value": "Alice Opt"
+          }
+        ]
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice Opt"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice Opt",
+              "id": "u1",
+              "name": "Alice Opt"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "resolveMutation",
+        "id": "m1",
+        "payload": {
+          "data": {
+            "createPost": {
+              "clientMutationId": null,
+              "post": {
+                "id": "p1",
+                "title": "T1",
+                "status": "PUBLISHED"
+              },
+              "postEdge": {
+                "cursor": "c1",
+                "node": {
+                  "id": "p1",
+                  "title": "T1",
+                  "status": "PUBLISHED"
+                }
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"title\":\"T1\"})": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"})": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": null,
+            "post": {
+              "__ref": "p1"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "title": "T1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "createPost": {
+              "clientMutationId": null,
+              "post": {
+                "id": "p1",
+                "title": "T1"
+              },
+              "postEdge": {
+                "cursor": "c1",
+                "node": {
+                  "id": "p1",
+                  "status": "PUBLISHED",
+                  "title": "T1"
+                }
+              }
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "checkOperationTracker",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"title\":\"T1\"})": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"})": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": null,
+            "post": {
+              "__ref": "p1"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "title": "T1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "isPending": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesClientQuery",
+        "variables": {},
+        "networkError": "timeout"
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"title\":\"T1\"})": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"})": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": null,
+            "post": {
+              "__ref": "p1"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "title": "T1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": {
+          "messages": [
+            "timeout"
+          ]
+        },
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "checkOperationTracker",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "createPost(input:{\"title\":\"T1\"})": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"})"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"})": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"})",
+            "__typename": "CreatePostPayload",
+            "clientMutationId": null,
+            "post": {
+              "__ref": "p1"
+            },
+            "postEdge": {
+              "__ref": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge"
+            }
+          },
+          "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge": {
+            "__id": "client:local:0:createPost(input:{\"title\":\"T1\"}):postEdge",
+            "__typename": "PostEdge",
+            "cursor": "c1",
+            "node": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "title": "T1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Alice",
+              "id": "u1",
+              "name": "Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "isPending": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

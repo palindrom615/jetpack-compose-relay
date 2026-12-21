@@ -1,0 +1,208 @@
+{
+  "scenario": "batch3-abstract-non-implementing-not-missing",
+  "description": "DataChecker and reader report available when a record does not implement an abstract interface (Post on Actor) and lacks its fields.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/DataChecker-test.js",
+    "test": "returns `available` when a record is only missing fields in non-implemented interfaces"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "p1",
+          "showBio": false,
+          "searchText": "none"
+        },
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Alice",
+              "avatarUrl": "https://a"
+            },
+            "node": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "Only Post",
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            },
+            "search": [],
+            "featuredPosts": [],
+            "post": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "Only Post",
+              "status": "PUBLISHED",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "tags": [
+                "news"
+              ],
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": []
+            },
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "post(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "search(text:\"none\")": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "Only Post"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "featuredPosts": [],
+            "node": {
+              "author": {
+                "ok": true,
+                "value": {
+                  "id": "u1",
+                  "name": "Alice"
+                }
+              },
+              "id": "p1",
+              "title": "Only Post"
+            },
+            "post": {
+              "__fragments": [
+                "FixturesPostCard_post"
+              ],
+              "__id": "p1"
+            },
+            "search": [],
+            "viewer": {
+              "__fragments": [
+                "FixturesUserCard_user"
+              ],
+              "__id": "u1",
+              "id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesQuery",
+        "variables": {
+          "userId": "p1",
+          "showBio": false,
+          "searchText": "none"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:Post": {
+            "__id": "client:__type:Post",
+            "__isActor": false,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "featuredPosts": {
+              "__refs": []
+            },
+            "node(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "post(id:\"p1\")": {
+              "__ref": "p1"
+            },
+            "search(text:\"none\")": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "Only Post"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "avatarUrl(size:128)": "https://a",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

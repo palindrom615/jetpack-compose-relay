@@ -46,6 +46,7 @@ const {
   commitMutation,
   commitLocalUpdate,
   requestSubscription,
+  fetchQuery,
   ConnectionHandler,
 } = RR;
 
@@ -172,6 +173,10 @@ async function runScenario(scenario) {
   const notifications = new Set();
   const retained = new Map();
   const pendingMutations = new Map();
+  const pendingSubscriptions = new Map(); // batch3: live subscription lifecycle
+  const pendingQueries = new Map(); // batch3: live query / dedup lifecycle
+  const inFlightFetches = new Map(); // batch3: dedupKey -> {resolve, reject, settled}
+  let networkFetchCount = 0;
   const gcHolds = new Map(); // batch2: explicit holdGC steps
   // Dummy owner for fragment selectors (variables come from __fragments).
   const owner = createOperationDescriptor(
@@ -229,7 +234,9 @@ async function runScenario(scenario) {
       }
       case 'execute': {
         const node = artifact(action.artifact);
-        fetchHandler = () => Promise.resolve(structuredClone(action.payload));
+        fetchHandler = action.networkError
+          ? () => Promise.reject(new Error(action.networkError))
+          : () => Promise.resolve(structuredClone(action.payload));
         if (node.params.operationKind === 'mutation') {
           await new Promise(resolve => {
             commitMutation(env, {
@@ -268,6 +275,7 @@ async function runScenario(scenario) {
           });
         } else {
           const op = createOperationDescriptor(getRequest(node), action.variables);
+          let networkFailed = false;
           await new Promise(resolve => {
             env.execute({operation: op}).subscribe({
               next: response => {
@@ -276,15 +284,16 @@ async function runScenario(scenario) {
                 }
               },
               error: e => {
+                networkFailed = true;
                 error = {messages: [e.message]};
                 resolve();
               },
               complete: resolve,
             });
           });
-        }
-        if (node.params.operationKind !== 'mutation') {
-          result = operationSnapshot(action.artifact, action.variables);
+          if (!networkFailed) {
+            result = operationSnapshot(action.artifact, action.variables);
+          }
         }
         break;
       }
@@ -396,12 +405,23 @@ async function runScenario(scenario) {
         subscribeHandler = () =>
           RR.Observable.create(sink => {
             for (const payload of action.payloads) sink.next(structuredClone(payload));
-            sink.complete();
+            if (action.networkError) {
+              sink.error(new Error(action.networkError));
+            } else {
+              sink.complete();
+            }
           });
         await new Promise(resolve => {
           requestSubscription(env, {
             subscription: artifact(action.artifact),
             variables: action.variables,
+            ...(action.updaterOps
+              ? {
+                  updater: storeProxy => {
+                    for (const op of action.updaterOps) applyLocalOp(storeProxy, op);
+                  },
+                }
+              : {}),
             onNext: response => {
               subscriptionEvents++;
               result = {
@@ -416,6 +436,173 @@ async function runScenario(scenario) {
             },
           });
         });
+        break;
+      }
+      case 'beginSubscription': {
+        let sinkRef = null;
+        subscribeHandler = () =>
+          RR.Observable.create(sink => {
+            sinkRef = sink;
+          });
+        const op = createOperationDescriptor(
+          getRequest(artifact(action.artifact)),
+          action.variables,
+        );
+        const state = {
+          sink: null,
+          disposable: null,
+          events: 0,
+          lastError: null,
+          completed: false,
+          disposed: false,
+          artifact: action.artifact,
+          variables: action.variables,
+        };
+        state.disposable = env
+          .executeSubscription({
+            operation: op,
+            ...(action.updaterOps
+              ? {
+                  updater: storeProxy => {
+                    for (const opItem of action.updaterOps) applyLocalOp(storeProxy, opItem);
+                  },
+                }
+              : {}),
+          })
+          .subscribe({
+            next: response => {
+              state.events++;
+              if (response?.errors?.length) {
+                state.lastError = {messages: response.errors.map(e => e.message)};
+              }
+            },
+            error: e => {
+              state.lastError = {messages: [e.message]};
+            },
+            complete: () => {
+              state.completed = true;
+            },
+          });
+        state.sink = sinkRef;
+        pendingSubscriptions.set(action.id, state);
+        break;
+      }
+      case 'nextSubscription': {
+        const sub = pendingSubscriptions.get(action.id);
+        const prevEvents = sub.events;
+        sub.lastError = null;
+        sub.sink.next(structuredClone(action.payload));
+        await sleep(5);
+        subscriptionEvents = sub.events - prevEvents;
+        error = sub.lastError;
+        break;
+      }
+      case 'completeSubscription': {
+        const sub = pendingSubscriptions.get(action.id);
+        sub.sink.complete();
+        await sleep(5);
+        pendingSubscriptions.delete(action.id);
+        break;
+      }
+      case 'errorSubscription': {
+        const sub = pendingSubscriptions.get(action.id);
+        sub.lastError = null;
+        sub.sink.error(new Error(action.networkError));
+        await sleep(5);
+        error = sub.lastError;
+        pendingSubscriptions.delete(action.id);
+        break;
+      }
+      case 'disposeSubscription': {
+        const sub = pendingSubscriptions.get(action.id);
+        sub.disposed = true;
+        sub.disposable.unsubscribe();
+        await sleep(5);
+        break;
+      }
+      case 'beginQuery': {
+        const node = artifact(action.artifact);
+        const dedupKey = `${action.artifact}:${JSON.stringify(action.variables)}`;
+        fetchHandler = () => {
+          networkFetchCount++;
+          let resolveFetch;
+          let rejectFetch;
+          const p = new Promise((resolve, reject) => {
+            resolveFetch = resolve;
+            rejectFetch = reject;
+          });
+          inFlightFetches.set(dedupKey, {resolve: resolveFetch, reject: rejectFetch, settled: false});
+          return p;
+        };
+        const qState = {
+          artifact: action.artifact,
+          variables: action.variables,
+          dedupKey,
+          disposable: null,
+          done: null,
+          cancelled: false,
+        };
+        qState.done = new Promise(resolve => {
+          let lastError = null;
+          qState.disposable = fetchQuery(env, node, action.variables, {
+            fetchPolicy: 'network-only',
+          }).subscribe({
+            next: () => {},
+            error: e => {
+              lastError = {messages: [e.message]};
+              resolve({error: lastError, failed: true});
+            },
+            complete: () => {
+              resolve({error: lastError, failed: false});
+            },
+          });
+        });
+        pendingQueries.set(action.id, qState);
+        result = {networkFetches: networkFetchCount};
+        break;
+      }
+      case 'resolveQuery': {
+        const qState = pendingQueries.get(action.id);
+        const fetchEntry = inFlightFetches.get(qState.dedupKey);
+        if (fetchEntry && !fetchEntry.settled) {
+          fetchEntry.settled = true;
+          if (action.networkError) {
+            fetchEntry.reject(new Error(action.networkError));
+          } else {
+            fetchEntry.resolve(structuredClone(action.payload));
+          }
+        }
+        const outcome = await qState.done;
+        error = outcome.error;
+        if (!outcome.failed) {
+          result = operationSnapshot(qState.artifact, qState.variables);
+        }
+        pendingQueries.delete(action.id);
+        const stillPending = [...pendingQueries.values()].some(
+          q => q.dedupKey === qState.dedupKey && !q.cancelled,
+        );
+        if (!stillPending) inFlightFetches.delete(qState.dedupKey);
+        break;
+      }
+      case 'cancelQuery': {
+        const qState = pendingQueries.get(action.id);
+        if (qState) {
+          qState.cancelled = true;
+          qState.disposable?.unsubscribe();
+          pendingQueries.delete(action.id);
+        }
+        await sleep(5);
+        break;
+      }
+      case 'checkOperationTracker': {
+        const op = createOperationDescriptor(
+          getRequest(artifact(action.artifact)),
+          action.variables,
+        );
+        const pendingOp = env
+          .getOperationTracker()
+          .getPendingOperationsAffectingOwner(op.request);
+        result = {isPending: pendingOp != null};
         break;
       }
       case 'retain': {

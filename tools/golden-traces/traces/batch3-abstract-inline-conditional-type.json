@@ -1,0 +1,421 @@
+{
+  "scenario": "batch3-abstract-inline-conditional-type",
+  "description": "Inline fragment under @include on an interface checks and reads User.name only when both type matches and condition is true.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-TypeRefinement-test.js",
+    "test": "abstract inline fragment on implementing type reads data and counts missing user fields as missing"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": false,
+          "id": "u2"
+        },
+        "payload": {
+          "data": {
+            "postMatrix": [],
+            "maybePostMatrix": null,
+            "node": {
+              "__typename": "User",
+              "__isNode": "User",
+              "id": "u2"
+            },
+            "viewer": {
+              "__typename": "User",
+              "id": "u1",
+              "name": "Alice"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "maybePostMatrix": null,
+            "node": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "u2",
+              "__typename": "User"
+            },
+            "postMatrix": [],
+            "viewer": {
+              "__fragments": [
+                "FixturesLoop8User_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": false,
+          "id": "u2"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": true,
+          "id": "u2"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2"
+          }
+        },
+        "snapshots": {},
+        "notifications": [],
+        "availability": "missing",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "nodeTrue",
+        "artifact": "FixturesLoop8Node_node",
+        "recordId": "u2",
+        "variables": {
+          "show": true
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2"
+          }
+        },
+        "snapshots": {
+          "nodeTrue": {
+            "data": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "u2"
+            },
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "execute",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": true,
+          "id": "u2"
+        },
+        "payload": {
+          "data": {
+            "postMatrix": [],
+            "maybePostMatrix": null,
+            "node": {
+              "__typename": "User",
+              "__isNode": "User",
+              "id": "u2",
+              "name": "Bob"
+            },
+            "viewer": {
+              "__typename": "User",
+              "id": "u1",
+              "name": "Alice"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Bob"
+          }
+        },
+        "snapshots": {
+          "nodeTrue": {
+            "data": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "u2",
+              "name": "Bob"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "nodeTrue"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "maybePostMatrix": null,
+            "node": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "u2",
+              "__typename": "User",
+              "name": "Bob"
+            },
+            "postMatrix": [],
+            "viewer": {
+              "__fragments": [
+                "FixturesLoop8User_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "check",
+        "artifact": "FixturesLoop8Query",
+        "variables": {
+          "show": true,
+          "id": "u2"
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:__type:User": {
+            "__id": "client:__type:User",
+            "__isNode": true,
+            "__typename": "__TypeSchema"
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "maybePostMatrix": null,
+            "node(id:\"u2\")": {
+              "__ref": "u2"
+            },
+            "postMatrix": {
+              "__refs": []
+            },
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          },
+          "u2": {
+            "__id": "u2",
+            "__typename": "User",
+            "id": "u2",
+            "name": "Bob"
+          }
+        },
+        "snapshots": {
+          "nodeTrue": {
+            "data": {
+              "__fragments": [
+                "FixturesLoop8Child_node"
+              ],
+              "__id": "u2",
+              "name": "Bob"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": "available",
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

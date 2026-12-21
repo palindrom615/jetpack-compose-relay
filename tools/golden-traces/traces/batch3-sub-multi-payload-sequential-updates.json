@@ -1,0 +1,418 @@
+{
+  "scenario": "batch3-sub-multi-payload-sequential-updates",
+  "description": "Multiple sequential subscription payloads each update the store, notify subscribers, and normalize under distinct client:local roots.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithObservableNetwork-test.js",
+    "test": "calls next() when payloads return"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "post",
+        "artifact": "FixturesPostCard_post",
+        "recordId": "p1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginSubscription",
+        "id": "s1",
+        "artifact": "FixturesPostAddedSubscription",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "nextSubscription",
+        "id": "s1",
+        "payload": {
+          "data": {
+            "postAdded": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "v1",
+              "status": "PUBLISHED",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "tags": [
+                "news"
+              ],
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "v1"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              },
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "news"
+              ],
+              "title": "v1"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "post"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": 1
+      }
+    },
+    {
+      "action": {
+        "type": "nextSubscription",
+        "id": "s1",
+        "payload": {
+          "data": {
+            "postAdded": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "v2",
+              "status": "PUBLISHED",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "tags": [
+                "news"
+              ],
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:local:1": {
+            "__id": "client:local:1",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "v2"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": {
+                "id": "u1",
+                "name": "Alice"
+              },
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "news"
+              ],
+              "title": "v2"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "post"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": 1
+      }
+    },
+    {
+      "action": {
+        "type": "nextSubscription",
+        "id": "s1",
+        "payload": {
+          "data": {
+            "postAdded": {
+              "__typename": "Post",
+              "id": "p1",
+              "title": "v2",
+              "status": "PUBLISHED",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "tags": [
+                "news"
+              ],
+              "author": {
+                "id": "u1",
+                "name": "Alice Updated"
+              }
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:local:1": {
+            "__id": "client:local:1",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:local:2": {
+            "__id": "client:local:2",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "v2"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice Updated"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": {
+                "id": "u1",
+                "name": "Alice Updated"
+              },
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "news"
+              ],
+              "title": "v2"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "post"
+        ],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": 1
+      }
+    },
+    {
+      "action": {
+        "type": "completeSubscription",
+        "id": "s1"
+      },
+      "outputs": {
+        "store": {
+          "client:local:0": {
+            "__id": "client:local:0",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:local:1": {
+            "__id": "client:local:1",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:local:2": {
+            "__id": "client:local:2",
+            "__typename": "__Root",
+            "postAdded": {
+              "__ref": "p1"
+            }
+          },
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          },
+          "p1": {
+            "__id": "p1",
+            "__typename": "Post",
+            "author": {
+              "__ref": "u1"
+            },
+            "createdAt": "2026-01-01T00:00:00Z",
+            "id": "p1",
+            "status": "PUBLISHED",
+            "tags": [
+              "news"
+            ],
+            "title": "v2"
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Alice Updated"
+          }
+        },
+        "snapshots": {
+          "post": {
+            "data": {
+              "author": {
+                "id": "u1",
+                "name": "Alice Updated"
+              },
+              "createdAt": "2026-01-01T00:00:00Z",
+              "id": "p1",
+              "status": "PUBLISHED",
+              "tags": [
+                "news"
+              ],
+              "title": "v2"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

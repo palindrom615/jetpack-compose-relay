@@ -431,6 +431,7 @@ public class StreamingJsonNormalizer(
                         record.setLinkedRecordId(storageKey, null)
                     }
                 }
+                record.clearFieldError(storageKey)
             }
             is NormalizationSelection.ScalarHandle -> {
                 val args = resolveArgs(selection.args, variables)
@@ -523,6 +524,7 @@ public class StreamingJsonNormalizer(
             val codec = scalarCodecs?.codecFor(selection.concreteType)
             record.setScalar(storageKey, codec?.decode(rawValue) ?: rawValue)
         }
+        record.clearFieldError(storageKey)
     }
 
     /**

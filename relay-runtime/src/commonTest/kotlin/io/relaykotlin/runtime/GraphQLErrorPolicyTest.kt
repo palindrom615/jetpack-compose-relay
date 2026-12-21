@@ -461,4 +461,106 @@ class GraphQLErrorPolicyTest {
         }
         assertEquals(GraphQLErrorPolicy.THROW, throwEnv.graphQLErrorPolicy)
     }
+
+    @Test
+    fun republishingFieldWithoutErrorsClearsStoredFieldErrors() = runTest {
+        val request = ConcreteRequest(
+            params = RequestParameters(name = "PostAuthorQuery", operationKind = OperationKind.QUERY),
+            operation = NormalizationOperation(
+                name = "PostAuthorQuery",
+                selections = listOf(
+                    NormalizationSelection.LinkedField(
+                        name = "post",
+                        selections = listOf(
+                            NormalizationSelection.ScalarField("id"),
+                            NormalizationSelection.ScalarField("bio"),
+                            NormalizationSelection.LinkedField(
+                                name = "author",
+                                selections = listOf(
+                                    NormalizationSelection.ScalarField("id"),
+                                    NormalizationSelection.ScalarField("name"),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            fragment = ReaderFragment(
+                name = "PostAuthorQuery",
+                type = "Query",
+                selections = listOf(
+                    ReaderSelection.LinkedField(
+                        name = "post",
+                        selections = listOf(
+                            ReaderSelection.ScalarField("id"),
+                            ReaderSelection.CatchField(
+                                field = ReaderSelection.ScalarField("bio"),
+                                to = io.relaykotlin.runtime.query.CatchTo.RESULT,
+                            ),
+                            ReaderSelection.CatchField(
+                                field = ReaderSelection.LinkedField(
+                                    name = "author",
+                                    selections = listOf(
+                                        ReaderSelection.ScalarField("id"),
+                                        ReaderSelection.ScalarField("name"),
+                                    ),
+                                ),
+                                to = io.relaykotlin.runtime.query.CatchTo.RESULT,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val responses = ArrayDeque(
+            listOf(
+                // 1. Both author and bio error
+                GraphQLResponse(
+                    data = mapOf("post" to mapOf("id" to "p1", "__typename" to "Post", "bio" to null, "author" to null)),
+                    errors = listOf(
+                        GraphQLError("author forbidden", path = listOf("post", "author")),
+                        GraphQLError("bio failed", path = listOf("post", "bio")),
+                    ),
+                ),
+                // 2. Republish author non-null and bio clean null with NO errors
+                GraphQLResponse(
+                    data = mapOf(
+                        "post" to mapOf(
+                            "id" to "p1",
+                            "__typename" to "Post",
+                            "bio" to null,
+                            "author" to mapOf("id" to "u1", "__typename" to "User", "name" to "Alice"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val env = RelayEnvironment(
+            network = Network.create(fetchFn = { _, _ -> responses.removeFirst() }),
+            normalizationDispatcher = Dispatchers.Unconfined,
+        )
+        val selector = io.relaykotlin.runtime.store.SingularReaderSelector(
+            io.relaykotlin.runtime.store.ROOT_ID,
+            request.fragment,
+        )
+
+        env.execute(request)
+        val snap1 = env.store.lookup(selector)
+        val post1 = snap1.data?.get("post") as Map<*, *>
+        assertTrue(post1["author"] is io.relaykotlin.runtime.query.RelayResult.Err)
+        assertTrue(post1["bio"] is io.relaykotlin.runtime.query.RelayResult.Err)
+
+        env.execute(request)
+        val snap2 = env.store.lookup(selector)
+        val post2 = snap2.data?.get("post") as Map<*, *>
+        assertTrue(
+            post2["author"] is io.relaykotlin.runtime.query.RelayResult.Ok<*>,
+            "non-null republish should clear __errors, got ${post2["author"]}",
+        )
+        assertTrue(
+            post2["bio"] is io.relaykotlin.runtime.query.RelayResult.Ok<*>,
+            "clean null republish should clear __errors, got ${post2["bio"]}",
+        )
+        assertEquals(null, env.store.getRecordSourceSnapshot().get("p1")?.getScalar("__errors"))
+    }
 }

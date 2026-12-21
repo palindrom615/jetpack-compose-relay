@@ -1,0 +1,56 @@
+{
+  "argumentDefinitions": [
+    {
+      "defaultValue": false,
+      "kind": "LocalArgument",
+      "name": "show"
+    }
+  ],
+  "kind": "Fragment",
+  "metadata": null,
+  "name": "FixturesLoop8Node_node",
+  "selections": [
+    {
+      "args": null,
+      "kind": "FragmentSpread",
+      "name": "FixturesLoop8Child_node"
+    },
+    {
+      "condition": "show",
+      "kind": "Condition",
+      "passingValue": true,
+      "selections": [
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "name",
+              "storageKey": null
+            }
+          ],
+          "type": "User",
+          "abstractKey": null
+        }
+      ]
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "title",
+          "storageKey": null
+        }
+      ],
+      "type": "Post",
+      "abstractKey": null
+    }
+  ],
+  "type": "Node",
+  "abstractKey": "__isNode"
+}

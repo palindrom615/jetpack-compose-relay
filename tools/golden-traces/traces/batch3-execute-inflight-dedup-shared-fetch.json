@@ -1,0 +1,204 @@
+{
+  "scenario": "batch3-execute-inflight-dedup-shared-fetch",
+  "description": "Two concurrent identical queries deduplicate into a single network fetch; resolving it delivers the published result to both callers.",
+  "upstream": {
+    "file": "packages/relay-runtime/store/__tests__/RelayModernEnvironment-ExecuteWithPromiseNetwork-test.js",
+    "test": "calls next() and publishes payloads to the store"
+  },
+  "relayRuntimeVersion": "21.0.1",
+  "artifacts": "tools/relay-compiler-fixtures/__generated__ (relay-compiler 21.0.1)",
+  "steps": [
+    {
+      "action": {
+        "type": "subscribe",
+        "id": "user",
+        "artifact": "FixturesClientUser_user",
+        "recordId": "u1",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": null,
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginQuery",
+        "id": "q1",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "networkFetches": 1
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "beginQuery",
+        "id": "q2",
+        "artifact": "FixturesClientQuery",
+        "variables": {}
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": null,
+            "isMissingData": true
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "networkFetches": 1
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "resolveQuery",
+        "id": "q1",
+        "payload": {
+          "data": {
+            "viewer": {
+              "id": "u1",
+              "name": "Deduped Alice"
+            }
+          }
+        }
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Deduped Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Deduped Alice",
+              "id": "u1",
+              "name": "Deduped Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [
+          "user"
+        ],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesClientUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    },
+    {
+      "action": {
+        "type": "resolveQuery",
+        "id": "q2"
+      },
+      "outputs": {
+        "store": {
+          "client:root": {
+            "__id": "client:root",
+            "__typename": "__Root",
+            "viewer": {
+              "__ref": "u1"
+            }
+          },
+          "u1": {
+            "__id": "u1",
+            "__typename": "User",
+            "id": "u1",
+            "name": "Deduped Alice"
+          }
+        },
+        "snapshots": {
+          "user": {
+            "data": {
+              "greeting": "Hello, Deduped Alice",
+              "id": "u1",
+              "name": "Deduped Alice"
+            },
+            "isMissingData": false
+          }
+        },
+        "notifications": [],
+        "availability": null,
+        "error": null,
+        "result": {
+          "data": {
+            "viewer": {
+              "__fragments": [
+                "FixturesClientUser_user"
+              ],
+              "__id": "u1"
+            }
+          },
+          "isMissingData": false
+        },
+        "subscriptionEvents": null
+      }
+    }
+  ]
+}

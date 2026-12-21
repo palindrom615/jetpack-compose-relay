@@ -118,6 +118,23 @@ public data class Record(
         fields[storageKey] = RecordValue.LinkedRecordRef(dataId)
     }
 
+    /**
+     * Clears any stored GraphQL field error (`__errors[storageKey]`) on
+     * this record, removing `__errors` when no errored fields remain.
+     */
+    internal fun clearFieldError(storageKey: String) {
+        val errors = getScalar("__errors") as? Map<*, *> ?: return
+        if (!errors.containsKey(storageKey)) return
+        val remaining = errors.entries
+            .filter { it.key.toString() != storageKey }
+            .associate { it.key.toString() to it.value }
+        if (remaining.isEmpty()) {
+            fields.remove("__errors")
+        } else {
+            setScalar("__errors", remaining)
+        }
+    }
+
     public fun setLinkedRecordIds(storageKey: String, dataIds: List<DataID?>) {
         fields[storageKey] = RecordValue.LinkedRecordListRef(dataIds)
     }
