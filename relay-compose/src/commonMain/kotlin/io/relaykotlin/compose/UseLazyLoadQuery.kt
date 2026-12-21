@@ -235,12 +235,32 @@ public fun <TData> useLazyLoadQuery(
                 cachedData()
             }
             result = QueryResult.Loading(cached)
+        } else if (result is QueryResult.Loading) {
+            // Fetch still in flight with partial data in the store
+            // (e.g. the first @defer chunk, loop5 L5-6): render the
+            // partial snapshot under Loading. Since loop8 absent
+            // fields are no longer written as null, such a snapshot
+            // is isMissingData with the present fields in data —
+            // discarding it regressed progressive rendering to
+            // Loading(null). parseData may reject a too-partial
+            // shape; then keep whatever was already showing.
+            // NETWORK_ONLY hides cached/partial data until settle.
+            if (fetchPolicy != FetchPolicy.NETWORK_ONLY || mainFetchSettled) {
+                val partial = updatedData
+                    ?.takeIf { it.hasPresentValue() }
+                    ?.let { data ->
+                        runCatching { parseCache.parse(data) }.getOrNull()
+                    }
+                if (partial != null) {
+                    result = QueryResult.Loading(partial)
+                }
+            }
         } else {
-            // Missing data, or a deleted root record (reader reports
-            // data == null with isMissingData == false for a deleted
-            // record, loop5 L5-1): surface it instead of silently
-            // keeping stale Success/Loading data. A Loading state
-            // with no data yet simply stays Loading (fetch pending).
+            // Missing data after Success/Error, or a deleted root
+            // record (reader reports data == null with
+            // isMissingData == false for a deleted record, loop5
+            // L5-1): surface it instead of silently keeping stale
+            // data.
             val cached = cachedData()
             if (result is QueryResult.Success || cached != null) {
                 result = QueryResult.Error(
@@ -438,3 +458,16 @@ public fun <TData, TQuery : RelayQuery<TData>> useLazyLoadQuery(
     enableDirectiveLivePolling = enableDirectiveLivePolling,
     onDirectiveError = onDirectiveError,
 )
+
+/** True when a (possibly partial) reader snapshot carries any actual
+ * field value, as opposed to an all-null missing shape. */
+private fun Map<String, Any?>.hasPresentValue(): Boolean =
+    values.any { value ->
+        when (value) {
+            null -> false
+            is Map<*, *> -> @Suppress("UNCHECKED_CAST")
+                (value as Map<String, Any?>).hasPresentValue()
+            is List<*> -> value.any { it != null }
+            else -> true
+        }
+    }
