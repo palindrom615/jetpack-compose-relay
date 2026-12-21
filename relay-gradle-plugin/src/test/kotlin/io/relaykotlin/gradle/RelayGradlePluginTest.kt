@@ -68,7 +68,7 @@ class RelayGradlePluginTest {
         )
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("$pkg")
                 compilerCommand.set(listOf("./fake-relay-compiler.sh"))
@@ -87,7 +87,7 @@ class RelayGradlePluginTest {
         File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "sample-app"""")
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.sample.relay")
                 // Artifacts are pre-generated in this test; the default
@@ -184,7 +184,7 @@ class RelayGradlePluginTest {
         // Bogus command: only the binary override can succeed.
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.binary.relay")
                 compilerCommand.set(listOf("./does-not-exist-compiler"))
@@ -201,7 +201,7 @@ class RelayGradlePluginTest {
         // Env fallback (property unset, command still bogus).
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.binary.relay")
                 compilerCommand.set(listOf("./does-not-exist-compiler"))
@@ -226,7 +226,7 @@ class RelayGradlePluginTest {
         writeJsonConfigProject(projectDir, "com.missingbinary.relay")
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.missingbinary.relay")
                 compilerBinary.set(layout.projectDirectory.file("no-such-relay"))
@@ -290,7 +290,7 @@ class RelayGradlePluginTest {
         File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"missing-app\"")
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.missing.relay")
                 runRelayCompiler.set(false)
@@ -331,7 +331,7 @@ class RelayGradlePluginTest {
         )
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.jsfix.relay")
                 compilerCommand.set(listOf("./fake-relay-compiler.sh"))
@@ -352,7 +352,7 @@ class RelayGradlePluginTest {
         writeFakeCompiler(projectDir)
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.noconfig.relay")
                 compilerCommand.set(listOf("./fake-relay-compiler.sh"))
@@ -381,7 +381,7 @@ class RelayGradlePluginTest {
         File(projectDir, "settings.gradle.kts").writeText("rootProject.name = \"stale-app\"")
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.stale.relay")
                 runRelayCompiler.set(false)
@@ -460,7 +460,7 @@ class RelayGradlePluginTest {
         clientSchema.writeText("extend type User { nickname: String }\n")
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.inputs.relay")
                 compilerCommand.set(listOf("./fake-relay-compiler.sh"))
@@ -567,7 +567,7 @@ class RelayGradlePluginTest {
             .forEach { it.copyTo(File(artifactDir, it.name)) }
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("io.relaykotlin.sample.generated")
                 runRelayCompiler.set(false)
@@ -620,7 +620,7 @@ class RelayGradlePluginTest {
         )
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.config.relay")
                 runRelayCompiler.set(false)
@@ -670,7 +670,7 @@ class RelayGradlePluginTest {
         fun writeBuild(extraRelayDsl: String) {
             File(projectDir, "build.gradle.kts").writeText(
                 """
-                plugins { id("io.relaykotlin") }
+                plugins { id("io.github.palindrom615.relay") }
                 relay {
                     packageName.set("com.override.relay")
                     runRelayCompiler.set(false)
@@ -741,7 +741,7 @@ class RelayGradlePluginTest {
         fun writeBuild(extraRelayDsl: String) {
             File(projectDir, "build.gradle.kts").writeText(
                 """
-                plugins { id("io.relaykotlin") }
+                plugins { id("io.github.palindrom615.relay") }
                 relay {
                     packageName.set("com.jsconfig.relay")
                     $extraRelayDsl
@@ -810,7 +810,7 @@ class RelayGradlePluginTest {
         File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "schema-app"""")
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("com.schema.relay")
                 schemaFile.set(layout.projectDirectory.file("typo-schema.graphql"))
@@ -834,7 +834,7 @@ class RelayGradlePluginTest {
         File(projectDir, "settings.gradle.kts").writeText("""rootProject.name = "pkg-app"""")
         File(projectDir, "build.gradle.kts").writeText(
             """
-            plugins { id("io.relaykotlin") }
+            plugins { id("io.github.palindrom615.relay") }
             relay {
                 packageName.set("../outside")
                 runRelayCompiler.set(false)
@@ -998,7 +998,7 @@ class RelayGradlePluginTest {
         File(projectDir, "build.gradle").writeText(
             """
             plugins {
-                id 'io.relaykotlin'
+                id 'io.github.palindrom615.relay'
                 id 'org.jetbrains.kotlin.jvm'
             }
             relay {

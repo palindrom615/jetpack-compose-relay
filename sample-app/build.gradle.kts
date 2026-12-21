@@ -1,5 +1,5 @@
 // Loop9 note: a Gradle subproject of the same build cannot be applied
-// via `plugins { id("io.relaykotlin") }`, and Gradle 9 rejects
+// via `plugins { id("io.github.palindrom615.relay") }`, and Gradle 9 rejects
 // `buildscript { dependencies { classpath(project(":relay-gradle-plugin")) } }`
 // ("Project dependencies cannot be declared here"). The plugin is therefore
 // verified end-to-end by its TestKit test (`RelayGradlePluginTest`), which

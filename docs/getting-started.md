@@ -21,7 +21,7 @@ dependencies {
 
 The plugin is published to Maven Central (not the Gradle Plugin
 Portal), so `settings.gradle.kts` must include `mavenCentral()` in
-`pluginManagement` for `id("io.relaykotlin")` to resolve:
+`pluginManagement` for `id("io.github.palindrom615.relay")` to resolve:
 
 ```kotlin
 // settings.gradle.kts
@@ -36,7 +36,7 @@ pluginManagement {
 ```kotlin
 // build.gradle.kts
 plugins {
-    id("io.relaykotlin") version "0.2.0"
+    id("io.github.palindrom615.relay") version "0.2.0"
 }
 ```
 

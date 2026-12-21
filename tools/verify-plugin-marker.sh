@@ -1,9 +1,9 @@
 #!/bin/bash
 # Verifies the Gradle plugin marker artifact after a publishToMavenLocal
 # dry-run (loop8). Consumers apply the plugin as
-#   plugins { id("io.relaykotlin") version "..." }
+#   plugins { id("io.github.palindrom615.relay") version "..." }
 # which resolves the marker artifact
-#   io.relaykotlin:io.relaykotlin.gradle.plugin:<version>
+#   io.github.palindrom615.relay:io.github.palindrom615.relay.gradle.plugin:<version>
 # from pluginManagement repositories; that marker must exist in the
 # published set and must depend on the implementation artifact
 #   io.github.palindrom615.relay:relay-gradle-plugin:<version>
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 M2="${MAVEN_LOCAL_REPO:-$HOME/.m2/repository}"
-MARKER_DIR="$M2/io/relaykotlin/io.relaykotlin.gradle.plugin"
+MARKER_DIR="$M2/io/github/palindrom615/relay/io.github.palindrom615.relay.gradle.plugin"
 IMPL_DIR="$M2/io/github/palindrom615/relay/relay-gradle-plugin"
 
 fail() { echo "verify-plugin-marker: $*" >&2; exit 1; }
@@ -40,13 +40,13 @@ grep -q "<version>$version</version>" "$marker_pom" \
 
 # The implementation jar must carry the plugin descriptor.
 if command -v jar >/dev/null 2>&1; then
-  jar tf "$impl_jar" | grep -q "META-INF/gradle-plugins/io.relaykotlin.properties" \
-    || fail "$impl_jar lacks META-INF/gradle-plugins/io.relaykotlin.properties"
+  jar tf "$impl_jar" | grep -q "META-INF/gradle-plugins/io.github.palindrom615.relay.properties" \
+    || fail "$impl_jar lacks META-INF/gradle-plugins/io.github.palindrom615.relay.properties"
 elif command -v unzip >/dev/null 2>&1; then
-  unzip -l "$impl_jar" | grep -q "META-INF/gradle-plugins/io.relaykotlin.properties" \
-    || fail "$impl_jar lacks META-INF/gradle-plugins/io.relaykotlin.properties"
+  unzip -l "$impl_jar" | grep -q "META-INF/gradle-plugins/io.github.palindrom615.relay.properties" \
+    || fail "$impl_jar lacks META-INF/gradle-plugins/io.github.palindrom615.relay.properties"
 else
   fail "neither jar nor unzip available to inspect $impl_jar"
 fi
 
-echo "verify-plugin-marker: OK io.relaykotlin:io.relaykotlin.gradle.plugin:$version -> io.github.palindrom615.relay:relay-gradle-plugin:$version"
+echo "verify-plugin-marker: OK io.github.palindrom615.relay:io.github.palindrom615.relay.gradle.plugin:$version -> io.github.palindrom615.relay:relay-gradle-plugin:$version"

@@ -33,7 +33,7 @@ relay-kotlin/
 │   ├── RelayArtifactParser.kt    # Parses relay-compiler JSON/JS artifact AST
 │   ├── KotlinCodeGenerator.kt    # Emits type-safe Kotlin ops, fragments, FragmentRef, Data Masking
 │   └── RelayCompilerRunner.kt    # Invokes Meta relay-compiler binary/npx
-├── relay-gradle-plugin/          # Gradle plugin (id "io.relaykotlin"), generateRelayKotlin task
+├── relay-gradle-plugin/          # Gradle plugin (id "io.github.palindrom615.relay"), generateRelayKotlin task
 ├── relay-network-okhttp/         # OkHttp HttpTransport (JVM/Android)
 ├── sample-app/                   # JVM Compose sample (no Android target yet)
 ├── benchmarks/                   # JVM benchmarks vs Node relay-runtime (not published)

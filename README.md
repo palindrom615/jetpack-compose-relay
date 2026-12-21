@@ -22,7 +22,7 @@ flowchart LR
 | --- | --- |
 | `:relay-runtime` | Normalized Store, Mark-and-Sweep GC, Data Masking (`RelayReader`), `RelayResponseNormalizer`, `ConnectionHandler`, `@required`, `@catch`, `@inline`, `ClientExtension`, `@defer`/`@stream`, `OperationTracker`, `MissingFieldHandler`, HTTP & `graphql-ws` transports, Offline Persistence |
 | `:relay-compose` | `RelayEnvironmentProvider`, `useLazyLoadQuery`, `useFragment`, `usePluralFragment`, `usePaginationFragment`, `useRefetchableFragment`, `loadQuery`/`usePreloadedQuery`, `useMutation`, `useSubscription` |
-| `:relay-gradle-plugin` | Gradle plugin (`id("io.relaykotlin")`): single `@CacheableTask` (`generateRelayKotlin`) invoking the Kotlin Relay compiler fork (or syncing pre-generated `.graphql.kt`), merged/validated relay.config handling, automatic Kotlin source-set wiring |
+| `:relay-gradle-plugin` | Gradle plugin (`id("io.github.palindrom615.relay")`): single `@CacheableTask` (`generateRelayKotlin`) invoking the Kotlin Relay compiler fork (or syncing pre-generated `.graphql.kt`), merged/validated relay.config handling, automatic Kotlin source-set wiring |
 | `:relay-network-okhttp` | OkHttp-backed `HttpTransport` for JVM/Android |
 | `:sample-app` | Executable Compose sample (JVM + Android targets) demonstrating `useLazyLoadQuery`, `useFragment`, and optimistic `useMutation` |
 | `:benchmarks` | JVM benchmark suite compared against Node `relay-runtime` (not published; see `benchmarks/results.md`) |
@@ -42,7 +42,7 @@ JDK 17+.
 
 ```kotlin
 plugins {
-    id("io.relaykotlin") version "0.2.0"
+    id("io.github.palindrom615.relay") version "0.2.0"
 }
 
 relay {
@@ -210,7 +210,7 @@ Deliberate or platform-driven differences from React Relay v21.0.1 (see `docs/pa
 ## Versioning & Release Policy
 
 - Follows [Semantic Versioning](https://semver.org/). While in `0.x` (currently `0.2.0`), minor versions may include breaking API changes; public binary APIs across all 4 published modules (`relay-runtime`, `relay-compose`, `relay-gradle-plugin`, `relay-network-okhttp`) are tracked via `apiCheck` (`.api` files) in CI.
-- Releases are published to Maven Central via `com.vanniktech.maven.publish` (`SonatypeHost.CENTRAL_PORTAL`) and `.github/workflows/release.yml`, with `publishToMavenLocal` dry-run verified on every CI build, including the Gradle plugin marker artifact (`io.relaykotlin:io.relaykotlin.gradle.plugin`, checked by `tools/verify-plugin-marker.sh`).
+- Releases are published to Maven Central via `com.vanniktech.maven.publish` (`SonatypeHost.CENTRAL_PORTAL`) and `.github/workflows/release.yml`, with `publishToMavenLocal` dry-run verified on every CI build, including the Gradle plugin marker artifact (`io.github.palindrom615.relay:io.github.palindrom615.relay.gradle.plugin`, checked by `tools/verify-plugin-marker.sh`).
 - Binary-compatibility-validator dumps cover the JVM and Android variants only; the iOS (klib) API surface is not yet dump-checked (`explicitApi()` still applies to the iOS sources). Enabling klib validation requires generating the dumps on macOS.
 
 ## Specifications

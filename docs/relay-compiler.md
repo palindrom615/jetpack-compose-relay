@@ -187,7 +187,7 @@ syncs the committed artifacts through the plugin
 (`runRelayCompiler=false`) and asserts byte-identity. The plugin is
 not applied inside `:sample-app` itself because Gradle 9 forbids a
 sibling subproject on the buildscript classpath; external users
-apply `id("io.relaykotlin")` from the plugins block. Note the sample
+apply `id("io.github.palindrom615.relay")` from the plugins block. Note the sample
 layout (committed artifacts inside a compiled source directory) is
 only safe because the plugin does not also run there — with the
 plugin active and `runRelayCompiler=true`, do not also compile a
