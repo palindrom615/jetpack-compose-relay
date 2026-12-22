@@ -42,7 +42,7 @@ JDK 17+.
 
 ```kotlin
 plugins {
-    id("io.github.palindrom615.relay") version "0.2.0"
+    id("io.github.palindrom615.relay") version "0.3.0"
 }
 
 relay {
@@ -53,7 +53,7 @@ relay {
     // paths once. Set them here to override the config, or
     // readRelayConfig.set(false) to disable auto-read.
     // Primary path (default): invoke the Kotlin Relay compiler fork,
-    // version-pinned as `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`,
+    // version-pinned as `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4`,
     // which emits .graphql.kt directly. Requires Node.js and a
     // relay.config.json (see below). compilerBinary / the
     // RELAY_COMPILER_BINARY env var point at a locally built fork
@@ -180,7 +180,7 @@ println(env.store.dumpDebugString())
 
 - [Kotlin relay-compiler fork](docs/relay-compiler.md) — fork pipeline, merged/validated config, binary distribution, fixtures
 - [Cross-language golden traces](tools/golden-traces/README.md) — official relay-runtime 21.0.1 traces replayed against the Kotlin runtime
-- [Getting Started](docs/getting-started.md) — Maven Central (`io.github.palindrom615.relay:relay-compose:0.2.0`), Gradle Plugin & `RelayEnvironment` setup
+- [Getting Started](docs/getting-started.md) — Maven Central (`io.github.palindrom615.relay:relay-compose:0.3.0`), Gradle Plugin & `RelayEnvironment` setup
 - [Compose Hooks Guide](docs/compose-hooks-guide.md) — `useLazyLoadQuery`, `useFragment`, `usePaginationFragment`, `useMutation`, `useSubscription`
 - [Testing, `@Preview` & Debugging](docs/testing-and-previews.md) — `RelayMockEnvironment`, `MockPayloadGenerator`, `dumpDebugString()`
 
@@ -203,13 +203,13 @@ Deliberate or platform-driven differences from React Relay v21.0.1 (see `docs/pa
 - **Streaming JSON strictness**: the default streaming path rejects malformed JSON with `IllegalArgumentException` (with input position), duplicate top-level `"data"` keys, and nesting deeper than 512, where tree decoding is last-wins / `SerializationException`. `useStreamingJsonNormalization = false` restores tree behavior for raw-text responses.
 - **Custom scalars**: `ScalarCodecRegistry` supports typed runtime decode and persistence round-tripping; the fork maps custom scalars to `Any` unless configured via relay.config `customScalarTypes` (e.g. `"DateTime": "kotlin.String"`), which types generated fields/variables/inputs; mapped values decode through a registered `ScalarCodec` (undecodable raw values fail `parseData` with guidance) and variables encode via `toString()`. See docs/relay-compiler.md.
 - **Semantic nullability / `@required`**: `@semanticNonNull` SDL levels are honored only under a query/fragment `@throwOnFieldError`, like relay-compiler typegen; a semantic null with no field error throws in generated `parseData` instead of passing through as a null in a non-null-typed property (Kotlin cannot hold it). `@required(action: LOG)` logs `RelayLogEvent.MissingRequiredField` through the environment logger and nulls the parent; with no logger it nulls silently (no relay-runtime dev-mode configuration error). A field definition annotated `@throwOnFieldError` in SDL — ignored by upstream relay-compiler, which defines the directive only on queries/fragments — is enriched into Kotlin `nodeJson` by the fork so the field throws on a stored error. See docs/relay-compiler.md.
-- **Android benchmarks**: `:sample-app` includes an Android target (`io.relaykotlin.sample`) verified for install/launch on an API 35 emulator, and `:android-benchmark` is wired in `.github/workflows/android-emulator.yml`; physical-device micro/macrobenchmark numbers are not yet recorded.
-- **Client edges**: object-returning Relay Resolvers (`ClientEdgeToServerObject` / `ClientEdgeToClientObject`, weak `@weak` and strong client types) traverse sub-selections and fragment spreads; missing server-edge targets surface as `Snapshot.missingClientEdges` and are fetched by `fetchQuery`/`loadQuery`/`useLazyLoadQuery`/fragment hooks or `RelayEnvironment.fetchMissingClientEdges` (`execute` does not fetch them, matching relay-runtime). In `useLazyLoadQuery`, a query missing only a client edge fetches just the edge query (no whole-query refetch under `STORE_OR_NETWORK`; `STORE_ONLY` fetches the edge but never the query itself, rendering `Loading` until it lands). Fragment hooks render partial data while an edge query is in flight instead of suspending, and a failed edge fetch retries a bounded number of times before throwing, clearing on the next trigger (ref/environment/missing-edge change or remount) instead of throwing permanently, a fragment-only subscription on a weak record updates when its parent selection re-reads (no live-resolver memo record), and generated artifacts carry typed `<Artifact>_<Type>_ResolverData` model classes plus `register<Field>Resolver` / `register<Type>ModelResolver` helpers (since `@palindrom615/relay-compiler@21.0.1-kotlin.3`); the raw `RelayResolverRegistry.register(parentType, fieldName)` form remains as an escape hatch. See [`docs/client-extensions-and-resolvers.md`](./docs/client-extensions-and-resolvers.md).
+- **Android benchmarks**: `:sample-app` includes an Android target (`io.github.palindrom615.relay.sample`) verified for install/launch on an API 35 emulator, and `:android-benchmark` is wired in `.github/workflows/android-emulator.yml`; physical-device micro/macrobenchmark numbers are not yet recorded.
+- **Client edges**: object-returning Relay Resolvers (`ClientEdgeToServerObject` / `ClientEdgeToClientObject`, weak `@weak` and strong client types) traverse sub-selections and fragment spreads; missing server-edge targets surface as `Snapshot.missingClientEdges` and are fetched by `fetchQuery`/`loadQuery`/`useLazyLoadQuery`/fragment hooks or `RelayEnvironment.fetchMissingClientEdges` (`execute` does not fetch them, matching relay-runtime). In `useLazyLoadQuery`, a query missing only a client edge fetches just the edge query (no whole-query refetch under `STORE_OR_NETWORK`; `STORE_ONLY` fetches the edge but never the query itself, rendering `Loading` until it lands). Fragment hooks render partial data while an edge query is in flight instead of suspending, and a failed edge fetch retries a bounded number of times before throwing, clearing on the next trigger (ref/environment/missing-edge change or remount) instead of throwing permanently, a fragment-only subscription on a weak record updates when its parent selection re-reads (no live-resolver memo record), and generated artifacts carry typed `<Artifact>_<Type>_ResolverData` model classes plus `register<Field>Resolver` / `register<Type>ModelResolver` helpers (since `@palindrom615/relay-compiler@21.0.1-kotlin.4`); the raw `RelayResolverRegistry.register(parentType, fieldName)` form remains as an escape hatch. See [`docs/client-extensions-and-resolvers.md`](./docs/client-extensions-and-resolvers.md).
 - **`explicitApi()`**: all 4 published modules (`relay-runtime`, `relay-compose`, `relay-gradle-plugin`, `relay-network-okhttp`) enforce `explicitApi()` strict mode, and are additionally guarded by `kotlinx.validation` (`apiCheck`) and `docs/api-surface.txt` diff checks in CI.
 
 ## Versioning & Release Policy
 
-- Follows [Semantic Versioning](https://semver.org/). While in `0.x` (currently `0.2.0`), minor versions may include breaking API changes; public binary APIs across all 4 published modules (`relay-runtime`, `relay-compose`, `relay-gradle-plugin`, `relay-network-okhttp`) are tracked via `apiCheck` (`.api` files) in CI.
+- Follows [Semantic Versioning](https://semver.org/). While in `0.x` (currently `0.3.0`), minor versions may include breaking API changes; public binary APIs across all 4 published modules (`relay-runtime`, `relay-compose`, `relay-gradle-plugin`, `relay-network-okhttp`) are tracked via `apiCheck` (`.api` files) in CI.
 - Releases are published to Maven Central via `com.vanniktech.maven.publish` (`SonatypeHost.CENTRAL_PORTAL`) and `.github/workflows/release.yml`, with `publishToMavenLocal` dry-run verified on every CI build, including the Gradle plugin marker artifact (`io.github.palindrom615.relay:io.github.palindrom615.relay.gradle.plugin`, checked by `tools/verify-plugin-marker.sh`).
 - Binary-compatibility-validator dumps cover the JVM and Android variants only; the iOS (klib) API surface is not yet dump-checked (`explicitApi()` still applies to the iOS sources). Enabling klib validation requires generating the dumps on macOS.
 

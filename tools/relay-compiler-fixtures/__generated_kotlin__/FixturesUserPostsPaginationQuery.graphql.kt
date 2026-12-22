@@ -1,15 +1,15 @@
 /**
- * @generated SignedSource<<3229bdbe27d901c1ad6a1975b48804d5>>
+ * @generated SignedSource<<c0af59f0a90e882c8ed8561e612c8062>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.store.DataID
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.store.DataID
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public data class FixturesUserPostsPaginationQuery_Variables(

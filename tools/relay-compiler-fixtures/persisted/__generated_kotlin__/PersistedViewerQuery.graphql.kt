@@ -1,15 +1,15 @@
 /**
- * @generated SignedSource<<7e274207f8fac643b0dd97c349c8473c>>
+ * @generated SignedSource<<f291575317462e755362348bf3275d02>>
  * @relayHash 82e9c37d86d57ca3b3a8acb2218d7ad0
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.persisted
+package io.github.palindrom615.relay.fixtures.persisted
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public class PersistedViewerQuery_Variables : RelayVariables<PersistedViewerQuery> {

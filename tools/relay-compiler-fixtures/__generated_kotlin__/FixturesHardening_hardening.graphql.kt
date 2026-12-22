@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<5cf8e2dcfc3841f621d829ce771ee488>>
+ * @generated SignedSource<<a1197e29aa633084411243c0ab70f3eb>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayFragment
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayFragment
 
 
 public typealias FixturesHardening_hardening_FragmentType = FixturesHardening_hardening_Key

@@ -31,9 +31,9 @@ L5-4; OkHttp module split from loop7:
   copies from `relay-runtime`'s `androidMain`: `relay-runtime` now
   has no OkHttp dependency and no okhttp3 types in its public API.
   Migration: add
-  `implementation("io.github.palindrom615.relay:relay-network-okhttp:0.2.0")`
+  `implementation("io.github.palindrom615.relay:relay-network-okhttp:0.3.0")`
   and rename `AndroidOkHttp*` to `OkHttp*`
-  (`io.relaykotlin.network.okhttp` package); options are unchanged.
+  (`io.github.palindrom615.relay.network.okhttp` package); options are unchanged.
   The zero-dependency `AndroidHttpTransport` (`HttpURLConnection`)
   remains in `relay-runtime` for Android consumers who do not want
   OkHttp at all.

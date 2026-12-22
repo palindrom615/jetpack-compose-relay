@@ -28,14 +28,14 @@ dependencies {
 }
 
 application {
-    mainClass.set("io.relaykotlin.benchmarks.JvmBenchmarksKt")
+    mainClass.set("io.github.palindrom615.relay.benchmarks.JvmBenchmarksKt")
 }
 
 tasks.register<JavaExec>("runBenchmarks") {
     group = "benchmark"
     description = "Runs the JVM benchmark suite (see docs/benchmarks.md)."
     classpath = sourceSets.main.get().runtimeClasspath
-    mainClass.set("io.relaykotlin.benchmarks.JvmBenchmarksKt")
+    mainClass.set("io.github.palindrom615.relay.benchmarks.JvmBenchmarksKt")
     // Fixed heap so runs are comparable; override with -PbenchJvmArgs.
     jvmArgs("-Xms512m", "-Xmx1g")
     val benchArgs = (project.findProperty("benchArgs") as String?)

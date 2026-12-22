@@ -3,7 +3,7 @@
 ## 1. Plugin Identity
 
 - **Plugin ID**: `io.github.palindrom615.relay`
-- **Implementation Class**: `io.relaykotlin.gradle.RelayGradlePlugin`
+- **Implementation Class**: `io.github.palindrom615.relay.gradle.RelayGradlePlugin`
 - **Gradle DSL Extension**: `relay { ... }` (`RelayExtension`)
 
 ## 2. DSL Configuration (`RelayExtension`)

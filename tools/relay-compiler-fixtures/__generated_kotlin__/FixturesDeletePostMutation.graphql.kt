@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<2b9ee4d1e0d938d8e15154638a2299f6>>
+ * @generated SignedSource<<81babc58bb06a0427a5ce7e595937ede>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayMutation
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayMutation
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public data class FixturesDeletePostMutation_Variables(

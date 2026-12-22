@@ -52,7 +52,7 @@ The mock environment extends `RelayEnvironment`, so moving it to a
 test-utils module while keeping the runtime-side API would create a
 circular dependency (runtime → test-utils → runtime), and moving it
 without re-exports would break the public API. It therefore stays in the
-runtime artifact under the `io.relaykotlin.runtime.testing` package; the
+runtime artifact under the `io.github.palindrom615.relay.runtime.testing` package; the
 package boundary is the separation.
 
 ## MockPayloadGenerator

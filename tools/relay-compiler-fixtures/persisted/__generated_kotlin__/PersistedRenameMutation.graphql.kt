@@ -1,15 +1,15 @@
 /**
- * @generated SignedSource<<c60bbd3ec9f10c0a15c0c30e410d1027>>
+ * @generated SignedSource<<0dd3bfbcbeeb3721df4ceb945926d5b9>>
  * @relayHash 99ed4a023adc670f7fd87e957224709b
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.persisted
+package io.github.palindrom615.relay.fixtures.persisted
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayMutation
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayMutation
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public data class PersistedRenameMutation_Variables(

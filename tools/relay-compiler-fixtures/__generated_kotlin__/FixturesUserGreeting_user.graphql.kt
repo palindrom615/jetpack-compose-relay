@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<8c8f31a1cadcfae6f5d3b349e3af2f8b>>
+ * @generated SignedSource<<c3cba7267b646dfff526f3153ac7c134>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayFragment
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayFragment
 
 
 public typealias FixturesUserGreeting_user_FragmentType = FixturesUserGreeting_user_Key

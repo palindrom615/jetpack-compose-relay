@@ -1,16 +1,16 @@
 /**
- * @generated SignedSource<<ab5b3f00fa725c9ad2aff62243eb6ce6>>
+ * @generated SignedSource<<8ec488a1dd5fecdb2bf0de64dee2ed1d>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.store.DataID
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayResult
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.store.DataID
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayResult
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public data class FixturesQuery_Variables(

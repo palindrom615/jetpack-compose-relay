@@ -2,7 +2,7 @@
   "src": "./src",
   "schema": "./schema.graphql",
   "language": "kotlin",
-  "kotlinPackage": "io.relaykotlin.fixtures.persisted",
+  "kotlinPackage": "io.github.palindrom615.relay.fixtures.persisted",
   "artifactDirectory": "./__generated_kotlin__",
   "persistConfig": { "file": "./persisted-queries.json", "algorithm": "SHA256" }
 }

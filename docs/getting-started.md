@@ -6,14 +6,14 @@ Add the runtime & Compose hooks to your module's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("io.github.palindrom615.relay:relay-compose:0.2.0")
+    implementation("io.github.palindrom615.relay:relay-compose:0.3.0")
     // relay-runtime is transitively included via `api`
 
     // Optional: OkHttp-backed transport/connector/factory for JVM
     // and Android. relay-runtime itself has no OkHttp dependency;
     // without this module Android uses the zero-dependency
     // AndroidHttpTransport and JVM uses JdkHttpTransport.
-    implementation("io.github.palindrom615.relay:relay-network-okhttp:0.2.0")
+    implementation("io.github.palindrom615.relay:relay-network-okhttp:0.3.0")
 }
 ```
 
@@ -36,13 +36,13 @@ pluginManagement {
 ```kotlin
 // build.gradle.kts
 plugins {
-    id("io.github.palindrom615.relay") version "0.2.0"
+    id("io.github.palindrom615.relay") version "0.3.0"
 }
 ```
 
 Requirements: Gradle 9.x running on JDK 17 or newer (the plugin
 targets JVM 17, like the runtime modules), and Node.js for the
-default `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`
+default `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4`
 fork invocation (or a locally built fork binary via
 `compilerBinary` / `RELAY_COMPILER_BINARY`).
 
@@ -58,7 +58,7 @@ relay {
     // them with node (like relay-compiler itself does) so dynamic
     // values resolve.
     // Default primary path: invoke the Kotlin Relay compiler fork
-    // (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`),
+    // (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4`),
     // which emits .graphql.kt directly. Requires Node.js +
     // relay.config.json (JSON configs are merged with
     // language/kotlinPackage/artifactDirectory overrides; JS configs
@@ -97,7 +97,7 @@ subscriptions + incremental delivery), passing your own
 `OkHttpClient` if you have one:
 
 ```kotlin
-import io.relaykotlin.network.okhttp.OkHttpRelayNetwork
+import io.github.palindrom615.relay.network.okhttp.OkHttpRelayNetwork
 
 val environment = relayEnvironment {
     network(

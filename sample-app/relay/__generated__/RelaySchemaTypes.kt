@@ -1,9 +1,9 @@
 /**
- * @generated SignedSource<<e2e1bbd4f959f1f91481663b6fec83da>>
+ * @generated SignedSource<<97d74a6a886365439d74c78bb23733c3>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.sample.generated
+package io.github.palindrom615.relay.sample.generated
 
 
 public enum class CatchFieldTo {

@@ -3,6 +3,6 @@
   "schema": "./relay/schema.graphql",
   "artifactDirectory": "./relay/__generated__",
   "language": "kotlin",
-  "kotlinPackage": "io.relaykotlin.sample.generated",
+  "kotlinPackage": "io.github.palindrom615.relay.sample.generated",
   "customScalarTypes": { "DateTime": "kotlin.String" }
 }

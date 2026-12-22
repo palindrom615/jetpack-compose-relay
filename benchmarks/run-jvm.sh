@@ -66,4 +66,4 @@ COMMON="$(find "$REPO/relay-runtime/src/commonMain" -name '*.kt' | paste -sd,)"
 STDLIB="$(dirname "$(command -v "$KOTLINC")")/../lib/kotlin-stdlib.jar"
 # shellcheck disable=SC2086
 exec "$JAVA" $JVM_ARGS -cp "$OUT/benchmarks:$OUT/runtime:$CP:$STDLIB" \
-    io.relaykotlin.benchmarks.JvmBenchmarksKt "$@"
+    io.github.palindrom615.relay.benchmarks.JvmBenchmarksKt "$@"

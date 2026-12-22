@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<7c8e12dacd5d1391241634204a58dddf>>
+ * @generated SignedSource<<e0fb6c5a3609b32755b32f3cdb904700>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public class FixturesPollingQuery_Variables : RelayVariables<FixturesPollingQuery> {

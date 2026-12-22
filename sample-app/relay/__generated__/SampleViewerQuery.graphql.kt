@@ -1,15 +1,15 @@
 /**
- * @generated SignedSource<<6f0c862d125ba01983324b94092867d4>>
+ * @generated SignedSource<<0c73febc981fef4bcae0088225d818a1>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.sample.generated
+package io.github.palindrom615.relay.sample.generated
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.store.DataID
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.store.DataID
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public class SampleViewerQuery_Variables : RelayVariables<SampleViewerQuery> {

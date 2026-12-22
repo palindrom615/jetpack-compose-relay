@@ -47,7 +47,7 @@ kotlin {
 }
 
 android {
-    namespace = "io.relaykotlin.compose"
+    namespace = "io.github.palindrom615.relay.compose"
     compileSdk = 35
     defaultConfig {
         minSdk = 24

@@ -1,4 +1,4 @@
-public abstract class io/relaykotlin/gradle/GenerateRelayKotlinTask : org/gradle/api/DefaultTask {
+public abstract class io/github/palindrom615/relay/gradle/GenerateRelayKotlinTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun generate ()V
 	public abstract fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;
@@ -20,7 +20,7 @@ public abstract class io/relaykotlin/gradle/GenerateRelayKotlinTask : org/gradle
 	public abstract fun getSchemaFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
-public abstract class io/relaykotlin/gradle/RelayExtension {
+public abstract class io/github/palindrom615/relay/gradle/RelayExtension {
 	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
 	public final fun getArtifactDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public final fun getClientSchemaFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -39,7 +39,7 @@ public abstract class io/relaykotlin/gradle/RelayExtension {
 	public final fun getSchemaFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
-public final class io/relaykotlin/gradle/RelayGradlePlugin : org/gradle/api/Plugin {
+public final class io/github/palindrom615/relay/gradle/RelayGradlePlugin : org/gradle/api/Plugin {
 	public fun <init> ()V
 	public synthetic fun apply (Ljava/lang/Object;)V
 	public fun apply (Lorg/gradle/api/Project;)V

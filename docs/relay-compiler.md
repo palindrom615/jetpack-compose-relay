@@ -8,7 +8,7 @@ reimplements artifact parsing or code generation in Kotlin — the
 `relay-compiler-adapter` module was deleted in loop9. The fork lives
 in the `kotlin-language` branch of the Relay fork repository and is
 distributed as the single npm package
-**`@palindrom615/relay-compiler@21.0.1-kotlin.3`** (see
+**`@palindrom615/relay-compiler@21.0.1-kotlin.4`** (see
 [Binary distribution](#binary-distribution)).
 
 ## Pipeline
@@ -56,7 +56,7 @@ Artifacts selecting Relay Resolver fields also carry typed
 `ResolverData`; strong client types get `register<Type>ModelResolver`)
 and selection-limited `<Artifact>_<Type>_ResolverData` model classes
 for object-returning resolvers, since
-`@palindrom615/relay-compiler@21.0.1-kotlin.3`. The raw
+`@palindrom615/relay-compiler@21.0.1-kotlin.4`. The raw
 `RelayResolverRegistry.register(parentType, fieldName)` form remains
 as an escape hatch; see docs/client-extensions-and-resolvers.md.
 Enums and input objects are emitted once in `RelaySchemaTypes.kt`,
@@ -90,7 +90,7 @@ Compiler invocation, in precedence order:
 2. `RELAY_COMPILER_BINARY` environment variable — same, tracked by
    the configuration cache via a provider.
 3. `relay.compilerCommand` — default
-   `listOf("npx", "--yes", "@palindrom615/relay-compiler@21.0.1-kotlin.3")`;
+   `listOf("npx", "--yes", "@palindrom615/relay-compiler@21.0.1-kotlin.4")`;
    point it at a project-local pin
    (`listOf("./node_modules/.bin/relay-compiler")`) when the fork is
    in your `package.json`.
@@ -180,7 +180,7 @@ synthesized-config inputs.
 `relay/SampleViewer.js` documents + `relay/schema.graphql` ->
 committed fork artifacts in `relay/__generated__/*.graphql.kt`
 (`relay.config.json`: language kotlin, `kotlinPackage`
-`io.relaykotlin.sample.generated`, `customScalarTypes`
+`io.github.palindrom615.relay.sample.generated`, `customScalarTypes`
 `DateTime=kotlin.String`), wired into commonMain and used by
 `SampleGeneratedDemo.kt` / `SampleGeneratedDemoTest`. A TestKit test
 syncs the committed artifacts through the plugin
@@ -282,13 +282,13 @@ The fork is distributed as **one npm package**,
 layout: per-platform binaries (`linux-x64`, `linux-arm64`,
 `macos-x64`, `macos-arm64`, `win-x64`) inside the package plus a
 `cli.js` shim that spawns the matching binary and forwards
-arguments (so `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3
+arguments (so `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4
 <config>` and a direct binary invocation take the same positional
 config argument). One package (rather than per-platform optional
 dependencies) keeps the Gradle default command and version pin
 trivial and matches how upstream ships `relay-compiler`; the cost
 is a larger tarball carrying all five binaries. The version is a
-prerelease of the upstream base (`21.0.1-kotlin.3`): the Kotlin
+prerelease of the upstream base (`21.0.1-kotlin.4`): the Kotlin
 target is fork-only and not intended for upstream.
 
 Until the package is published, the default `npx` command cannot
@@ -300,7 +300,7 @@ exactly this.
 Publish steps (maintainer):
 
 1. Push the fork's `kotlin-language` branch.
-2. Tag `kotlin-v21.0.1-kotlin.3` and push the tag. The fork's
+2. Tag `kotlin-v21.0.1-kotlin.4` and push the tag. The fork's
    GitHub Actions workflow builds the five platform binaries
    (matrix mirroring upstream `build-compiler`), assembles the
    package (`packages/relay-compiler/scripts/assemble.sh` stages
@@ -316,7 +316,7 @@ Publish steps (maintainer):
    from CI so consumers can verify the tarball came from the fork
    repository workflow.
 4. After publishing, verify the Gradle default path end-to-end
-   (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3` on the
+   (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4` on the
    sample/fixtures configs produces byte-identical artifacts) —
    until then that path is unproven and the binary override is the
    supported route.
@@ -340,7 +340,7 @@ output (kept because the golden-trace harness executes them under
 relay-runtime JS), and `__generated_kotlin__/*.graphql.kt` +
 `RelaySchemaTypes.kt` are unmodified fork output for the same
 documents (`relay.config.kotlin.json`, package
-`io.relaykotlin.fixtures.generated`; 45 artifacts + schema types).
+`io.github.palindrom615.relay.fixtures.generated`; 45 artifacts + schema types).
 
 Regenerate:
 
@@ -348,13 +348,13 @@ Regenerate:
 tools/relay-compiler-fixtures/regenerate.sh
 # JS:  npm ci && ./node_modules/.bin/relay-compiler
 # Kotlin: "$RELAY_COMPILER_BINARY" relay.config.kotlin.json
-#         (or npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3 ...)
+#         (or npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4 ...)
 ```
 
 Preflight compile-checks the Kotlin corpus against the runtime and
 verifies Kotlin fixture/sample regeneration is byte-identical, via
 `RELAY_COMPILER_BINARY` when set and otherwise via the published
-fork package (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`).
+fork package (`npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4`).
 There is no silent skip: missing node/npx fails the step; the only
 opt-out is explicit `PREFLIGHT_SKIP_KOTLIN_REGEN=1`.
 Runtime execution tests (`ForkArtifactsExecutionTest`) run the

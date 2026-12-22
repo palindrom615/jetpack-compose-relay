@@ -29,7 +29,7 @@ This repository is developed using **Spec-Driven Development (SDD)**.
    ordering and `docs/api-surface.txt`, and verifies fixture/trace
    regeneration is byte-identical (Kotlin fixture/sample regen via
    `RELAY_COMPILER_BINARY` when set, else the published fork package
-   `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`; no
+   `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4`; no
    silent skip — missing node/npx fails, explicit opt-out is
    `PREFLIGHT_SKIP_KOTLIN_REGEN=1`). It does NOT cover Gradle
    build/configuration, TestKit, configuration-cache reuse, compose

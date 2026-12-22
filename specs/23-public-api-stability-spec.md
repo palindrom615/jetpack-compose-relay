@@ -2,7 +2,7 @@
 
 ## 1. Opt-In Annotation (`@RelayInternalApi`)
 
-- `io.relaykotlin.runtime.RelayInternalApi` annotated with `@RequiresOptIn(level = RequiresOptIn.Level.ERROR)`.
+- `io.github.palindrom615.relay.runtime.RelayInternalApi` annotated with `@RequiresOptIn(level = RequiresOptIn.Level.ERROR)`.
 - Clearly separates stable v1.0 application APIs from internal/compiler-facing runtime machinery, enabling future internal optimizations (e.g., structural sharing, incremental GC) without breaking callers.
 
 ## 2. `explicitApi` / binary-compatibility (`apiCheck`) decision

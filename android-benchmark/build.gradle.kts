@@ -3,7 +3,7 @@
 // Opt-in: this module is only included when RELAY_ANDROID_BENCHMARK=1
 // (see settings.gradle.kts), because it needs an Android SDK and a
 // physical device/emulator to run. Current state (loop3 L3-2): the
-// sample-app Android target exists (applicationId io.relaykotlin.sample,
+// sample-app Android target exists (applicationId io.github.palindrom615.relay.sample,
 // profileable manifest entry) and is wired below as targetProjectPath;
 // sources live in src/main/kotlin (com.android.test layout) with
 // self-instrumenting enabled. Sample-app install + launch were verified
@@ -19,7 +19,7 @@ plugins {
 }
 
 android {
-    namespace = "io.relaykotlin.benchmarks.android"
+    namespace = "io.github.palindrom615.relay.benchmarks.android"
     compileSdk = 35
 
     defaultConfig {
@@ -29,7 +29,7 @@ android {
     }
 
     // App under test (loop2 L2-4): sample-app Android target,
-    // applicationId io.relaykotlin.sample (= StartupMacrobenchmark
+    // applicationId io.github.palindrom615.relay.sample (= StartupMacrobenchmark
     // TARGET_PACKAGE). Macrobenchmarks measure that app's process;
     // microbenchmarks only need this module's own code + :relay-runtime.
     targetProjectPath = ":sample-app"

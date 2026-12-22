@@ -1,16 +1,16 @@
 /**
- * @generated SignedSource<<c0b0486b02409a0899e65c3552781e0e>>
+ * @generated SignedSource<<5734f4b76adb961cb43fcee868a4e0d4>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.store.DataID
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayVariables
-import io.relaykotlin.runtime.store.RelayResolverRegistry
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.store.DataID
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.store.RelayResolverRegistry
 
 
 public class FixturesClientEdgeQuery_Variables : RelayVariables<FixturesClientEdgeQuery> {

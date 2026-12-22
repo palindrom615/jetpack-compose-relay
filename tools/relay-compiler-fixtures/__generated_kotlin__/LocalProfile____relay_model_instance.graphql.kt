@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<9d2b754edbf59cd80600685f5a7bc842>>
+ * @generated SignedSource<<7fdf52f73eb3a44a46a8367ad37f4c23>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayFragment
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayFragment
 
 
 public typealias LocalProfile____relay_model_instance_FragmentType = LocalProfile____relay_model_instance_Key

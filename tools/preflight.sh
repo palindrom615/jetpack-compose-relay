@@ -25,7 +25,7 @@
 # committed fixture corpus + sample artifacts against the runtime.
 # Kotlin fixture/sample regeneration byte-identity always runs: via
 # $RELAY_COMPILER_BINARY when set (locally built fork binary), else
-# via npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3 (the
+# via npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4 (the
 # published fork package). No silent skip: missing node/npx or a
 # non-executable $RELAY_COMPILER_BINARY fails the step. Explicit
 # opt-out only: PREFLIGHT_SKIP_KOTLIN_REGEN=1.
@@ -202,8 +202,8 @@ test_sample_generated() {
   mkdir -p "$OUT/sample-generated-test"
   kc -cp "$OUT/runtime-jvm:$BASE_CP:$TEST_CP" -d "$OUT/sample-generated-test" \
      sample-app/relay/__generated__/*.kt \
-     sample-app/src/commonMain/kotlin/io/relaykotlin/sample/SampleGeneratedDemo.kt \
-     sample-app/src/jvmTest/kotlin/io/relaykotlin/sample/SampleGeneratedDemoTest.kt &&
+     sample-app/src/commonMain/kotlin/io/github/palindrom615/relay/sample/SampleGeneratedDemo.kt \
+     sample-app/src/jvmTest/kotlin/io/github/palindrom615/relay/sample/SampleGeneratedDemoTest.kt &&
   junit "$OUT/sample-generated-test:$OUT/runtime-jvm:$BASE_CP:$TEST_CP" \
         "$OUT/sample-generated-test"
 }
@@ -211,8 +211,8 @@ test_compose() {
   mkdir -p "$OUT/compose-test"
   kc -Xplugin="$COMPOSE_PLUGIN" \
      -cp "$OUT/compose:$OUT/runtime-jvm:$BASE_CP:$COMPOSE_CP:$TEST_CP" -d "$OUT/compose-test" \
-     relay-compose/src/jvmTest/kotlin/io/relaykotlin/compose/ComposeLifecycleTest.kt \
-     relay-compose/src/jvmTest/kotlin/io/relaykotlin/compose/QueryResultFoldTest.kt &&
+     relay-compose/src/jvmTest/kotlin/io/github/palindrom615/relay/compose/ComposeLifecycleTest.kt \
+     relay-compose/src/jvmTest/kotlin/io/github/palindrom615/relay/compose/QueryResultFoldTest.kt &&
   junit "$OUT/compose-test:$OUT/compose:$OUT/runtime-jvm:$BASE_CP:$COMPOSE_CP:$TEST_CP" "$OUT/compose-test"
 }
 test_okhttp() {
@@ -225,9 +225,9 @@ test_gradle_plugin() { # unit tests only; TestKit suite is CI-only
   mkdir -p "$OUT/gradle-test"
   kc -Xfriend-paths="$OUT/gradle-plugin" -cp "$OUT/gradle-plugin:$BASE_CP:$TEST_CP:$GRADLE_CP" \
      -d "$OUT/gradle-test" \
-     relay-gradle-plugin/src/test/kotlin/io/relaykotlin/gradle/RelayConfigParserTest.kt \
-     relay-gradle-plugin/src/test/kotlin/io/relaykotlin/gradle/RelayTaskLogicTest.kt \
-     relay-gradle-plugin/src/test/kotlin/io/relaykotlin/gradle/RelayMergedConfigTest.kt &&
+     relay-gradle-plugin/src/test/kotlin/io/github/palindrom615/relay/gradle/RelayConfigParserTest.kt \
+     relay-gradle-plugin/src/test/kotlin/io/github/palindrom615/relay/gradle/RelayTaskLogicTest.kt \
+     relay-gradle-plugin/src/test/kotlin/io/github/palindrom615/relay/gradle/RelayMergedConfigTest.kt &&
   junit "$OUT/gradle-test:$OUT/gradle-plugin:$BASE_CP:$TEST_CP:$GRADLE_CP" "$OUT/gradle-test"
 }
 
@@ -278,10 +278,10 @@ regen_identity() {
     kotlin_compiler=("$RELAY_COMPILER_BINARY")
   else
     if ! command -v node >/dev/null 2>&1 || ! command -v npx >/dev/null 2>&1; then
-      echo "FAIL Kotlin regen: node/npx not found on PATH (needed for npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3); install Node.js, set RELAY_COMPILER_BINARY to a fork binary, or opt out explicitly with PREFLIGHT_SKIP_KOTLIN_REGEN=1"
+      echo "FAIL Kotlin regen: node/npx not found on PATH (needed for npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4); install Node.js, set RELAY_COMPILER_BINARY to a fork binary, or opt out explicitly with PREFLIGHT_SKIP_KOTLIN_REGEN=1"
       return 1
     fi
-    kotlin_compiler=(npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3)
+    kotlin_compiler=(npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4)
   fi
   if [ "${#kotlin_compiler[@]}" -gt 0 ]; then
     echo "  Kotlin regen via: ${kotlin_compiler[*]}"

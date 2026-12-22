@@ -4,5 +4,5 @@
   "schemaExtensions": ["./clientSchema.graphql"],
   "artifactDirectory": "./__generated_kotlin__",
   "language": "kotlin",
-  "kotlinPackage": "io.relaykotlin.fixtures.generated"
+  "kotlinPackage": "io.github.palindrom615.relay.fixtures.generated"
 }

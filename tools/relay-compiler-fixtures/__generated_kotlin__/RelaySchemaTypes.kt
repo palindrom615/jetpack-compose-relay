@@ -1,11 +1,11 @@
 /**
- * @generated SignedSource<<879a600f1a93d08baf8b97d48c960e47>>
+ * @generated SignedSource<<8081f4f28adde2f8119e2e215dd0ac47>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.PossibleTypesRegistry
+import io.github.palindrom615.relay.runtime.query.PossibleTypesRegistry
 
 
 /** Abstract type -> concrete possible types, derived from the schema. */

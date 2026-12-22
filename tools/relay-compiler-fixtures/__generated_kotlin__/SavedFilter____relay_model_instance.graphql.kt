@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<8720c4337e73141688397635ad9b4333>>
+ * @generated SignedSource<<75ca1e0212f2bb5ced19c41be44f6d88>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayFragment
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayFragment
 
 
 public typealias SavedFilter____relay_model_instance_FragmentType = SavedFilter____relay_model_instance_Key

@@ -4,7 +4,7 @@
 
 Mirrors `relay-test-utils` (`createMockEnvironment` + `MockPayloadGenerator`) so developers can write `@Preview` Composables and unit/UI tests in a single line without hand-crafting `RecordSource` maps.
 
-## API (`io.relaykotlin.runtime.testing`)
+## API (`io.github.palindrom615.relay.runtime.testing`)
 
 - `createMockEnvironment(): RelayMockEnvironment`
 - `RelayMockEnvironment`: extends `RelayEnvironment` with `val mock: MockFunctions`

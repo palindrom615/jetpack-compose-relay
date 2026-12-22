@@ -69,7 +69,7 @@ kotlin {
 }
 
 android {
-    namespace = "io.relaykotlin.network.okhttp"
+    namespace = "io.github.palindrom615.relay.network.okhttp"
     compileSdk = 35
     defaultConfig {
         minSdk = 24

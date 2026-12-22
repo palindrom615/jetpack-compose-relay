@@ -1,16 +1,16 @@
 /**
- * @generated SignedSource<<53f5174beb84ee6daa0f7247e6c5bbe9>>
+ * @generated SignedSource<<1fa65e91a8df9fba37f0aaf370bd40a9>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.store.DataID
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayRefetchableFragment
+import io.github.palindrom615.relay.runtime.store.DataID
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayRefetchableFragment
 
 
 public typealias RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_FragmentType = RefetchableClientEdgeQuery_FixturesClientEdgeUser_user_bestFriend_Key

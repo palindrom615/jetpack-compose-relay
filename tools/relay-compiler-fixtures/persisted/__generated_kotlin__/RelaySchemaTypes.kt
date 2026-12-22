@@ -1,9 +1,9 @@
 /**
- * @generated SignedSource<<d8b8e868486ebb56f0ca4abd7c8c199e>>
+ * @generated SignedSource<<660d43e3ad927fc955a7e987413913da>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.persisted
+package io.github.palindrom615.relay.fixtures.persisted
 
 
 public enum class CatchFieldTo {

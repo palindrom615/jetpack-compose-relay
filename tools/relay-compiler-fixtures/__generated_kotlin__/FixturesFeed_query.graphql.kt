@@ -1,17 +1,17 @@
 /**
- * @generated SignedSource<<3da822bf5878150be6213aace763e737>>
+ * @generated SignedSource<<c419392496ad707acadc3f06ba7bd44a>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.store.DataID
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.PaginationMetadata
-import io.relaykotlin.runtime.query.RelayPaginationFragment
+import io.github.palindrom615.relay.runtime.store.DataID
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.PaginationMetadata
+import io.github.palindrom615.relay.runtime.query.RelayPaginationFragment
 
 
 public typealias FixturesFeed_query_FragmentType = FixturesFeed_query_Key

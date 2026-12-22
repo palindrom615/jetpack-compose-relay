@@ -1,15 +1,15 @@
 /**
- * @generated SignedSource<<5972cebc1bfa69a8b3125a651ef8db82>>
+ * @generated SignedSource<<1ac48b919613bc58116eecef232d491e>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayRefetchableFragment
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayRefetchableFragment
 
 
 public typealias RefetchableClientEdgeQuery_FixturesClientEdgeQuery_savedFilter__owner_FragmentType = RefetchableClientEdgeQuery_FixturesClientEdgeQuery_savedFilter__owner_Key

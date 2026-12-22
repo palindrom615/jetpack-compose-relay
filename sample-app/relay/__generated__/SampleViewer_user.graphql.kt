@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<d3363298c32d50f1b5aabab9c9c84d57>>
+ * @generated SignedSource<<53b92874c84f60a24140d2b116cdde09>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.sample.generated
+package io.github.palindrom615.relay.sample.generated
 
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayFragment
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayFragment
 
 
 public typealias SampleViewer_user_FragmentType = SampleViewer_user_Key

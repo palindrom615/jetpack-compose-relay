@@ -1,14 +1,14 @@
 /**
- * @generated SignedSource<<0ad20e280567baaf2961334dd9e6f694>>
+ * @generated SignedSource<<45669e073d260bc0acdcfbf137a30a70>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.ConcreteRequest
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayQuery
-import io.relaykotlin.runtime.query.RelayVariables
+import io.github.palindrom615.relay.runtime.query.ConcreteRequest
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayQuery
+import io.github.palindrom615.relay.runtime.query.RelayVariables
 
 
 public class FixturesPlainSemanticQuery_Variables : RelayVariables<FixturesPlainSemanticQuery> {

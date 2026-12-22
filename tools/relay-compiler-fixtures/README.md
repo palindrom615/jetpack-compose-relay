@@ -25,7 +25,7 @@ against relay-runtime in preflight and executed by runtime tests.
   `schemaExtensions: [./clientSchema.graphql]`,
   `language: javascript`, `artifactDirectory: ./__generated__`.
 - `relay.config.kotlin.json` — same inputs with `language: kotlin`,
-  `kotlinPackage: io.relaykotlin.fixtures.generated`,
+  `kotlinPackage: io.github.palindrom615.relay.fixtures.generated`,
   `artifactDirectory: ./__generated_kotlin__`.
 - `src/*.js` — GraphQL documents as `graphql` literals (relay-compiler does
   not accept bare `.graphql` documents; those are schema/extensions only).
@@ -80,7 +80,7 @@ against relay-runtime in preflight and executed by runtime tests.
   `regenerate.sh` and preflight.
 - `regenerate.sh` — provenance: `npm ci` + official compiler for the JS
   artifacts, then the fork (`$RELAY_COMPILER_BINARY` or
-  `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3`) with
+  `npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4`) with
   `relay.config.kotlin.json` for the Kotlin artifacts.
 
 ## Regenerating

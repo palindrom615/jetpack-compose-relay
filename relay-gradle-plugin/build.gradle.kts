@@ -25,7 +25,7 @@ gradlePlugin {
     plugins {
         create("relayKotlin") {
             id = "io.github.palindrom615.relay"
-            implementationClass = "io.relaykotlin.gradle.RelayGradlePlugin"
+            implementationClass = "io.github.palindrom615.relay.gradle.RelayGradlePlugin"
             displayName = "Relay Kotlin Gradle Plugin"
             description = "Integrates the Kotlin Relay compiler fork with Kotlin Multiplatform & Jetpack Compose."
         }

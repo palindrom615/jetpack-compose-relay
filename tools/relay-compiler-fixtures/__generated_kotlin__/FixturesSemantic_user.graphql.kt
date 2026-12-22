@@ -1,15 +1,15 @@
 /**
- * @generated SignedSource<<1b7ce71130f82a5b6035e5132b22a9dd>>
+ * @generated SignedSource<<75128e2c393fde3b8f0c9dfc30c01b06>>
  * @lightSyntaxTransform
  */
 
-package io.relaykotlin.fixtures.generated
+package io.github.palindrom615.relay.fixtures.generated
 
-import io.relaykotlin.runtime.query.FragmentRef
-import io.relaykotlin.runtime.query.ReaderFragment
-import io.relaykotlin.runtime.query.RelayArtifactJson
-import io.relaykotlin.runtime.query.RelayFragment
-import io.relaykotlin.runtime.query.RelayResult
+import io.github.palindrom615.relay.runtime.query.FragmentRef
+import io.github.palindrom615.relay.runtime.query.ReaderFragment
+import io.github.palindrom615.relay.runtime.query.RelayArtifactJson
+import io.github.palindrom615.relay.runtime.query.RelayFragment
+import io.github.palindrom615.relay.runtime.query.RelayResult
 
 
 public typealias FixturesSemantic_user_FragmentType = FixturesSemantic_user_Key

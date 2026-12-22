@@ -8,11 +8,11 @@
 // output byte-for-byte. Here the committed artifacts are wired into
 // commonMain directly, mirroring the plugin's output-directory wiring.
 // Regenerate them from sample-app/ with the Kotlin compiler fork:
-//   npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.3 relay.config.json
+//   npx --yes @palindrom615/relay-compiler@21.0.1-kotlin.4 relay.config.json
 // or a locally built fork binary:
 //   "$RELAY_COMPILER_BINARY" relay.config.json
 // (relay.config.json: language kotlin, kotlinPackage
-// io.relaykotlin.sample.generated, customScalarTypes
+// io.github.palindrom615.relay.sample.generated, customScalarTypes
 // DateTime=kotlin.String, artifactDirectory ./relay/__generated__.)
 plugins {
     kotlin("multiplatform")
@@ -57,14 +57,14 @@ kotlin {
 }
 
 android {
-    namespace = "io.relaykotlin.sample"
+    namespace = "io.github.palindrom615.relay.sample"
     compileSdk = 35
     defaultConfig {
-        applicationId = "io.relaykotlin.sample"
+        applicationId = "io.github.palindrom615.relay.sample"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = 2
+        versionName = "0.3.0"
     }
     buildTypes {
         release {

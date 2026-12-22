@@ -4,7 +4,7 @@ Strict-JSON `nodeJson` payloads exactly as emitted by the Relay fork
 compiler's Kotlin artifact printer (`relay-codegen`
 `Printer::print_*_json`), extracted from the generated
 `<Name>.graphql.kt` objects. They are the input
-`io.relaykotlin.runtime.query.RelayArtifactJson` parses at runtime;
+`io.github.palindrom615.relay.runtime.query.RelayArtifactJson` parses at runtime;
 the golden-trace replay (`GoldenTraceReplayTest`) and the fork
 artifact execution tests (`ForkArtifactsExecutionTest`) load their
 artifacts from here.
